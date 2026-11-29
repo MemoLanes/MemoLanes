@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/common/recording/location_recording.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
+import 'package:memolanes/src/rust/api/api.dart' show LocationUpdateResult;
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/src/rust/gps.dart';
 
@@ -21,7 +22,9 @@ void main() {
         speed: 5,
       );
 
-      expect(await recordLocation(data, receivedAt: receivedAt), isTrue);
+      final result = await recordLocation(data, receivedAt: receivedAt);
+      expect(result.pointKept, isTrue);
+      expect(result.previousJourneyFinalized, isFalse);
       final recorded = backend.recorded!;
       expect(recorded.rawGpsPoint.point.latitude, data.latitude);
       expect(recorded.rawGpsPoint.point.longitude, data.longitude);
@@ -38,10 +41,13 @@ class _RecordingApi extends Fake implements RustLibApi {
   ExtendedRawGPSPoint? recorded;
 
   @override
-  Future<bool> crateApiApiOnLocationUpdate({
+  Future<LocationUpdateResult> crateApiApiOnLocationUpdate({
     required ExtendedRawGPSPoint data,
   }) async {
     recorded = data;
-    return true;
+    return const LocationUpdateResult(
+      pointKept: true,
+      previousJourneyFinalized: false,
+    );
   }
 }

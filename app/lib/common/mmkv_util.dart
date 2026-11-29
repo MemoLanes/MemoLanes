@@ -12,6 +12,7 @@ class MMKVKey {
   static const String isRecording = "GpsManager.isRecording";
   static const String smartPowerSavingEnabled =
       'Settings.smartPowerSavingEnabled';
+  static const String recordingStartedAtMs = "GpsManager.recordingStartedAtMs";
   static const String privacyAgreementAccepted = "privacyAgreementAccepted";
   static const String firstLaunchSetupCompletedVersion =
       "FirstLaunchSetup.completedVersion";

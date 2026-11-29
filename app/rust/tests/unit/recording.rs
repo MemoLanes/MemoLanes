@@ -11,6 +11,7 @@ struct Recorder {
     dir: TempDir,
     db: MainDb,
     preprocessor: GpsPreprocessor,
+    boundary: BoundaryTracker,
     raw: bool,
 }
 
@@ -22,16 +23,19 @@ impl Recorder {
             dir,
             db,
             preprocessor: GpsPreprocessor::new(),
+            boundary: BoundaryTracker::default(),
             raw,
         }
     }
 
     fn record(&mut self, point: &ExtendedRawGPSPoint) -> Result<RecordedLocation> {
         let mut next = self.preprocessor.clone();
+        let mut boundary = self.boundary;
         let recorded = self
             .db
-            .with_txn(|txn| record_location(txn, &mut next, point, self.raw))?;
+            .with_txn(|txn| record_location(txn, &mut next, &mut boundary, point, self.raw))?;
         self.preprocessor = next;
+        self.boundary = boundary;
         Ok(recorded)
     }
 
@@ -159,15 +163,15 @@ fn duplicate_and_late_fixes_do_not_reach_preprocessing_or_raw_data() {
 }
 
 #[test]
-fn timestamp_gate_rejects_the_one_twenty_ten_sequence_the_detector_accepts() {
+fn late_fix_is_rejected_after_the_speed_estimate_resets() {
     let points = [point(1, 0.0), point(20, 0.00002), point(10, 0.00004)];
-    let mut old_preprocessor = GpsPreprocessor::new();
+    let mut preprocessor = GpsPreprocessor::new();
     for fix in &points[..2] {
-        old_preprocessor.preprocess(&fix.raw_gps_point);
+        preprocessor.preprocess(&fix.raw_gps_point);
     }
     assert_eq!(
-        old_preprocessor.preprocess(&points[2].raw_gps_point),
-        ProcessResult::Append
+        preprocessor.preprocess(&points[2].raw_gps_point),
+        ProcessResult::Ignore
     );
 
     let mut recorder = Recorder::new(true);

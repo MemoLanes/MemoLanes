@@ -19,6 +19,7 @@ import 'package:memolanes/common/service/location/location_service_factory.dart'
 import 'package:permission_handler/permission_handler.dart';
 // ignore: depend_on_referenced_packages
 import 'package:mmkv_platform_interface/mmkv_platform_interface.dart';
+import 'package:memolanes/src/rust/api/api.dart' show LocationUpdateResult;
 import 'package:memolanes/src/rust/frb_generated.dart' as app_rust;
 import 'package:memolanes/src/rust/gps.dart' show ExtendedRawGPSPoint;
 // Tracelet.ready() constructs a Rust trip manager even in a queue-only test.
@@ -737,9 +738,12 @@ void main() {
     },
   );
 
-  test('Checks a cache drain once before its first eligible fix', () async {
+  test('Notifies when a fix inside a Tracelet drain ends a journey', () async {
     RustLib.initMock(api: _TraceletRustApi());
     addTearDown(RustLib.dispose);
+    final backend = _AppRecordingApi()..finalizeAtLongitude = 3;
+    app_rust.RustLib.initMock(api: backend);
+    addTearDown(app_rust.RustLib.dispose);
     final previousPlatform = TraceletPlatform.instance;
     final platform = _TraceletQueue();
     TraceletPlatform.instance = platform;
@@ -749,23 +753,19 @@ void main() {
     });
     preferences.values[_pendingQueueKey] = true;
 
-    final operations = <String>[];
-    final service = TraceletLocationService(
-      (data) async => operations.add('record ${data.longitude}'),
-      checkBatchStart: (data) async {
-        operations.add('check ${data.longitude}');
-        return data.longitude != 2;
-      },
+    var finalized = 0;
+    final service = createLocationService(
+      LocationBackend.tracelet,
+      () => finalized++,
     );
     await service.flushRecording();
 
-    expect(operations, [
-      'check 2.0',
-      'record 2.0',
-      'check 3.0',
-      'record 3.0',
-      'record 4.0',
+    expect(backend.recorded.map((fix) => fix.rawGpsPoint.point.longitude), [
+      2,
+      3,
+      4,
     ]);
+    expect(finalized, 1);
     expect(platform.rows, isEmpty);
   });
 
@@ -869,6 +869,7 @@ class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
   final recorded = <ExtendedRawGPSPoint>[];
   bool failWrites = false;
   bool hasOngoingJourney = false;
+  double? finalizeAtLongitude;
   final events = <String>[];
 
   @override
@@ -876,11 +877,6 @@ class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
 
   @override
   Future<bool> crateApiApiTryAutoFinalizeJourney() async => false;
-
-  @override
-  Future<bool?> crateApiApiTryAutoFinalizeBeforeLocation({
-    required ExtendedRawGPSPoint data,
-  }) async => false;
 
   @override
   Future<bool> crateApiApiFinalizeOngoingJourney() async {
@@ -891,14 +887,18 @@ class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
   }
 
   @override
-  Future<bool> crateApiApiOnLocationUpdate({
+  Future<LocationUpdateResult> crateApiApiOnLocationUpdate({
     required ExtendedRawGPSPoint data,
   }) async {
     events.add('record');
     if (failWrites) throw StateError('Could not commit fix');
     hasOngoingJourney = true;
     recorded.add(data);
-    return true;
+    return LocationUpdateResult(
+      pointKept: true,
+      previousJourneyFinalized:
+          data.rawGpsPoint.point.longitude == finalizeAtLongitude,
+    );
   }
 }
 

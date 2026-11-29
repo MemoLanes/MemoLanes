@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:memolanes/common/journey_idle_timer.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/recording_health_service.dart';
@@ -23,13 +24,6 @@ enum GpsRecordingStatus { none, recording, paused }
 
 // `recording` requires background location but `justForTracking` does not.
 enum _InternalState { off, recording, justForTracking }
-
-class _RecordingLocationUpdate {
-  final LocationData data;
-  final DateTime receivedAt;
-
-  _RecordingLocationUpdate(this.data, this.receivedAt);
-}
 
 bool _positionTooOld(LocationData data, {int staleThresholdMs = 12 * 1000}) {
   final now = DateTime.now().millisecondsSinceEpoch;
@@ -67,26 +61,24 @@ class GpsManager extends ChangeNotifier {
 
   StreamSubscription<LocationData>? _locationUpdateSub;
 
-  final _recordingLocationUpdatePipe =
-      StreamController<_RecordingLocationUpdate>();
-  int _pendingRecordingLocationUpdates = 0;
-  Completer<void>? _recordingLocationUpdatesDrained;
+  final _recordingQueue = Mutex();
 
   // Notify the user that the recording was unexpectedly stopped.
   // The app is a little hacky so I minted: https://github.com/flutter/flutter/issues/156139
   final _notificationWhenAppIsKilledPlugin = NotificationWhenAppIsKilled();
 
-  // basically, we try to finalize every 30 mins + when there isn't a meaningful update in a while.
-  DateTime? _tryFinalizeJourneyCountDown;
+  late final _idleTimer = JourneyIdleTimer(_checkIdleJourney);
+  Timer? _pausedResumeTimer;
+  late final AppLifecycleListener _lifecycle;
 
   // We only start listening to the location service after this.
   // Otherwise we may start it before the app is fully ready (e.g. i18n not ready).
   bool _fullyReady = false;
 
-  GpsManager() {
-    _locationService = createLocationService(null, _notifyJourneyFinalized);
-    unawaited(_processRecordingLocationUpdatePipe());
-    _initState();
+  GpsManager({bool? wasRecording}) {
+    _locationService = createLocationService(null, _showJourneySaved);
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
+    _initState(wasRecording);
   }
 
   LocationBackend get locationBackend => _locationService.locationBackend;
@@ -97,7 +89,7 @@ class GpsManager extends ChangeNotifier {
     if (backend == locationBackend) return true;
     if (recordingStatus == GpsRecordingStatus.recording) return false;
     final previous = _locationService;
-    final next = createLocationService(backend, _notifyJourneyFinalized);
+    final next = createLocationService(backend, _showJourneySaved);
     try {
       await _stopLocationUpdatesWithoutLock();
       await previous.flushRecording();
@@ -129,7 +121,7 @@ class GpsManager extends ChangeNotifier {
     return true;
   });
 
-  void _initState() async {
+  void _initState(bool? wasRecording) async {
     await _m.protect(() async {
       var initializationFailed = false;
       try {
@@ -141,16 +133,9 @@ class GpsManager extends ChangeNotifier {
           stackTrace,
         );
       }
-      Timer.periodic(const Duration(minutes: 30), (timer) async {
-        await _m.protect(() async {
-          await _tryFinalizeJourneyWithoutLock();
-        });
-        _tryFinalizeJourneyCountDown = DateTime.now();
-      });
-
       if (initializationFailed) {
         recordingStatus = GpsRecordingStatus.paused;
-      } else if (MMKVUtil.getBool(MMKVKey.isRecording) &&
+      } else if ((wasRecording ?? MMKVUtil.getBool(MMKVKey.isRecording)) &&
           await PermissionService().checkLocationPermission()) {
         recordingStatus = GpsRecordingStatus.recording;
       } else if (await api.hasOngoingJourney()) {
@@ -161,17 +146,49 @@ class GpsManager extends ChangeNotifier {
     });
   }
 
-  Future<void> _tryFinalizeJourneyWithoutLock() async {
-    await _locationService.flushRecording();
-    if (await api.tryAutoFinalizeJourney()) {
-      Fluttertoast.showToast(msg: tr("journey.finalize_saved"));
-      if (recordingStatus == GpsRecordingStatus.paused) {
-        recordingStatus = GpsRecordingStatus.none;
-        notifyListeners();
-        await _syncInternalStateWithoutLock();
-      }
-      _notifyJourneyFinalized();
+  void _onResume() {
+    if (!_fullyReady) return;
+    if (recordingStatus == GpsRecordingStatus.recording) {
+      _idleTimer.onResume();
+    } else if (recordingStatus == GpsRecordingStatus.paused) {
+      _pausedResumeTimer ??= Timer(const Duration(seconds: 5), () {
+        _pausedResumeTimer = null;
+        unawaited(
+          _checkIdleJourney(() => recordingStatus == GpsRecordingStatus.paused),
+        );
+      });
     }
+  }
+
+  Future<void> _checkIdleJourney(bool Function() isCurrent) async {
+    try {
+      await _m.protect(() async {
+        if (recordingStatus == GpsRecordingStatus.none || !isCurrent()) return;
+        _locationService.flushPendingUpdates();
+        await _locationService.flushRecording();
+        final finalized = await _recordingQueue.protect(
+          () async => isCurrent() && await api.tryAutoFinalizeJourney(),
+        );
+        if (finalized) await _handleIdleFinalization();
+      });
+    } catch (error, stackTrace) {
+      log.error("[GpsManager] idle finalization failed: $error", stackTrace);
+    }
+  }
+
+  Future<void> _handleIdleFinalization() async {
+    if (recordingStatus == GpsRecordingStatus.paused) {
+      recordingStatus = GpsRecordingStatus.none;
+      notifyListeners();
+      await _syncInternalStateWithoutLock();
+    }
+    _showJourneySaved();
+  }
+
+  void _showJourneySaved() {
+    if (_journeyFinalizedController.isClosed) return;
+    if (_fullyReady) Fluttertoast.showToast(msg: tr("journey.finalize_saved"));
+    _notifyJourneyFinalized();
   }
 
   void _notifyJourneyFinalized() {
@@ -189,6 +206,8 @@ class GpsManager extends ChangeNotifier {
     _lastPositionTooOldTimer?.cancel();
     _lastPositionTooOldTimer = null;
     if (oldState == _InternalState.recording) {
+      // The stopped source has delivered its last batch into the queue.
+      await _recordingQueue.protect(() async {});
       await _notificationWhenAppIsKilledPlugin
           .cancelNotificationOnKillService();
     }
@@ -233,7 +252,17 @@ class GpsManager extends ChangeNotifier {
         // A backend can deliver its first fix before startLocationUpdates
         // completes. Subscribe first so a broadcast stream cannot drop it.
         _internalState = newState;
+        final recordingStartedAtMs =
+            enableBackground && !_locationService.handlesRecording
+            ? MMKVUtil.getInt(MMKVKey.recordingStartedAtMs)
+            : null;
         _locationUpdateSub = _locationService.onLocationUpdate((data) {
+          if (_internalState == _InternalState.recording &&
+              recordingStartedAtMs != null &&
+              data.timestampMs >= recordingStartedAtMs) {
+            final receivedAt = DateTime.now();
+            unawaited(_recordingQueue.protect(() => _record(data, receivedAt)));
+          }
           if (_positionTooOld(data)) {
             return;
           }
@@ -244,11 +273,6 @@ class GpsManager extends ChangeNotifier {
             lastKnownPosition = null;
           }
           notifyListeners();
-
-          if (_internalState == _InternalState.recording &&
-              !_locationService.handlesRecording) {
-            _enqueueRecordingLocationUpdate(data);
-          }
         });
 
         try {
@@ -333,56 +357,16 @@ class GpsManager extends ChangeNotifier {
     return ageMs >= 0 && ageMs <= _lastKnownPositionMaxAge.inMilliseconds;
   }
 
-  void _enqueueRecordingLocationUpdate(LocationData data) {
-    if (_pendingRecordingLocationUpdates == 0) {
-      _recordingLocationUpdatesDrained = Completer<void>();
+  Future<void> _record(LocationData data, DateTime receivedAt) async {
+    try {
+      final result = await recordLocation(data, receivedAt: receivedAt);
+      if (result.previousJourneyFinalized) _showJourneySaved();
+    } catch (error, stackTrace) {
+      log.error(
+        "[GpsManager] record location update failed: $error",
+        stackTrace,
+      );
     }
-    _pendingRecordingLocationUpdates += 1;
-    _recordingLocationUpdatePipe.add(
-      _RecordingLocationUpdate(data, DateTime.now()),
-    );
-  }
-
-  Future<void> _processRecordingLocationUpdatePipe() async {
-    await for (final update in _recordingLocationUpdatePipe.stream) {
-      try {
-        if (_internalState != _InternalState.recording) {
-          continue;
-        }
-        var last = _tryFinalizeJourneyCountDown;
-        if (last != null &&
-            update.receivedAt.difference(last).inSeconds >= 60) {
-          await _m.protect(() async {
-            await _tryFinalizeJourneyWithoutLock();
-          });
-          _tryFinalizeJourneyCountDown = update.receivedAt;
-        }
-
-        var meaningful = await recordLocation(
-          update.data,
-          receivedAt: update.receivedAt,
-        );
-
-        if (meaningful) {
-          _tryFinalizeJourneyCountDown = update.receivedAt;
-        }
-      } catch (error, stackTrace) {
-        log.error(
-          "[GpsManager] record location update failed: $error",
-          stackTrace,
-        );
-      } finally {
-        _pendingRecordingLocationUpdates -= 1;
-        if (_pendingRecordingLocationUpdates == 0) {
-          _recordingLocationUpdatesDrained?.complete();
-          _recordingLocationUpdatesDrained = null;
-        }
-      }
-    }
-  }
-
-  Future<void> _drainRecordingLocationUpdates() {
-    return _recordingLocationUpdatesDrained?.future ?? Future<void>.value();
   }
 
   Future<void> changeRecordingState(GpsRecordingStatus to) async {
@@ -393,11 +377,15 @@ class GpsManager extends ChangeNotifier {
       if (!await _locationService.prepareRecording()) return;
     }
 
-    var needToFinalize = false;
-    await _drainRecordingLocationUpdates();
-
     await _m.protect(() async {
-      needToFinalize = recordingStatus != to && to == GpsRecordingStatus.none;
+      final needToFinalize =
+          recordingStatus != to && to == GpsRecordingStatus.none;
+      if (to == GpsRecordingStatus.recording && recordingStatus != to) {
+        MMKVUtil.putInt(
+          MMKVKey.recordingStartedAtMs,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      }
       recordingStatus = to;
 
       notifyListeners();
@@ -443,12 +431,19 @@ class GpsManager extends ChangeNotifier {
   }
 
   void readyToStart() {
-    _fullyReady = true;
+    _idleTimer.restart();
     // sync internal state for the first time
     unawaited(
       _m
           .protect(() async {
-            await _tryFinalizeJourneyWithoutLock();
+            _fullyReady = true;
+            // A restored recording may still receive fixes sampled before launch.
+            if (recordingStatus == GpsRecordingStatus.paused) {
+              await _locationService.flushRecording();
+              if (await api.tryAutoFinalizeJourney()) {
+                await _handleIdleFinalization();
+              }
+            }
             await _syncInternalStateWithoutLock();
           })
           .catchError((Object error, StackTrace stackTrace) {
@@ -462,10 +457,14 @@ class GpsManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _idleTimer.cancel();
+    _pausedResumeTimer?.cancel();
     _lastPositionTooOldTimer?.cancel();
+    _locationService.flushPendingUpdates();
+    unawaited(_locationUpdateSub?.cancel());
     unawaited(_locationService.stopLocationUpdates());
-    unawaited(_recordingLocationUpdatePipe.close());
-    unawaited(_journeyFinalizedController.close());
+    unawaited(_recordingQueue.protect(_journeyFinalizedController.close));
     RecordingHealthService.instance.stop();
     super.dispose();
   }
