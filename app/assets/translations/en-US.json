@@ -16,16 +16,20 @@
     },
     "recording": {
       "title": "Start a journey",
-      "body": "Tap the main button to record your footsteps. Pause or resume recording, then tap the square stop button to finish and save.",
+      "body": "Tap the main button to start recording your footsteps. You can pause or resume while recording. To finish and save a journey, tap the square stop button manually or let the app detect when to end it automatically.",
       "rec_hint": "REC appears in the upper left while recording. It disappears when you pause or finish."
     },
     "map_controls": {
       "title": "Map tools",
-      "body": "Arrow: show your location and follow it on the map. Tap again to turn it off.\n\nACC: check GPS accuracy; smaller numbers are better. With a GPS fix, tap for details.\n\nLayers: show your current journey, ground tracks, or flights, together or separately."
+      "body": "Arrow: show your location and follow it on the map.\n\nACC: check GPS accuracy; smaller numbers are better.\n\nLayers: show your current journey, ground tracks, or flights, together or separately."
+    },
+    "map_screenshot": {
+      "title": "Map screenshots",
+      "body": "Tap the map once to enter screenshot mode, then tap the camera button in the upper right to take a screenshot."
     },
     "time_range": {
-      "title": "Select time",
-      "body": "Drag the timeline or tap the date button on the left to view journeys by year, month, day, or a custom date range."
+      "title": "Select a time to revisit your journeys",
+      "body": "Tap the button on the left to switch selection modes. On the right, drag along the timeline to select a time or choose a date range on the calendar."
     },
     "journeys": {
       "title": "Select a journey date",
@@ -42,7 +46,7 @@
     },
     "settings": {
       "title": "Settings",
-      "body": "In Settings, you can adjust recording, maps, and appearance, and manage journey data. Replay this guide in About MemoLanes → Getting started."
+      "body": "In Settings, you can adjust recording settings, change maps and appearance, and manage journey data. Replay this guide in About MemoLanes → Getting started."
     }
   },
   "screenshot": {

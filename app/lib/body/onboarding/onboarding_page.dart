@@ -10,6 +10,8 @@ import 'package:memolanes/body/time_machine/time_range_picker.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/bottom_nav_bar.dart';
+import 'package:memolanes/common/component/map_controls/map_overlay_actions.dart';
+import 'package:memolanes/common/component/map_controls/screenshot_button.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/component/recording_buttons.dart';
 import 'package:memolanes/common/mmkv_util.dart';
@@ -61,6 +63,7 @@ class OnboardingPage extends StatefulWidget {
 class _OnboardingPageState extends State<OnboardingPage> {
   final _recordingKey = GlobalKey();
   final _mapControlsKey = GlobalKey();
+  final _screenshotKey = GlobalKey();
   final _timeRangeKey = GlobalKey();
   final _calendarKey = GlobalKey();
   final _recordKey = GlobalKey();
@@ -124,6 +127,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Widget _buildControls(BuildContext context, OnboardingStep step) {
+    if (step == OnboardingStep.mapScreenshot) {
+      return MapOverlayActions(
+        actions: [
+          MapScreenshotButton(
+            key: _screenshotKey,
+            onPressed: () {},
+            busy: false,
+          ),
+        ],
+      );
+    }
     return switch (step.tab) {
       0 => NormalMapOverlay(
         trackingMode: TrackingMode.off,
@@ -178,12 +192,14 @@ class _OnboardingPageState extends State<OnboardingPage> {
         final target = switch (step) {
           OnboardingStep.recording => _recordingKey,
           OnboardingStep.mapControls => _mapControlsKey,
+          OnboardingStep.mapScreenshot => _screenshotKey,
           OnboardingStep.timeRange => _timeRangeKey,
           OnboardingStep.journeys => _calendarKey,
           OnboardingStep.journeyRecord => _recordKey,
           _ => null,
         };
         return AppNavigationShell(
+          navigationVisible: step != OnboardingStep.mapScreenshot,
           navigationBuilder: (_, {required axis}) => ExcludeFocus(
             child: BottomNavBar(
               selectedIndex: step.tab,

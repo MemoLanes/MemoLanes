@@ -81,7 +81,7 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
               target?.center ?? layout.controlRegion.center,
             ),
             navigationBounds: nav,
-            skipRegion: layout.regionFor(layout.safeBounds.topRight),
+            skipRegion: layout.regionFor(layout.safeBounds.topLeft),
           );
 
           return BlockSemantics(
@@ -342,7 +342,8 @@ class _CoachLayout extends MultiChildLayoutDelegate {
     final viewport = Offset.zero & size;
     final skipArea = geometryInset(geometry.skipRegion.intersect(viewport));
     final skipSize = layoutChild('skip', BoxConstraints.loose(skipArea.size));
-    final skipOffset = skipArea.topRight - Offset(skipSize.width, 0);
+    // Keep Skip fixed at the upper left, clear of the screenshot camera.
+    final skipOffset = skipArea.topLeft;
     positionChild('skip', skipOffset);
     final region = geometryInset(geometry.cardRegion.intersect(viewport));
     final clearRegions = geometryClear(
@@ -410,10 +411,10 @@ class _CoachLayout extends MultiChildLayoutDelegate {
         geometry.navigationBounds.inflate(8),
     ];
     yield* geometry_helpers.clearRegions(region, [skip, ...navigation]);
-    if (region.overlaps(skip) && skip.left > region.left) {
-      // The card can use the full height to the left of the small skip button.
+    if (region.overlaps(skip) && skip.right < region.right) {
+      // The card can use the full height to the right of the small skip button.
       yield* geometry_helpers.clearRegions(
-        Rect.fromLTRB(region.left, region.top, skip.left, region.bottom),
+        Rect.fromLTRB(skip.right, region.top, region.right, region.bottom),
         navigation,
       );
     }

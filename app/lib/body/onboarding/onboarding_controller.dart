@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 enum OnboardingStep {
   recording(0, 'recording'),
   mapControls(0, 'map_controls'),
+  mapScreenshot(0, 'map_screenshot'),
   timeRange(1, 'time_range'),
   journeys(2, 'journeys'),
   journeyRecord(2, 'journey_record'),
