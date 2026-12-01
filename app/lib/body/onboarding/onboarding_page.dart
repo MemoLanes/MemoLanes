@@ -17,12 +17,25 @@ import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/journey_header.dart';
 
+const _currentOnboardingVersion = 1;
+
+bool isCurrentVersionPending() =>
+    MMKVUtil.getInt(MMKVKey.onboardingCompletedVersion) <
+    _currentOnboardingVersion;
+
 Future<void> showGettingStarted(
   BuildContext context, {
   Listenable? interruptOn,
 }) async {
-  if (await const OnboardingPage().show(context, interruptOn: interruptOn)) {
-    MMKVUtil.putBool(MMKVKey.onboardingCompleted, true);
+  final completed = await const OnboardingPage().show(
+    context,
+    interruptOn: interruptOn,
+  );
+  if (completed && isCurrentVersionPending()) {
+    MMKVUtil.putInt(
+      MMKVKey.onboardingCompletedVersion,
+      _currentOnboardingVersion,
+    );
   }
 }
 
@@ -108,19 +121,22 @@ class _OnboardingPageState extends State<OnboardingPage> {
       _sampleDate.day,
       9,
     );
-    return JourneyListController.inMemory([
-      JourneyHeader(
-        id: 'onboarding-example',
-        revision: 'preview',
-        journeyDate: _sampleDate.toFrbNaiveDate(),
-        createdAt: start,
-        start: start,
-        journeyType: JourneyType.vector,
-        journeyKind: JourneyKind.defaultKind,
-        note: context.tr('onboarding.journey_record.example'),
-        hasRawData: false,
-      ),
-    ]);
+    final sample = JourneyHeader(
+      id: 'onboarding-example',
+      revision: 'preview',
+      journeyDate: _sampleDate.toFrbNaiveDate(),
+      createdAt: start,
+      start: start,
+      journeyType: JourneyType.vector,
+      journeyKind: JourneyKind.defaultKind,
+      note: context.tr('onboarding.journey_record.example'),
+      hasRawData: false,
+    );
+    return JourneyListController(
+      earliestJourneyDateLoader: () async => _sampleDate,
+      journeyDatesLoader: (_) async => [_sampleDate],
+      journeyHeadersLoader: (_, _) async => [sample],
+    );
   }
 
   Widget _buildControls(BuildContext context, OnboardingStep step) {

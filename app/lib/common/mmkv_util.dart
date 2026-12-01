@@ -13,7 +13,8 @@ class MMKVKey {
   static const String privacyAgreementAccepted = "privacyAgreementAccepted";
   static const String firstLaunchSetupCompletedVersion =
       "FirstLaunchSetup.completedVersion";
-  static const String onboardingCompleted = 'Onboarding.spotlightCompleted';
+  static const String onboardingCompletedVersion =
+      'Onboarding.onboardingCompletedVersion';
   static const String worldviewPreference = "Settings.worldview";
   static const String mapStyle = "mapStyle";
   static const String customBasemaps = "Settings.custom_basemaps";

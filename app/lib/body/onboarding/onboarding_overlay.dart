@@ -86,9 +86,8 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
 
           return BlockSemantics(
             child: PointerInterceptor(
-              child: GestureDetector(
+              child: Listener(
                 behavior: HitTestBehavior.opaque,
-                onTap: () {},
                 child: CustomPaint(
                   painter: _SpotlightPainter(placement),
                   child: CustomMultiChildLayout(
