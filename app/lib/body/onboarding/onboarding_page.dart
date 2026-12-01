@@ -23,12 +23,10 @@ const onboarding = Onboarding();
 
 class Onboarding {
   const Onboarding({
-    OnboardingPage page = const OnboardingPage(),
-    int Function(String) readInt = MMKVUtil.getInt,
-    void Function(String, int) writeInt = MMKVUtil.putInt,
-  }) : _page = page,
-       _readInt = readInt,
-       _writeInt = writeInt;
+    this._page = const OnboardingPage(),
+    this._readInt = MMKVUtil.getInt,
+    this._writeInt = MMKVUtil.putInt,
+  });
 
   static const _version = 1;
   final OnboardingPage _page;
