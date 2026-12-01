@@ -50,10 +50,14 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
           final globalTarget = controller.targetBounds;
           Rect? target;
           if (box != null && box.hasSize && globalTarget != null) {
+            // The screenshot camera can sit in the Duo rail outside the safe area.
+            final targetClip = controller.step == OnboardingStep.mapScreenshot
+                ? Offset.zero & box.size
+                : layout.safeBounds;
             final local = Rect.fromPoints(
               box.globalToLocal(globalTarget.topLeft),
               box.globalToLocal(globalTarget.bottomRight),
-            ).intersect(layout.safeBounds);
+            ).intersect(targetClip);
             if (!local.isEmpty) target = local.inflate(6);
           }
 

@@ -11,6 +11,8 @@ import 'package:memolanes/body/onboarding/onboarding_controller.dart';
 import 'package:memolanes/body/onboarding/onboarding_overlay.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
+import 'package:memolanes/common/component/bottom_nav_bar.dart';
+import 'package:memolanes/common/component/map_controls/screenshot_button.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
@@ -19,6 +21,7 @@ import 'package:memolanes/src/rust/journey_header.dart';
 import 'package:memolanes/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
+import 'support/duo_hardware_test_data.dart';
 import 'support/no_location_gps.dart';
 
 const _homeKey = ValueKey('test-home');
@@ -43,6 +46,7 @@ Future<void> _pumpApp(
   Locale locale = const Locale('en', 'US'),
   double textScale = 1,
   DuoBarEdge barEdge = DuoBarEdge.unknown,
+  DuoHardware hardware = DuoHardware.none,
   GpsManager Function() createGps = NoLocationGps.new,
 }) async {
   await tester.runAsync(() async {
@@ -67,7 +71,10 @@ Future<void> _pumpApp(
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(textScaler: TextScaler.linear(textScale)),
-                child: DuoBarScope(edge: barEdge, child: child!),
+                child: DuoHardwareScope(
+                  hardware: hardware,
+                  child: DuoBarScope(edge: barEdge, child: child!),
+                ),
               ),
               home: home,
             ),
@@ -137,6 +144,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(_controller(tester).step, OnboardingStep.mapControls);
     expect(find.byKey(const ValueKey('record-active')), findsOneWidget);
+    await tester.tap(_next);
+    await tester.pumpAndSettle();
+    expect(_controller(tester).step, OnboardingStep.mapScreenshot);
+    expect(find.text('Map screenshots'), findsOneWidget);
+    expect(find.byType(BottomNavBar), findsNothing);
+    final camera = tester.getRect(find.byType(MapScreenshotButton));
+    expect(_controller(tester).targetBounds, camera);
+    expect(tester.getRect(_skip).overlaps(camera), isFalse);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_controller(tester).step, OnboardingStep.mapControls);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(_controller(tester).step, OnboardingStep.recording);
@@ -158,6 +176,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(await replay, isTrue);
   });
+
+  testWidgets('the screenshot guide highlights a camera in the Duo rail', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(678, 466);
+    tester.view.viewPadding = const FakeViewPadding(left: 84, bottom: 34);
+    addTearDown(tester.view.reset);
+    await _pumpApp(
+      tester,
+      barEdge: DuoBarEdge.left,
+      hardware: const DuoHardware(
+        hasHinge: true,
+        status: DuoHingeStatus.closed,
+        cameras: [DuoRegion(Rect.fromLTWH(0, 0, 84, 64), isActive: true)],
+      ),
+    );
+    final home = tester.element(find.byKey(_homeKey));
+    final result = _tour.show(home);
+    await tester.pumpAndSettle();
+    await _advanceTo(tester, OnboardingStep.mapScreenshot);
+    final camera = tester.getRect(find.byType(MapScreenshotButton));
+    expect(camera.right, lessThanOrEqualTo(84));
+    expect(find.text('Map screenshots'), findsOneWidget);
+    expect(tester.getRect(_skip).overlaps(camera), isFalse);
+    expect(find.textContaining('Tap the map once'), findsOneWidget);
+    _controller(tester).finish();
+    await tester.pumpAndSettle();
+    expect(await result, isTrue);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
   for (final (size, barEdge) in [
     (const Size(678, 466), DuoBarEdge.right),
