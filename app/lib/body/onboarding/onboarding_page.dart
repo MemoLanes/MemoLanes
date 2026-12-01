@@ -17,25 +17,33 @@ import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/journey_header.dart';
 
-const _currentOnboardingVersion = 1;
+const onboarding = Onboarding();
 
-bool isCurrentVersionPending() =>
-    MMKVUtil.getInt(MMKVKey.onboardingCompletedVersion) <
-    _currentOnboardingVersion;
+class Onboarding {
+  const Onboarding({
+    OnboardingPage page = const OnboardingPage(),
+    int Function(String) readInt = MMKVUtil.getInt,
+    void Function(String, int) writeInt = MMKVUtil.putInt,
+  }) : _page = page,
+       _readInt = readInt,
+       _writeInt = writeInt;
 
-Future<void> showGettingStarted(
-  BuildContext context, {
-  Listenable? interruptOn,
-}) async {
-  final completed = await const OnboardingPage().show(
-    context,
-    interruptOn: interruptOn,
-  );
-  if (completed && isCurrentVersionPending()) {
-    MMKVUtil.putInt(
-      MMKVKey.onboardingCompletedVersion,
-      _currentOnboardingVersion,
-    );
+  static const _version = 1;
+  final OnboardingPage _page;
+  final int Function(String) _readInt;
+  final void Function(String, int) _writeInt;
+
+  bool isCurrentVersionPending() =>
+      _readInt(MMKVKey.onboardingCompletedVersion) < _version;
+
+  Future<void> showGettingStarted(
+    BuildContext context, {
+    Listenable? interruptOn,
+  }) async {
+    final completed = await _page.show(context, interruptOn: interruptOn);
+    if (completed && isCurrentVersionPending()) {
+      _writeInt(MMKVKey.onboardingCompletedVersion, _version);
+    }
   }
 }
 

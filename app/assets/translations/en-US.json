@@ -29,11 +29,11 @@
     },
     "journeys": {
       "title": "Select a journey date",
-      "body": "Select a date to view that day's journeys in the records below."
+      "body": "Select a date to see that day's journeys."
     },
     "journey_record": {
       "title": "Select a journey",
-      "body": "Tap a journey in the day's records to view its route and details, edit notes, or draw and erase tracks. Save your changes when finished.",
+      "body": "Tap a journey to view its route and details, edit notes, or draw and erase tracks. Save your changes when finished.",
       "example": "Example journey · For this tour only"
     },
     "achievements": {

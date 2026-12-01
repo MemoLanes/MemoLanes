@@ -176,12 +176,17 @@ void main() {
     );
     await tester.pumpAndSettle();
     final home = tester.element(find.byKey(_homeKey));
-    const tour = OnboardingPage(map: SizedBox.expand());
+    final saved = <String, int>{};
+    Onboarding openOnboarding() => Onboarding(
+      page: const OnboardingPage(map: SizedBox.expand()),
+      readInt: (key) => saved[key] ?? 0,
+      writeInt: (key, value) => saved[key] = value,
+    );
     final tourPage = find.byType(OnboardingPage);
-    bool? completed;
-    final startup = service.runBeforeStartupShare((shareArrivals) async {
-      completed = await tour.show(home, interruptOn: shareArrivals);
-    });
+    final startup = service.runBeforeStartupShare(
+      (shares) =>
+          openOnboarding().showGettingStarted(home, interruptOn: shares),
+    );
     unawaited(
       startup.then((_) {
         if (!uiReady.isCompleted) uiReady.complete();
@@ -198,7 +203,7 @@ void main() {
     handler.events.add(_media('late.mldx'));
     await tester.pumpAndSettle();
     expect(tourPage, findsNothing);
-    expect(completed, isFalse);
+    expect(saved, isEmpty);
     expect(find.text('Receive late.mldx?'), findsOneWidget);
 
     tester
@@ -207,7 +212,19 @@ void main() {
         .first
         .onPressed();
     await tester.pumpAndSettle();
-    final replay = tour.show(home);
+    final nextLaunch = openOnboarding();
+    expect(nextLaunch.isCurrentVersionPending(), isTrue);
+    final retry = service.runBeforeStartupShare(
+      (shares) => nextLaunch.showGettingStarted(home, interruptOn: shares),
+    );
+    await tester.pumpAndSettle();
+    expect(tourPage, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('onboarding-skip')));
+    await tester.pumpAndSettle();
+    await retry;
+    expect(openOnboarding().isCurrentVersionPending(), isFalse);
+
+    final replay = openOnboarding().showGettingStarted(home);
     await tester.pumpAndSettle();
     handler.events.add(_media('latest.mldx'));
     await tester.pumpAndSettle();
@@ -220,6 +237,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('onboarding-skip')));
     await tester.pumpAndSettle();
-    expect(await replay, isTrue);
+    await replay;
+    expect(tourPage, findsNothing);
   });
 }
