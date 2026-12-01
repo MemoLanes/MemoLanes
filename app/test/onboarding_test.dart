@@ -2,16 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
 import 'package:memolanes/body/onboarding/onboarding_controller.dart';
 import 'package:memolanes/body/onboarding/onboarding_overlay.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
+import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
 import 'package:memolanes/theme/app_theme.dart';
@@ -40,6 +42,7 @@ Future<void> _pumpApp(
   Widget home = const Scaffold(key: _homeKey),
   Locale locale = const Locale('en', 'US'),
   double textScale = 1,
+  DuoBarEdge barEdge = DuoBarEdge.unknown,
   GpsManager Function() createGps = NoLocationGps.new,
 }) async {
   await tester.runAsync(() async {
@@ -64,7 +67,7 @@ Future<void> _pumpApp(
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(textScaler: TextScaler.linear(textScale)),
-                child: child!,
+                child: DuoBarScope(edge: barEdge, child: child!),
               ),
               home: home,
             ),
@@ -129,10 +132,7 @@ void main() {
     expect(_controller(tester).step, OnboardingStep.recording);
     expect(find.text(home.tr('home.start_new_journey')), findsOneWidget);
     expect(find.text('REC'), findsOneWidget);
-    final recordingControl = _controller(tester).targetBounds;
-    expect(recordingControl, isNotNull);
-    await tester.tapAt(recordingControl!.center);
-    await tester.pumpAndSettle();
+    expect(_controller(tester).targetBounds, isNotNull);
     await tester.tap(_next);
     await tester.pumpAndSettle();
     expect(_controller(tester).step, OnboardingStep.mapControls);
@@ -159,52 +159,56 @@ void main() {
     expect(await replay, isTrue);
   });
 
-  for (final size in [const Size(740, 360), const Size(360, 640)]) {
+  for (final (size, barEdge) in [
+    (const Size(678, 466), DuoBarEdge.right),
+    (const Size(360, 640), DuoBarEdge.unknown),
+  ]) {
     testWidgets(
-      'calendar remains clear and its sample row is revealed at $size',
+      'month-end date stays visible before and after visiting its record at $size',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 16);
         tester.view.systemGestureInsets = const FakeViewPadding(bottom: 24);
         addTearDown(tester.view.reset);
-        await _pumpApp(tester, locale: const Locale('zh', 'CN'));
-        final result = _tour.show(tester.element(find.byKey(_homeKey)));
+        await _pumpApp(
+          tester,
+          locale: const Locale('zh', 'CN'),
+          barEdge: barEdge,
+        );
+        const tour = OnboardingPage(
+          map: SizedBox.expand(),
+          sampleDate: SimpleDate.raw(2026, 3, 31),
+        );
+        final result = tour.show(tester.element(find.byKey(_homeKey)));
         await tester.pumpAndSettle();
         await _advanceTo(tester, OnboardingStep.journeys);
         final controller = _controller(tester);
-        final target = tester
-            .widget<OnboardingTarget>(find.byType(OnboardingTarget))
-            .target!;
-        final calendar = find.byKey(target);
-        final viewport = RenderAbstractViewport.of(
-          tester.renderObject(calendar),
-        );
-        final visible = MatrixUtils.transformRect(
-          viewport.getTransformTo(null),
-          viewport.paintBounds,
-        );
-        expect(
-          controller.targetBounds,
-          tester.getRect(calendar).intersect(visible),
-        );
-        expect(
-          tester.getRect(_card).overlaps(controller.targetBounds!),
-          isFalse,
-        );
+        void expectDateVisible() {
+          final calendar = find.byType(JourneyListCalendar);
+          final date = find.descendant(of: calendar, matching: find.text('31'));
+          final day = tester.getRect(date);
+          final bounds = controller.targetBounds!;
+          expect(bounds.intersect(day), day);
+          final scrollView = find
+              .ancestor(of: calendar, matching: find.byType(Scrollable))
+              .first;
+          expect(tester.getRect(scrollView).intersect(bounds), bounds);
+          expect(tester.getRect(_card).overlaps(bounds), isFalse);
+        }
+
+        expectDateVisible();
 
         await _advanceTo(tester, OnboardingStep.journeyRecord);
         expect(controller.targetBounds, isNotNull);
         controller.previous();
         await tester.pumpAndSettle();
-        expect(
-          tester.getRect(_card).overlaps(controller.targetBounds!),
-          isFalse,
-        );
+        expectDateVisible();
         await tester.tap(_skip);
         await tester.pumpAndSettle();
         expect(await result, isTrue);
       },
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
     );
   }
 

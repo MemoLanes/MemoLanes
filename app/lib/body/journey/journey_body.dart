@@ -24,7 +24,7 @@ class JourneyBody extends StatefulWidget {
     this.refreshRevision = 0,
     this.createController,
     this.scrollController,
-    this.calendarKey,
+    this.selectedDayKey,
     this.firstRecordKey,
     this.showNotes = false,
   });
@@ -35,7 +35,7 @@ class JourneyBody extends StatefulWidget {
   /// Supplies the controller that this body initializes and owns.
   final JourneyListController Function()? createController;
   final ScrollController? scrollController;
-  final Key? calendarKey;
+  final Key? selectedDayKey;
   final Key? firstRecordKey;
   final bool showNotes;
 
@@ -198,9 +198,9 @@ class _JourneyBodyState extends State<JourneyBody> {
   }
 
   Widget _calendar(SimpleDate firstDate) => _CalendarSurface(
-    key: widget.calendarKey,
     child: JourneyListCalendar(
       key: _calendarKey,
+      selectedDayKey: widget.selectedDayKey,
       controller: _controller,
       firstDate: firstDate,
       fitLabels: true,
@@ -274,7 +274,7 @@ class _JourneyBodyState extends State<JourneyBody> {
 }
 
 class _CalendarSurface extends StatelessWidget {
-  const _CalendarSurface({super.key, required this.child});
+  const _CalendarSurface({required this.child});
 
   final Widget child;
 

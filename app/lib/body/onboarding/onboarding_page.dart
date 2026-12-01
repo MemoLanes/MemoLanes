@@ -41,9 +41,14 @@ Future<void> showGettingStarted(
 
 /// Owns the tour and previews independently of the live home tab and map.
 class OnboardingPage extends StatefulWidget {
-  const OnboardingPage({super.key, this.map = const _PreviewMap()});
+  const OnboardingPage({
+    super.key,
+    this.map = const _PreviewMap(),
+    this.sampleDate,
+  });
 
   final Widget map;
+  final SimpleDate? sampleDate;
 
   Future<bool> show(BuildContext context, {Listenable? interruptOn}) async {
     if (!context.mounted || ModalRoute.isCurrentOf(context) != true) {
@@ -75,11 +80,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
   final _recordingKey = GlobalKey();
   final _mapControlsKey = GlobalKey();
   final _timeRangeKey = GlobalKey();
-  final _calendarKey = GlobalKey();
+  final _selectedDayKey = GlobalKey();
   final _recordKey = GlobalKey();
   final _journeyScroll = ScrollController();
   late final _guide = OnboardingController(finish: _finish);
-  late final _sampleDate = SimpleDate.today();
+  late final _sampleDate = widget.sampleDate ?? SimpleDate.today();
   bool _scrollScheduled = false;
 
   void _finish() {
@@ -105,11 +110,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
       }
       final position = _journeyScroll.position;
       if (!position.hasContentDimensions) return;
-      // shortcut: one sample row, use its anchor if the preview adds rows.
-      final offset = _guide.step == OnboardingStep.journeyRecord
-          ? position.maxScrollExtent
-          : position.minScrollExtent;
-      if (offset != position.pixels) position.jumpTo(offset);
+      if (_guide.step == OnboardingStep.journeys) {
+        final day = _selectedDayKey.currentContext;
+        if (day != null) Scrollable.ensureVisible(day, alignment: 0.5);
+      } else if (position.pixels != position.maxScrollExtent) {
+        // The preview contains a single record at the end of the list.
+        position.jumpTo(position.maxScrollExtent);
+      }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -171,7 +178,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
             showNotes: true,
             createController: () => _sampleJourneys(context),
             scrollController: _journeyScroll,
-            calendarKey: _calendarKey,
+            selectedDayKey: _selectedDayKey,
             firstRecordKey: _recordKey,
           ),
         ),
@@ -195,7 +202,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           OnboardingStep.recording => _recordingKey,
           OnboardingStep.mapControls => _mapControlsKey,
           OnboardingStep.timeRange => _timeRangeKey,
-          OnboardingStep.journeys => _calendarKey,
+          OnboardingStep.journeys => _selectedDayKey,
           OnboardingStep.journeyRecord => _recordKey,
           _ => null,
         };

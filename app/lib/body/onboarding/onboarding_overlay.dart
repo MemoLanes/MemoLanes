@@ -387,16 +387,17 @@ class _CoachLayout extends MultiChildLayoutDelegate {
         maxHeight: area.height,
       ),
     );
-    final focus = target?.center ?? area.center;
+    // In local coordinates a full-width card has exactly zero room to move.
+    final focus = (target?.center ?? area.center) - area.topLeft;
     final left = (focus.dx - cardSize.width / 2).clamp(
-      area.left,
-      area.right - cardSize.width,
+      0.0,
+      area.width - cardSize.width,
     );
     final top = (focus.dy - cardSize.height / 2).clamp(
-      area.top,
-      area.bottom - cardSize.height,
+      0.0,
+      area.height - cardSize.height,
     );
-    geometry.card = Offset(left, top) & cardSize;
+    geometry.card = (area.topLeft + Offset(left, top)) & cardSize;
     positionChild('card', geometry.card.topLeft);
   }
 

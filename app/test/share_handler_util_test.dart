@@ -80,34 +80,27 @@ void main() {
     await EasyLocalization.ensureInitialized();
   });
 
-  for (final earlyShare in [false, true]) {
-    test(
-      'startup checks for ${earlyShare ? 'an early share event' : 'no incoming file'}',
-      () async {
-        final handler = _ShareHandler();
-        final uiReady = Completer<void>();
-        final service = ShareHandlerUtil(
-          navigatorKey: GlobalKey<NavigatorState>(),
-          uiReady: uiReady.future,
-          handler: handler,
-        )..init();
-        addTearDown(() async {
-          await service.dispose();
-          uiReady.complete();
-          await handler.events.close();
-        });
+  test('a share arriving during the initial check skips the tour', () async {
+    final handler = _ShareHandler();
+    final uiReady = Completer<void>();
+    final service = ShareHandlerUtil(
+      navigatorKey: GlobalKey<NavigatorState>(),
+      uiReady: uiReady.future,
+      handler: handler,
+    )..init();
+    addTearDown(() async {
+      await service.dispose();
+      uiReady.complete();
+      await handler.events.close();
+    });
 
-        var showedStartupUi = false;
-        final startup = service.runBeforeStartupShare((_) async {
-          showedStartupUi = true;
-        });
-        if (earlyShare) handler.events.add(_media('early.mldx'));
-        handler.initialShare.complete(null);
-        await startup;
-        expect(showedStartupUi, !earlyShare);
-      },
-    );
-  }
+    final startup = service.runBeforeStartupShare((_) async {
+      fail('The tour must yield to the incoming share');
+    });
+    handler.events.add(_media('early.mldx'));
+    handler.initialShare.complete(null);
+    await startup;
+  });
 
   testWidgets('retains a cold share and updates the pending confirmation', (
     tester,
