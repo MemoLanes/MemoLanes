@@ -16,7 +16,7 @@
     },
     "recording": {
       "title": "Start a journey",
-      "body": "Tap the main button to start recording your footsteps. You can pause or resume while recording. To finish and save a journey, tap the square stop button manually or let the app detect when to end it automatically.",
+      "body": "Tap “Start new journey” to start recording. The app continuously records your route and automatically saves it in segments. You can also pause or resume at any time, or tap the stop button to end your journey manually.",
       "rec_hint": "REC appears in the upper left while recording. It disappears when you pause or finish."
     },
     "map_controls": {
