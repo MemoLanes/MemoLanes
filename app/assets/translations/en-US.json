@@ -46,7 +46,7 @@
     },
     "settings": {
       "title": "Settings",
-      "body": "In Settings, you can adjust recording settings, change maps and appearance, and manage journey data. Replay this guide in About MemoLanes → Getting started."
+      "body": "In Settings, you can adjust recording settings, change maps and appearance, and manage journey data. We recommend backing up your data regularly using Data → Export All Data.\nYou can revisit this guide under About MemoLanes → Getting started."
     }
   },
   "screenshot": {
