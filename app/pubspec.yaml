@@ -94,6 +94,7 @@ dependencies:
   flutter_svg: ^2.4.0
   screenshot_detect: ^2.0.0
   tracelet: ^3.8.10
+  tracelet_platform_interface: ^3.8.10
 
 dependency_overrides:
   # Keep the SDK and its generated transport on the same revision.

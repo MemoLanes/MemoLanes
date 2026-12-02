@@ -11,6 +11,7 @@ import 'package:memolanes/common/recording/location_recording.dart';
 import 'package:memolanes/common/service/location/last_known_location.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
 import 'package:memolanes/common/service/location/location_service_factory.dart';
+import 'package:memolanes/common/service/location/tracelet_location_service.dart';
 import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
@@ -82,6 +83,11 @@ class GpsManager extends ChangeNotifier {
   }
 
   LocationBackend get locationBackend => _locationService.locationBackend;
+
+  bool get _traceletIsRecording {
+    final service = _locationService;
+    return service is TraceletLocationService && service.isRecording;
+  }
 
   Future<bool> setLocationBackend(
     LocationBackend backend,
@@ -214,6 +220,13 @@ class GpsManager extends ChangeNotifier {
   }
 
   Future<void> _syncInternalStateWithoutLock() async {
+    // A shortcut can pause a restored recording before the first frame
+    // connects the GPS stream.
+    if (_internalState == _InternalState.off &&
+        recordingStatus != GpsRecordingStatus.recording &&
+        _traceletIsRecording) {
+      await _stopLocationUpdatesWithoutLock();
+    }
     // do nothing until fully ready, we will sync it again when it becomes ready
     // for the first time.
     if (!_fullyReady) {
@@ -396,7 +409,8 @@ class GpsManager extends ChangeNotifier {
           await _locationService.flushRecording();
         }
       } catch (_) {
-        recordingStatus = _internalState == _InternalState.recording
+        recordingStatus =
+            _internalState == _InternalState.recording || _traceletIsRecording
             ? GpsRecordingStatus.recording
             : GpsRecordingStatus.paused;
         notifyListeners();

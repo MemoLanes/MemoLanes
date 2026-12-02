@@ -1508,7 +1508,7 @@ packages:
     source: git
     version: "3.8.10"
   tracelet_platform_interface:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       path: "packages/tracelet_platform_interface"
       ref: "codex/memolanes"
