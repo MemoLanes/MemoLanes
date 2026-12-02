@@ -1485,7 +1485,7 @@ packages:
     description:
       path: "packages/tracelet"
       ref: "codex/memolanes"
-      resolved-ref: "7dbb97b85abad8dd8d8cc357a3e0b8024a7e6caa"
+      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"
@@ -1494,7 +1494,7 @@ packages:
     description:
       path: "packages/tracelet_android"
       ref: "codex/memolanes"
-      resolved-ref: "7dbb97b85abad8dd8d8cc357a3e0b8024a7e6caa"
+      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"
@@ -1503,7 +1503,7 @@ packages:
     description:
       path: "packages/tracelet_ios"
       ref: "codex/memolanes"
-      resolved-ref: "7dbb97b85abad8dd8d8cc357a3e0b8024a7e6caa"
+      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"
@@ -1512,7 +1512,7 @@ packages:
     description:
       path: "packages/tracelet_platform_interface"
       ref: "codex/memolanes"
-      resolved-ref: "7dbb97b85abad8dd8d8cc357a3e0b8024a7e6caa"
+      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"

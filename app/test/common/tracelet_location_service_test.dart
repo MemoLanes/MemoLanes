@@ -55,9 +55,11 @@ void main() {
     'flutter.baseflow.com/permissions/methods',
   );
   const geolocatorChannel = MethodChannel('flutter.baseflow.com/geolocator');
+  const recoveryChannel = MethodChannel('com.tracelet/recording_restore');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   var permission = PermissionStatus.granted;
+  var iosAlwaysPermission = PermissionStatus.denied;
   var motionPermission = PermissionStatus.granted;
 
   setUpAll(() async {
@@ -68,8 +70,10 @@ void main() {
     preferences.values.clear();
     preferences.failedKey = null;
     permission = PermissionStatus.granted;
+    iosAlwaysPermission = PermissionStatus.denied;
     motionPermission = PermissionStatus.granted;
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    messenger.setMockMethodCallHandler(recoveryChannel, (_) async => null);
     messenger.setMockMethodCallHandler(geolocatorChannel, (call) async {
       expect(call.method, 'isLocationServiceEnabled');
       return true;
@@ -78,6 +82,9 @@ void main() {
       expect(call.method, 'checkPermissionStatus');
       if (call.arguments == Permission.notification.value) {
         return PermissionStatus.denied.index;
+      }
+      if (call.arguments == Permission.locationAlways.value) {
+        return iosAlwaysPermission.index;
       }
       if (call.arguments == Permission.sensors.value) {
         return motionPermission.index;
@@ -89,6 +96,7 @@ void main() {
   tearDown(() {
     messenger.setMockMethodCallHandler(permissionChannel, null);
     messenger.setMockMethodCallHandler(geolocatorChannel, null);
+    messenger.setMockMethodCallHandler(recoveryChannel, null);
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -155,6 +163,7 @@ void main() {
         platform.config!.motion.stationaryPeriodicAccuracy,
         TlDesiredAccuracy.low,
       );
+      expect(platform.config!.app.stopOnTerminate, isFalse);
       expect(platform.config!.motion.speedStationaryDelay, 90);
       expect(platform.config!.motion.speedMovingThreshold, 0.9);
       expect(platform.config!.motion.enableGpsTremorOverride, false);
@@ -166,12 +175,178 @@ void main() {
       final map = TraceletLocationService(_recordLocation);
       await map.startLocationUpdates(false);
       expect(platform.config!.app.heartbeatInterval, -1);
+      expect(platform.config!.app.stopOnTerminate, isTrue);
       expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
       expect(platform.config!.motion.disableMotionActivityUpdates, true);
       expect(platform.motionRequests, 0);
       await map.stopLocationUpdates();
     },
   );
+
+  group('native recording handoff', () {
+    late _TraceletQueue platform;
+    late _AppRecordingApi backend;
+    var restored = true;
+    var paused = false;
+    var failPauseWrite = false;
+
+    setUp(() {
+      RustLib.initMock(api: _TraceletRustApi());
+      addTearDown(RustLib.dispose);
+      backend = _AppRecordingApi();
+      app_rust.RustLib.initMock(api: backend);
+      addTearDown(app_rust.RustLib.dispose);
+      final previous = TraceletPlatform.instance;
+      platform = _TraceletQueue()
+        ..enabled = true
+        ..liveLocations = StreamController<TlLocation>.broadcast();
+      platform.rows
+        ..clear()
+        ..add(_first);
+      TraceletPlatform.instance = platform;
+      addTearDown(() async {
+        Tracelet.removeListeners();
+        await platform.liveLocations!.close();
+        TraceletPlatform.instance = previous;
+      });
+      restored = true;
+      paused = false;
+      failPauseWrite = false;
+      iosAlwaysPermission = PermissionStatus.granted;
+      preferences.values[MMKVKey.isRecording] = true;
+      messenger.setMockMethodCallHandler(recoveryChannel, (call) async {
+        switch (call.method) {
+          case 'isRecordingPaused':
+            return paused;
+          case 'setRecordingPaused':
+            final requestedPause = call.arguments as bool;
+            if (requestedPause) {
+              expect(platform.enabled, isTrue);
+              if (failPauseWrite) {
+                throw PlatformException(code: 'RECORDING_PAUSE');
+              }
+            }
+            paused = requestedPause;
+            return null;
+          case 'isRecordingRestored':
+            expect(paused, isFalse);
+            return restored;
+          default:
+            throw StateError('Unexpected recording method: ${call.method}');
+        }
+      });
+    });
+
+    for (final failFirstReady in [false, true]) {
+      test(
+        failFirstReady
+            ? 'retries a failed handoff without stopping native tracking'
+            : 'adopts native tracking and keeps draining live fixes',
+        () async {
+          platform.failNextReady = failFirstReady;
+          final service = TraceletLocationService(_recordLocation);
+          await service.initialize();
+          await service.flushRecording();
+          expect(backend.recorded, hasLength(1));
+          expect(platform.enabled, isTrue);
+          expect(platform.config!.app.stopOnTerminate, isFalse);
+          expect(
+            platform.config!.ios.locationAuthorizationRequest,
+            TlAuthorizationRequest.always,
+          );
+
+          await service.startLocationUpdates(true);
+          platform.rows.add(_second);
+          platform.liveLocations!.add(_traceletFix(3));
+          await Future<void>.delayed(Duration.zero);
+
+          expect(backend.recorded, hasLength(2));
+          expect(platform.rows, isEmpty);
+          expect(platform.operations, [if (failFirstReady) 'ready', 'ready']);
+          expect(preferences.values[MMKVKey.isRecording], isTrue);
+          expect(preferences.values[_pendingQueueKey], isTrue);
+
+          await service.stopLocationUpdates();
+          await service.flushRecording();
+        },
+      );
+    }
+
+    for (final failMarker in [false, true]) {
+      test(
+        failMarker
+            ? 'pausing stops tracking when the iOS pause marker cannot be written'
+            : 'pausing before the first frame stops tracking and saves pending fixes',
+        () async {
+          final manager = GpsManager();
+          addTearDown(() async {
+            manager.dispose();
+            await Future<void>.delayed(Duration.zero);
+          });
+          await manager.toggleMapTracking(false);
+          expect(manager.recordingStatus, GpsRecordingStatus.recording);
+          expect(platform.operations, ['ready']);
+          platform.rows.add(_second);
+
+          failPauseWrite = failMarker;
+          await manager.changeRecordingState(GpsRecordingStatus.paused);
+
+          expect(paused, !failMarker);
+          expect(manager.recordingStatus, GpsRecordingStatus.paused);
+          expect(platform.enabled, isFalse);
+          expect(platform.operations, ['ready', 'stop']);
+          expect(backend.recorded, hasLength(2));
+          expect(platform.rows, isEmpty);
+          expect(preferences.values[MMKVKey.isRecording], isFalse);
+          expect(preferences.values[_pendingQueueKey], isFalse);
+        },
+      );
+    }
+
+    void testQueueRecovery(
+      String name, {
+      bool nativeRestored = true,
+      bool always = true,
+      bool recording = true,
+      bool nativePaused = false,
+    }) {
+      test('$name drains the queue without adopting native tracking', () async {
+        restored = nativeRestored;
+        paused = nativePaused;
+        iosAlwaysPermission = always
+            ? PermissionStatus.granted
+            : PermissionStatus.denied;
+        preferences.values[MMKVKey.isRecording] = recording;
+        preferences.values[_pendingQueueKey] = true;
+
+        final service = TraceletLocationService(_recordLocation);
+        await service.initialize();
+
+        expect(platform.operations, ['stop', 'ready']);
+        expect(platform.enabled, isFalse);
+        expect(platform.rows, isEmpty);
+        expect(backend.recorded, hasLength(1));
+        expect(preferences.values[_pendingQueueKey], isFalse);
+        expect(
+          preferences.values[MMKVKey.isRecording],
+          recording && !nativePaused,
+        );
+
+        if (nativePaused) {
+          await service.startLocationUpdates(true);
+          expect(paused, isFalse);
+          expect(platform.enabled, isTrue);
+          await service.stopLocationUpdates();
+          expect(paused, isTrue);
+        }
+      });
+    }
+
+    testQueueRecovery('ordinary launch', nativeRestored: false);
+    testQueueRecovery('While Using', always: false);
+    testQueueRecovery('stopped recording', recording: false);
+    testQueueRecovery('interrupted pause', nativePaused: true);
+  });
 
   test('Recordings start with the selected smart power saving mode', () async {
     RustLib.initMock(api: _TraceletRustApi());
@@ -968,7 +1143,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
     operations.add('ready');
     this.config = config;
     motionActivityDisabledOnReady = config.motion.disableMotionActivityUpdates;
-    return {'enabled': false};
+    return {'enabled': enabled};
   }
 
   @override
@@ -1004,6 +1179,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
 class _TraceletQueue extends _HeartbeatTracelet {
   final rows = [_first, _invalid, _second, _third];
   String? failedAcknowledgement;
+  bool failNextReady = false;
   bool _ready = false;
 
   @override
@@ -1011,6 +1187,11 @@ class _TraceletQueue extends _HeartbeatTracelet {
 
   @override
   Future<Map<String, Object?>> ready(TlConfig config) async {
+    if (failNextReady) {
+      operations.add('ready');
+      failNextReady = false;
+      throw StateError('Could not configure Tracelet');
+    }
     _ready = true;
     return super.ready(config);
   }
