@@ -140,8 +140,15 @@ const LEGACY_V1_ARCHIVE: &[u8] = include_bytes!("data/legacy_v1.mldx");
 fn write_single_journey_archive() -> (Vec<u8>, JourneyHeader, JourneyData) {
     let (header, data) = sample_journey();
     let mut writer = Cursor::new(Vec::new());
-    archive::export_single_journey_as_mldx(header.clone(), data.clone(), None, &mut writer, false)
-        .unwrap();
+    archive::export_single_journey_as_mldx(
+        header.clone(),
+        data.clone(),
+        None,
+        &mut writer,
+        false,
+        None,
+    )
+    .unwrap();
     (writer.into_inner(), header, data)
 }
 
@@ -174,8 +181,15 @@ fn write_single_journey_archive_with_raw_data(
     include_raw_data: bool,
 ) -> Vec<u8> {
     let mut writer = Cursor::new(Vec::new());
-    archive::export_single_journey_as_mldx(header, data, raw_data, &mut writer, include_raw_data)
-        .unwrap();
+    archive::export_single_journey_as_mldx(
+        header,
+        data,
+        raw_data,
+        &mut writer,
+        include_raw_data,
+        None,
+    )
+    .unwrap();
     writer.into_inner()
 }
 
@@ -266,6 +280,7 @@ fn v2_round_trips_raw_data() {
         Some(raw_data.clone()),
         &mut writer,
         true,
+        None,
     )
     .unwrap();
 

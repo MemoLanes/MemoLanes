@@ -782,6 +782,7 @@ pub fn export_journey(
                     raw_data,
                     file,
                     include_raw_data,
+                    None,
                 )
             })?;
         }

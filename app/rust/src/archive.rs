@@ -40,7 +40,7 @@
 
 use anyhow::{Context, Ok, Result};
 use auto_context::auto_context;
-use chrono::{Datelike, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use flutter_rust_bridge::frb;
 use hex::ToHex;
 use integer_encoding::*;
@@ -471,9 +471,11 @@ pub fn export_all_journeys_as_mldx<T: Write + Seek>(
         |journey_id| txn.get_journey_raw_data(journey_id),
         writer,
         include_raw_data,
+        None,
     )
 }
 
+/// Supplying a creation time also fixes ZIP entry timestamps for reproducible exports.
 #[auto_context]
 pub fn export_single_journey_as_mldx<T: Write + Seek>(
     journey_header: JourneyHeader,
@@ -481,6 +483,7 @@ pub fn export_single_journey_as_mldx<T: Write + Seek>(
     raw_data: Option<SerializedJourneyRawData>,
     writer: &mut T,
     include_raw_data: bool,
+    created_at: Option<DateTime<Utc>>,
 ) -> Result<()> {
     let expected_journey_id = journey_header.id.clone();
     let expected_raw_data_journey_id = expected_journey_id.clone();
@@ -512,6 +515,7 @@ pub fn export_single_journey_as_mldx<T: Write + Seek>(
         },
         writer,
         include_raw_data,
+        created_at,
     )
 }
 
@@ -523,6 +527,7 @@ fn write_mldx<T, F, G>(
     mut load_raw_data: G,
     writer: &mut T,
     include_raw_data: bool,
+    created_at: Option<DateTime<Utc>>,
 ) -> Result<()>
 where
     T: Write + Seek,
@@ -578,9 +583,17 @@ where
     let default_options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
+    let (created_at, default_options) = match created_at {
+        Some(time) => (
+            time,
+            default_options.last_modified_time(zip::DateTime::DEFAULT),
+        ),
+        None => (Utc::now(), default_options),
+    };
+
     // writing metadata
     let mut metadata_proto = Metadata::new();
-    metadata_proto.created_at_timestamp_sec = Utc::now().timestamp();
+    metadata_proto.created_at_timestamp_sec = created_at.timestamp();
     metadata_proto.kind = Some(EnumOrUnknown::new(metadata::Kind::FULL_ARCHIVE));
     metadata_proto.note = None;
     for (_, section_id, journeys) in &to_process {
@@ -649,5 +662,54 @@ pub mod for_testing {
         let mut file = reader.zip.by_name(&section_id)?;
         let (section_version, _) = MldxReader::<R>::read_section_header(&mut file)?;
         Ok(Some(section_version as u8))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn shareable_archive_times_are_independent_of_the_export_clock() {
+        let fixture = include_bytes!("../tests/data/legacy_v1.mldx");
+        let mut reader = MldxReader::open(Cursor::new(fixture)).unwrap();
+        let id = reader.iter_journey_headers()[0].id.clone();
+        let (header, data) = reader.load_single_journey(&id).unwrap().unwrap();
+
+        // The archive timestamp can even predate the ZIP format's 1980 epoch.
+        let created_at = DateTime::from_timestamp(1, 0).unwrap();
+        let export = |time| {
+            let mut buf = Cursor::new(Vec::new());
+            export_single_journey_as_mldx(
+                header.clone(),
+                data.clone(),
+                None,
+                &mut buf,
+                false,
+                time,
+            )
+            .unwrap();
+            buf.into_inner()
+        };
+        let bytes = export(Some(created_at));
+        assert_eq!(bytes, export(Some(created_at)));
+        let mut archive = MldxReader::open(Cursor::new(bytes)).unwrap();
+        assert_eq!(
+            archive.metadata.created_at_timestamp_sec,
+            created_at.timestamp()
+        );
+        for i in 0..archive.zip.len() {
+            assert_eq!(
+                archive.zip.by_index(i).unwrap().last_modified(),
+                Some(zip::DateTime::DEFAULT)
+            );
+        }
+
+        let before = Utc::now().timestamp();
+        let archive = MldxReader::open(Cursor::new(export(None))).unwrap();
+        assert!(
+            (before..=Utc::now().timestamp()).contains(&archive.metadata.created_at_timestamp_sec)
+        );
     }
 }
