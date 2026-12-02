@@ -664,7 +664,3 @@ pub mod for_testing {
         Ok(Some(section_version as u8))
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/archive/timestamps.rs"]
-mod timestamps;

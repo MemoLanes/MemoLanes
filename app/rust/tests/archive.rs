@@ -1,5 +1,8 @@
 pub mod test_utils;
 
+#[path = "../src/protos/mod.rs"]
+mod protos;
+
 use anyhow::Ok;
 use chrono::{DateTime, NaiveDate, Utc};
 use memolanes_core::main_db::NewJourney;
@@ -137,7 +140,9 @@ fn sample_raw_data() -> raw_data::SerializedJourneyRawData {
 // Frozen output of the former section-v1 writer, containing sample_journey().
 const LEGACY_V1_ARCHIVE: &[u8] = include_bytes!("data/legacy_v1.mldx");
 
-fn write_single_journey_archive() -> (Vec<u8>, JourneyHeader, JourneyData) {
+fn write_single_journey_archive(
+    created_at: Option<DateTime<Utc>>,
+) -> (Vec<u8>, JourneyHeader, JourneyData) {
     let (header, data) = sample_journey();
     let mut writer = Cursor::new(Vec::new());
     archive::export_single_journey_as_mldx(
@@ -146,10 +151,26 @@ fn write_single_journey_archive() -> (Vec<u8>, JourneyHeader, JourneyData) {
         None,
         &mut writer,
         false,
-        None,
+        created_at,
     )
     .unwrap();
     (writer.into_inner(), header, data)
+}
+
+fn creation_timestamp(bytes: &[u8]) -> i64 {
+    use integer_encoding::VarIntReader;
+    use std::io::Read;
+
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut metadata = zip.by_name("metadata.mldm").unwrap();
+    let mut header = [0; 4];
+    metadata.read_exact(&mut header).unwrap();
+    assert_eq!(&header, b"MLM\x01");
+    let len: u64 = metadata.read_varint().unwrap();
+    let mut decoder = zstd::Decoder::new(metadata.take(len)).unwrap();
+    protos::archive::Metadata::parse_from_reader(&mut decoder)
+        .unwrap()
+        .created_at_timestamp_sec
 }
 
 fn metadata_entry_name(bytes: &[u8]) -> String {
@@ -247,8 +268,21 @@ fn read_and_import_legacy_v1() {
 
 #[test]
 fn write_v2_and_read_back() {
-    let (bytes, header, data) = write_single_journey_archive();
-    assert_eq!(metadata_entry_name(&bytes), "metadata.mldm");
+    let before = Utc::now().timestamp();
+    let (default_bytes, _, _) = write_single_journey_archive(None);
+    assert!((before..=Utc::now().timestamp()).contains(&creation_timestamp(&default_bytes)));
+
+    let created_at = DateTime::from_timestamp(123, 0).unwrap();
+    let (bytes, header, data) = write_single_journey_archive(Some(created_at));
+    assert_eq!(creation_timestamp(&bytes), created_at.timestamp());
+    assert_eq!(bytes, write_single_journey_archive(Some(created_at)).0);
+    let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    for i in 0..zip.len() {
+        assert_eq!(
+            zip.by_index(i).unwrap().last_modified(),
+            Some(zip::DateTime::DEFAULT)
+        );
+    }
     let mut reader = MldxReader::open(Cursor::new(bytes)).unwrap();
     assert_eq!(reader.iter_journey_headers(), std::slice::from_ref(&header));
     assert_eq!(
@@ -761,7 +795,7 @@ fn excluding_raw_data_from_export_appends_revision_marker() {
 
 #[test]
 fn read_metadata_name_independent_of_section_version() {
-    let (v2_bytes, header, data) = write_single_journey_archive();
+    let (v2_bytes, header, data) = write_single_journey_archive(None);
     for (bytes, metadata_name) in [
         (LEGACY_V1_ARCHIVE.to_vec(), "metadata.mldm"),
         (v2_bytes, "metadata.xxm"),
