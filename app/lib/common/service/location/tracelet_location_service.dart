@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/service/permission_service.dart';
@@ -15,9 +13,6 @@ import 'location_service.dart';
 class TraceletLocationService extends ILocationService {
   static const _pendingQueueKey =
       'TraceletLocationService.recordingQueuePending';
-  static const _iosRecording = MethodChannel(
-    'com.memolanes/tracelet_recording',
-  );
 
   TraceletLocationService(this._recordLocation);
 
@@ -37,8 +32,6 @@ class TraceletLocationService extends ILocationService {
   @override
   bool get handlesRecording => true;
 
-  bool get isRecording => _recording;
-
   Future<bool> get canResumeRecording =>
       PermissionService().checkLocationPermission();
 
@@ -46,15 +39,9 @@ class TraceletLocationService extends ILocationService {
 
   @override
   Future<void> initialize() => _recordingQueue.protect(() async {
-    if (_recording) return;
     final wasRecording = MMKVUtil.getBool(MMKVKey.isRecording);
     if (wasRecording) _saveQueuePending(true);
     if (!_hasPendingRecording) return;
-    if (wasRecording &&
-        defaultTargetPlatform == TargetPlatform.iOS &&
-        await _attachRestoredIosRecording()) {
-      return;
-    }
     _saveRecordingIntent(false);
     final resumeRecording = wasRecording && await canResumeRecording;
     await _configure(false);
@@ -62,39 +49,6 @@ class TraceletLocationService extends ILocationService {
     _saveQueuePending(false);
     if (resumeRecording) _saveRecordingIntent(true);
   });
-
-  Future<bool> _attachRestoredIosRecording() async {
-    try {
-      if (!await Permission.locationAlways.isGranted ||
-          await _iosRecording.invokeMethod<bool>('isRecordingRestored') !=
-              true) {
-        return false;
-      }
-      _recording = true;
-      await _bindRestoredRecording();
-    } catch (error, stackTrace) {
-      log.error(
-        '[Tracelet] Attaching to iOS recording failed: $error',
-        stackTrace,
-      );
-    }
-    // A failed Dart attachment can retry on the next drain or first frame.
-    // The confirmed native recording and its pending points remain active.
-    _scheduleRecordingDrain();
-    return _recording;
-  }
-
-  Future<void> _bindRestoredRecording() async {
-    // The queue is readable only after ready(). Apply the recording config
-    // directly while the native engine continues collecting.
-    if (!_ready && !(await _applyConfig(true)).enabled) {
-      _recording = false;
-    }
-    if (_recording) {
-      _listenToRecording();
-      log.info('[Tracelet] Attached to the restored iOS recording');
-    }
-  }
 
   void _saveQueuePending(bool pending) {
     if (!MMKVUtil.putBool(_pendingQueueKey, pending)) {
@@ -121,10 +75,6 @@ class TraceletLocationService extends ILocationService {
 
   @override
   Future<void> startLocationUpdates(bool enableBackground) async {
-    if (enableBackground && _recording) {
-      _scheduleRecordingDrain();
-      return;
-    }
     if (_locationSubscription != null || _watchId != null) return;
 
     try {
@@ -134,7 +84,12 @@ class TraceletLocationService extends ILocationService {
         }
         _saveQueuePending(true);
         _saveRecordingIntent(true);
-        _listenToRecording();
+        _locationSubscription = tl.Tracelet.locationStream.listen(
+          _onLocation,
+          onError: (Object error, StackTrace stackTrace) {
+            log.error('[Tracelet] Location stream failed: $error', stackTrace);
+          },
+        );
       }
 
       await _configure(enableBackground);
@@ -174,15 +129,6 @@ class TraceletLocationService extends ILocationService {
       await _cancelListeners();
       rethrow;
     }
-  }
-
-  void _listenToRecording() {
-    _locationSubscription = tl.Tracelet.locationStream.listen(
-      _onLocation,
-      onError: (Object error, StackTrace stackTrace) {
-        log.error('[Tracelet] Location stream failed: $error', stackTrace);
-      },
-    );
   }
 
   @override
@@ -255,9 +201,6 @@ class TraceletLocationService extends ILocationService {
   }
 
   Future<void> _writeRecordingQueue() async {
-    if (_recording && _locationSubscription == null) {
-      await _bindRestoredRecording();
-    }
     // The SDK returns an empty queue before ready(), even when rows exist.
     if (!_ready) await _configure(false);
     while (true) {
@@ -299,24 +242,11 @@ class TraceletLocationService extends ILocationService {
     } else if (!enableBackground) {
       await _stopPersistedTracking();
     }
-    await _applyConfig(enableBackground);
-  }
-
-  Future<tl.State> _applyConfig(bool enableBackground) async {
     final motionAuthorization = enableBackground
         ? await Permission.sensors.status
         : PermissionStatus.denied;
-    final locationAuthorizationRequest =
-        defaultTargetPlatform == TargetPlatform.iOS &&
-            await Permission.locationAlways.isGranted
-        ? tl.LocationAuthorizationRequest.always
-        : tl.LocationAuthorizationRequest.whenInUse;
-    final state = await tl.Tracelet.ready(
-      _config(
-        enableBackground,
-        motionAuthorization.isGranted,
-        locationAuthorizationRequest,
-      ),
+    await tl.Tracelet.ready(
+      _config(enableBackground, motionAuthorization.isGranted),
     );
     _ready = true;
     if (enableBackground && !motionAuthorization.isGranted) {
@@ -325,14 +255,9 @@ class TraceletLocationService extends ILocationService {
         '($motionAuthorization); using sensor-based detection',
       );
     }
-    return state;
   }
 
-  tl.Config _config(
-    bool enableBackground,
-    bool enableMotionActivity,
-    tl.LocationAuthorizationRequest locationAuthorizationRequest,
-  ) {
+  tl.Config _config(bool enableBackground, bool enableMotionActivity) {
     final base = tl.Config.balanced();
     const accelerometerStopDelay = Duration(minutes: 2);
     final useSmartPowerSaving =
@@ -350,13 +275,12 @@ class TraceletLocationService extends ILocationService {
         ),
       ),
       app: base.app.copyWith(
-        stopOnTerminate:
-            !enableBackground || defaultTargetPlatform != TargetPlatform.iOS,
+        stopOnTerminate: true,
         startOnBoot: false,
         heartbeatInterval: enableBackground ? 60 : -1,
       ),
       ios: base.ios.copyWith(
-        locationAuthorizationRequest: locationAuthorizationRequest,
+        locationAuthorizationRequest: tl.LocationAuthorizationRequest.whenInUse,
         disableLocationAuthorizationAlert: true,
       ),
       motion: base.motion.mergedWith(
@@ -364,7 +288,7 @@ class TraceletLocationService extends ILocationService {
           stopTimeout: enableBackground
               ? accelerometerStopDelay.inMinutes
               : null,
-          speedStationaryDelay: enableBackground ? 180 : null,
+          speedStationaryDelay: enableBackground ? 90 : null,
           speedMovingThreshold: enableBackground
               ? const tl.MotionConfig().speedMovingThreshold
               : null,

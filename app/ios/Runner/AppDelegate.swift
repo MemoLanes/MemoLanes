@@ -31,7 +31,6 @@ import notification_when_app_is_killed
     }
 
     DeviceRegionPlugin.register(with: registry)
-    TraceletRecordingPlugin.register(with: registry)
     TraceletMotionDiagnosticsPlugin.register(with: registry)
   }
 

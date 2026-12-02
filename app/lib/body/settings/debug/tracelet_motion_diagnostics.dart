@@ -12,8 +12,6 @@ import 'package:mutex/mutex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:tracelet/tracelet.dart' as tl;
-import 'package:tracelet_platform_interface/tracelet_platform_interface.dart'
-    show TraceletPlatform;
 
 typedef TraceletMotionFix = ({
   DateTime receivedAt,
@@ -53,7 +51,6 @@ class TraceletMotionDiagnostics extends ChangeNotifier
   File? _capture;
   Object? _writeError;
   int _captureStartMs = 0;
-  num? _lastSecondSpeedWakeFixAtMs;
   StreamSubscription<tl.SpeedMotionEvent>? _speedMotionSubscription;
 
   bool _recording = false;
@@ -123,21 +120,6 @@ class TraceletMotionDiagnostics extends ChangeNotifier
               }),
             );
           }
-        }, onError: reportError),
-      );
-      // The SDK activity event wrapper loses native snake_case vehicle and
-      // bicycle types. Use the same type parser as SDK location payloads.
-      _subscriptions.add(
-        TraceletPlatform.instance.activityChangeEvents.listen((event) {
-          if (!_recording) return;
-          _record('activity_changed', {
-            'activityType': tl.LocationActivity.parseActivityType(
-              event.activity,
-            ).name,
-            'activityConfidencePercent': event.confidence >= 0
-                ? event.confidence
-                : null,
-          });
         }, onError: reportError),
       );
       await refreshMotionState();
@@ -235,14 +217,9 @@ class TraceletMotionDiagnostics extends ChangeNotifier
       final file = await File('${directory.path}/tracelet-motion-$stamp.jsonl')
           .create(exclusive: true);
       _captureStartMs = _clock.elapsedMilliseconds;
-      final initialMotion = _recording && isSupported
-          ? await _readNativeMotion()
-          : null;
-      // An outstanding vote at capture start belongs to the preceding timeline.
-      _lastSecondSpeedWakeFixAtMs = initialMotion?['motionFixAtMs'] as num?;
       final header = jsonEncode(
         _row('capture_started', {
-          'schema': 3,
+          'schema': 2,
           'platform': Platform.operatingSystem,
           'osVersion': Platform.operatingSystemVersion,
           'version': info.version,
@@ -250,7 +227,8 @@ class TraceletMotionDiagnostics extends ChangeNotifier
           'isMoving': _isMoving,
           'lifecycle': WidgetsBinding.instance.lifecycleState?.name,
           if (_recording) 'motionConfig': _motionConfig(),
-          'nativeMotion': ?initialMotion,
+          if (_recording && isSupported)
+            'nativeMotion': await _readNativeMotion(),
         }),
       );
       await file.writeAsString('$header\n', flush: true);
@@ -345,7 +323,6 @@ class TraceletMotionDiagnostics extends ChangeNotifier
           ? speedAccuracy
           : null,
       locationEvent: location.event,
-      activity: location.activity,
     );
   }
 
@@ -357,7 +334,6 @@ class TraceletMotionDiagnostics extends ChangeNotifier
     required bool reducedAccuracy,
     double? speedAccuracyMps,
     String? locationEvent,
-    tl.LocationActivity? activity,
   }) {
     if (!_recording) return;
     final now = _clock.elapsedMilliseconds;
@@ -394,11 +370,6 @@ class TraceletMotionDiagnostics extends ChangeNotifier
       'speedMps': fix.speed,
       'speedAccuracyMps': speedAccuracyMps,
       'locationEvent': locationEvent,
-      'activityType': (activity?.type ?? tl.ActivityType.unknown).name,
-      'activityConfidence':
-          activity == null || activity.type == tl.ActivityType.unknown
-          ? null
-          : activity.confidence.name,
       'accuracyM': fix.accuracy,
       'source': fix.source,
       'isMock': fix.isMock,
@@ -455,20 +426,7 @@ class TraceletMotionDiagnostics extends ChangeNotifier
     _writes = _writes.then((_) async {
       if (_writeError != null) return;
       try {
-        if (nativeMotion != null) {
-          final snapshot = await nativeMotion;
-          row['nativeMotion'] = snapshot;
-          // Filtered fixes also reach the native counter. Its timestamp can
-          // differ from the Flutter location that prompted this snapshot.
-          final fixAtMs = snapshot['motionFixAtMs'] as num?;
-          if (snapshot['speedState'] == 'stationary' &&
-              snapshot['speedWakeCount'] == 2 &&
-              fixAtMs != null &&
-              fixAtMs != _lastSecondSpeedWakeFixAtMs) {
-            row['secondSpeedWakeFixAtMs'] = fixAtMs;
-            _lastSecondSpeedWakeFixAtMs = fixAtMs;
-          }
-        }
+        if (nativeMotion != null) row['nativeMotion'] = await nativeMotion;
         final line = jsonEncode(row);
         await file.writeAsString('$line\n', mode: FileMode.append, flush: true);
         if (_recentLines.length == 20) _recentLines.removeFirst();

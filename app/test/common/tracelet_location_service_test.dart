@@ -58,7 +58,6 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   var permission = PermissionStatus.granted;
-  var iosAlwaysPermission = PermissionStatus.denied;
   var motionPermission = PermissionStatus.granted;
 
   setUpAll(() async {
@@ -69,7 +68,6 @@ void main() {
     preferences.values.clear();
     preferences.failedKey = null;
     permission = PermissionStatus.granted;
-    iosAlwaysPermission = PermissionStatus.denied;
     motionPermission = PermissionStatus.granted;
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     messenger.setMockMethodCallHandler(geolocatorChannel, (call) async {
@@ -80,9 +78,6 @@ void main() {
       expect(call.method, 'checkPermissionStatus');
       if (call.arguments == Permission.notification.value) {
         return PermissionStatus.denied.index;
-      }
-      if (call.arguments == Permission.locationAlways.value) {
-        return iosAlwaysPermission.index;
       }
       if (call.arguments == Permission.sensors.value) {
         return motionPermission.index;
@@ -160,8 +155,7 @@ void main() {
         platform.config!.motion.stationaryPeriodicAccuracy,
         TlDesiredAccuracy.low,
       );
-      expect(platform.config!.app.stopOnTerminate, isFalse);
-      expect(platform.config!.motion.speedStationaryDelay, 180);
+      expect(platform.config!.motion.speedStationaryDelay, 90);
       expect(platform.config!.motion.speedMovingThreshold, 0.9);
       expect(platform.config!.motion.enableGpsTremorOverride, false);
       expect(platform.config!.motion.speedWakeConfirmCount, 3);
@@ -172,199 +166,12 @@ void main() {
       final map = TraceletLocationService(_recordLocation);
       await map.startLocationUpdates(false);
       expect(platform.config!.app.heartbeatInterval, -1);
-      expect(platform.config!.app.stopOnTerminate, isTrue);
       expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
       expect(platform.config!.motion.disableMotionActivityUpdates, true);
       expect(platform.motionRequests, 0);
       await map.stopLocationUpdates();
     },
   );
-
-  test('Uses Always when granted and falls back to While Using', () async {
-    RustLib.initMock(api: _TraceletRustApi());
-    addTearDown(RustLib.dispose);
-    final platform = _HeartbeatTracelet();
-    final previousPlatform = TraceletPlatform.instance;
-    TraceletPlatform.instance = platform;
-    addTearDown(() {
-      Tracelet.removeListeners();
-      TraceletPlatform.instance = previousPlatform;
-    });
-    final service = TraceletLocationService(_recordLocation);
-
-    iosAlwaysPermission = PermissionStatus.granted;
-    await service.startLocationUpdates(true);
-    expect(
-      platform.config!.ios.locationAuthorizationRequest,
-      TlAuthorizationRequest.always,
-    );
-    expect(platform.config!.app.stopOnTerminate, isFalse);
-    expect(platform.enabled, isTrue);
-    await service.stopLocationUpdates();
-
-    iosAlwaysPermission = PermissionStatus.permanentlyDenied;
-    await service.startLocationUpdates(true);
-    expect(
-      platform.config!.ios.locationAuthorizationRequest,
-      TlAuthorizationRequest.whenInUse,
-    );
-    expect(platform.config!.app.stopOnTerminate, isFalse);
-    expect(platform.enabled, isTrue);
-    await service.stopLocationUpdates();
-  });
-
-  group('native recording handoff', () {
-    const channel = MethodChannel('com.memolanes/tracelet_recording');
-    late _TraceletQueue platform;
-    late _AppRecordingApi backend;
-    var restored = true;
-
-    setUp(() {
-      RustLib.initMock(api: _TraceletRustApi());
-      addTearDown(RustLib.dispose);
-      backend = _AppRecordingApi();
-      app_rust.RustLib.initMock(api: backend);
-      addTearDown(app_rust.RustLib.dispose);
-      final previous = TraceletPlatform.instance;
-      platform = _TraceletQueue()
-        ..enabled = true
-        ..liveLocations = StreamController<TlLocation>.broadcast();
-      platform.rows
-        ..clear()
-        ..add(_first);
-      TraceletPlatform.instance = platform;
-      addTearDown(() async {
-        Tracelet.removeListeners();
-        await platform.liveLocations!.close();
-        TraceletPlatform.instance = previous;
-      });
-      restored = true;
-      iosAlwaysPermission = PermissionStatus.granted;
-      preferences.values[MMKVKey.isRecording] = true;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'isRecordingRestored');
-        return restored;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    });
-
-    test('keeps collecting fixes before and after Flutter is ready', () async {
-      final service = TraceletLocationService(_recordLocation);
-      await service.initialize();
-      await Future<void>.delayed(Duration.zero);
-      expect(backend.recorded, hasLength(1));
-      expect(platform.config!.app.stopOnTerminate, isFalse);
-      expect(
-        platform.config!.ios.locationAuthorizationRequest,
-        TlAuthorizationRequest.always,
-      );
-      expect(preferences.values[MMKVKey.isRecording], isTrue);
-      expect(preferences.values[_pendingQueueKey], isTrue);
-
-      platform.rows.add(_second);
-      platform.liveLocations!.add(_traceletFix(3));
-      await Future<void>.delayed(Duration.zero);
-      expect(backend.recorded, hasLength(2));
-
-      await service.startLocationUpdates(true);
-      platform.rows.add(_third);
-      platform.liveLocations!.add(_traceletFix(4));
-      await Future<void>.delayed(Duration.zero);
-      expect(backend.recorded, hasLength(3));
-      expect(platform.rows, isEmpty);
-      expect(platform.operations, ['ready']);
-      expect(platform.enabled, isTrue);
-      await service.stopLocationUpdates();
-      await service.flushRecording();
-    });
-
-    test(
-      'retries a failed handoff without interrupting native tracking',
-      () async {
-        platform.failNextReady = true;
-        final service = TraceletLocationService(_recordLocation);
-        await service.initialize();
-        expect(platform.enabled, isTrue);
-        expect(preferences.values[MMKVKey.isRecording], isTrue);
-        expect(preferences.values[_pendingQueueKey], isTrue);
-
-        platform.rows.add(_second);
-        await service.flushRecording();
-        await service.startLocationUpdates(true);
-        platform.rows.add(_third);
-        platform.liveLocations!.add(_traceletFix(4));
-        await Future<void>.delayed(Duration.zero);
-        expect(platform.operations, ['ready', 'ready']);
-        expect(platform.config!.app.stopOnTerminate, isFalse);
-        expect(platform.rows, isEmpty);
-        expect(backend.recorded.map((fix) => fix.rawGpsPoint.point.longitude), [
-          2,
-          3,
-          4,
-        ]);
-        expect(preferences.values[MMKVKey.isRecording], isTrue);
-        expect(preferences.values[_pendingQueueKey], isTrue);
-
-        await service.stopLocationUpdates();
-        await service.flushRecording();
-        expect(platform.operations, ['ready', 'ready', 'stop']);
-        expect(platform.enabled, isFalse);
-        expect(preferences.values[MMKVKey.isRecording], isFalse);
-        expect(preferences.values[_pendingQueueKey], isFalse);
-      },
-    );
-
-    test('pausing before the first frame stops native tracking and saves pending fixes', () async {
-      final manager = GpsManager();
-      addTearDown(() async {
-        manager.dispose();
-        await Future<void>.delayed(Duration.zero);
-      });
-      await manager.toggleMapTracking(false);
-      expect(manager.recordingStatus, GpsRecordingStatus.recording);
-      expect(platform.operations, ['ready']);
-      platform.rows.add(_second);
-
-      await manager.changeRecordingState(GpsRecordingStatus.paused);
-
-      expect(manager.recordingStatus, GpsRecordingStatus.paused);
-      expect(platform.enabled, isFalse);
-      expect(platform.operations, ['ready', 'stop']);
-      expect(backend.recorded, hasLength(2));
-      expect(platform.rows, isEmpty);
-      expect(preferences.values[MMKVKey.isRecording], isFalse);
-      expect(preferences.values[_pendingQueueKey], isFalse);
-    });
-
-    for (final scenario in [
-      (name: 'ordinary launch', restored: false, always: true, recording: true),
-      (name: 'While Using', restored: true, always: false, recording: true),
-      (
-        name: 'stopped recording',
-        restored: true,
-        always: true,
-        recording: false,
-      ),
-    ]) {
-      test('${scenario.name} uses normal queue recovery', () async {
-        restored = scenario.restored;
-        iosAlwaysPermission = scenario.always
-            ? PermissionStatus.granted
-            : PermissionStatus.denied;
-        preferences.values[MMKVKey.isRecording] = scenario.recording;
-        preferences.values[_pendingQueueKey] = true;
-
-        await TraceletLocationService(_recordLocation).initialize();
-
-        expect(platform.operations, ['stop', 'ready']);
-        expect(platform.enabled, isFalse);
-        expect(platform.rows, isEmpty);
-        expect(backend.recorded, hasLength(1));
-        expect(preferences.values[_pendingQueueKey], isFalse);
-        expect(preferences.values[MMKVKey.isRecording], scenario.recording);
-      });
-    }
-  });
 
   test('Recordings start with the selected smart power saving mode', () async {
     RustLib.initMock(api: _TraceletRustApi());
@@ -1161,7 +968,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
     operations.add('ready');
     this.config = config;
     motionActivityDisabledOnReady = config.motion.disableMotionActivityUpdates;
-    return {'enabled': enabled};
+    return {'enabled': false};
   }
 
   @override
@@ -1197,7 +1004,6 @@ class _HeartbeatTracelet extends TraceletPlatform {
 class _TraceletQueue extends _HeartbeatTracelet {
   final rows = [_first, _invalid, _second, _third];
   String? failedAcknowledgement;
-  bool failNextReady = false;
   bool _ready = false;
 
   @override
@@ -1205,11 +1011,6 @@ class _TraceletQueue extends _HeartbeatTracelet {
 
   @override
   Future<Map<String, Object?>> ready(TlConfig config) async {
-    if (failNextReady) {
-      operations.add('ready');
-      failNextReady = false;
-      throw StateError('Could not configure Tracelet');
-    }
     _ready = true;
     return super.ready(config);
   }

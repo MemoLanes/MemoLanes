@@ -41,9 +41,8 @@ final class TraceletMotionDiagnosticsPlugin: NSObject, FlutterPlugin {
     if let motion = sdk.locationEngine?.getMotionSpeedDiagnostics() {
       details.merge(motion) { _, new in new }
     }
-    if let manager = sdk.speedMotionManager {
-      details["speedState"] = String(describing: manager.state)
-      details["speedWakeCount"] = manager.wakeCount
+    if let state = sdk.speedMotionManager?.state {
+      details["speedState"] = String(describing: state)
     }
     if let fixAtMs = (call.arguments as? [String: Any])?["fixAtMs"] as? NSNumber {
       let fix = sdk.locationEngine?.getLastLocation()

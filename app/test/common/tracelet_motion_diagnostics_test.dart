@@ -89,7 +89,7 @@ void main() {
         'capture_stopped',
       ]);
       expect(rows[0]['isMoving'], true);
-      expect(rows[0]['schema'], 3);
+      expect(rows[0]['schema'], 2);
       expect(rows[2]['speedAccuracyMps'], 0.25);
       expect(rows[3]['isMoving'], false);
       expect(rows[4]['fixIntervalMs'], 60000);
@@ -161,70 +161,6 @@ void main() {
       await directory.delete(recursive: true);
     });
 
-    test('records the native second wake fix once per streak', () async {
-      const start = 1760000000000;
-      // Fractional milliseconds are returned by Core Location. The native pace
-      // sample can be newer than the Flutter location when fixes are filtered.
-      var paceFix = start + 0.375;
-      var count = 2;
-      var state = 'stationary';
-      messenger.setMockMethodCallHandler(
-        nativeChannel,
-        (_) async => {
-          'motionFixAtMs': paceFix,
-          'speedState': state,
-          'speedWakeCount': count,
-        },
-      );
-      await diagnostics.startCapture();
-      await diagnostics.detach();
-      Future<void> location(int index) async {
-        sdk.locations.add(_fix(start + index * 1000, false));
-        await _deliverEvents();
-      }
-
-      await location(0); // The capture started with two votes already present.
-      count = 0;
-      paceFix += 1000;
-      await location(1);
-      count = 1;
-      paceFix += 1000;
-      await location(2);
-      count = 2;
-      paceFix += 1000;
-      final second = paceFix;
-      await location(3);
-      sdk.activities.add(
-        platform.TlActivityChangeEvent(activity: 'in_vehicle', confidence: 90),
-      );
-      await _deliverEvents();
-      await location(3); // Same SDK sample, another callback.
-      state = 'moving';
-      count = 0;
-      paceFix += 1000;
-      await location(4);
-      state = 'stationary';
-      count = 2;
-      paceFix += 1000;
-      await location(5);
-
-      await diagnostics.stopCapture();
-      final rows = _rows(
-        await (await diagnostics.savedLogs()).single.readAsString(),
-      );
-      expect(
-        rows
-            .where((r) => r.containsKey('secondSpeedWakeFixAtMs'))
-            .map((r) => r['secondSpeedWakeFixAtMs']),
-        [second, paceFix],
-      );
-      final activity = rows.singleWhere((r) => r['type'] == 'activity_changed');
-      expect(activity['activityType'], 'inVehicle');
-      expect(activity['activityConfidencePercent'], 90);
-      expect(sdk.activities.hasListener, isFalse);
-      expect(sdk.mutations, isEmpty);
-    });
-
     test('keeps capturing after detach without disturbing recording', () async {
       final businessFixes = <tl.Location>[];
       final businessMotion = <bool>[];
@@ -276,11 +212,6 @@ void main() {
       expect(rows.first['isMoving'], true);
       expect(rows.last['type'], 'capture_stopped');
       expect(rows.where((row) => row['type'] == 'location'), hasLength(2));
-      final fixes = rows.where((row) => row['type'] == 'location');
-      expect(fixes.first['activityType'], 'inVehicle');
-      expect(fixes.first['activityConfidence'], 'high');
-      expect(fixes.last['activityType'], 'unknown');
-      expect(fixes.last['activityConfidence'], isNull);
       expect(
         rows.singleWhere((row) => row['type'] == 'speed_motion_changed'),
         containsPair('speedState', 'stationary'),
@@ -368,9 +299,6 @@ platform.TlLocation _fix(int timestampMs, bool isMoving) => platform.TlLocation(
     speedAccuracy: 0.25,
     headingAccuracy: 0,
   ),
-  activity: isMoving
-      ? platform.TlActivity(type: 'in_vehicle', confidence: 75)
-      : null,
   battery: platform.TlBattery(level: 1, isCharging: false),
   timestamp: DateTime.fromMillisecondsSinceEpoch(
     timestampMs,
@@ -390,8 +318,6 @@ platform.TlSpeedMotionEvent _stationaryTransition() =>
     );
 
 class _MotionPlatform extends platform.TraceletPlatform {
-  final activities =
-      StreamController<platform.TlActivityChangeEvent>.broadcast();
   final locations = StreamController<platform.TlLocation>.broadcast();
   final motion = StreamController<platform.TlLocation>.broadcast();
   final enabled = StreamController<bool>.broadcast();
@@ -401,9 +327,6 @@ class _MotionPlatform extends platform.TraceletPlatform {
 
   @override
   Stream<platform.TlLocation> get locationEvents => locations.stream;
-  @override
-  Stream<platform.TlActivityChangeEvent> get activityChangeEvents =>
-      activities.stream;
   @override
   Stream<platform.TlLocation> get motionChangeEvents => motion.stream;
   @override
@@ -446,7 +369,6 @@ class _MotionPlatform extends platform.TraceletPlatform {
       _unexpected('requestNotificationAuthorization');
 
   Future<void> close() async {
-    await activities.close();
     await locations.close();
     await motion.close();
     await enabled.close();
