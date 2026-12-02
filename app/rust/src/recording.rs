@@ -3,6 +3,7 @@ use chrono::{DateTime, Utc};
 
 use crate::gps::{ExtendedRawGPSPoint, Point};
 use crate::gps_processor::{GpsPreprocessor, ProcessResult};
+use crate::journey_date_picker::BoundaryTracker;
 use crate::main_db::Txn;
 
 // Allow small clock differences without rejecting fixes delivered from the cache.
@@ -11,6 +12,7 @@ const MAX_FUTURE_OFFSET_MS: i64 = 30_000;
 pub(crate) struct RecordedLocation {
     pub process_result: ProcessResult,
     pub previous_point: Option<Point>,
+    pub previous_journey_finalized: bool,
 }
 
 impl RecordedLocation {
@@ -18,14 +20,12 @@ impl RecordedLocation {
         Self {
             process_result: ProcessResult::Ignore,
             previous_point: None,
+            previous_journey_finalized: false,
         }
     }
 }
 
-pub(crate) fn eligible_capture_time(
-    txn: &Txn,
-    data: &ExtendedRawGPSPoint,
-) -> Result<Option<DateTime<Utc>>> {
+fn eligible_capture_time(txn: &Txn, data: &ExtendedRawGPSPoint) -> Result<Option<DateTime<Utc>>> {
     let location = &data.raw_gps_point;
     let Some(capture_time) = location
         .timestamp_ms
@@ -56,10 +56,11 @@ pub(crate) fn eligible_capture_time(
     Ok(Some(capture_time))
 }
 
-// The caller commits the preprocessor only after the database transaction succeeds.
+// The caller publishes preprocessing and boundary state only after the transaction succeeds.
 pub(crate) fn record_location(
     txn: &mut Txn,
     preprocessor: &mut GpsPreprocessor,
+    boundary: &mut BoundaryTracker,
     data: &ExtendedRawGPSPoint,
     record_raw_data: bool,
 ) -> Result<RecordedLocation> {
@@ -74,13 +75,25 @@ pub(crate) fn record_location(
         return Ok(RecordedLocation::ignored());
     }
 
+    let timestamp_ms = capture_time.timestamp_millis();
+    let previous_journey_finalized =
+        boundary.should_end_at(timestamp_ms) && txn.finalize_ongoing_journey(record_raw_data)?;
+    if previous_journey_finalized {
+        *boundary = BoundaryTracker::default();
+        *preprocessor = GpsPreprocessor::new();
+        preprocessor.accept_location(location);
+    }
     let previous_point = preprocessor.last_kept_point();
     let process_result = preprocessor.preprocess_accepted_location(location);
     txn.record(location, process_result, raw_data)?;
-    txn.set_last_recording_timestamp_ms(capture_time.timestamp_millis())?;
+    txn.set_last_recording_timestamp_ms(timestamp_ms)?;
+    if process_result != ProcessResult::Ignore {
+        boundary.observe(timestamp_ms);
+    }
     Ok(RecordedLocation {
         process_result,
         previous_point,
+        previous_journey_finalized,
     })
 }
 

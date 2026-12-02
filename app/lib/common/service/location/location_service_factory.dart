@@ -25,19 +25,10 @@ ILocationService createLocationService([
   backend ??= selectedLocationBackend;
   return switch (backend) {
     LocationBackend.native => GeoLocatorService(),
-    LocationBackend.tracelet => TraceletLocationService(
-      (data) async {
-        await recordLocation(data, receivedAt: DateTime.now());
-      },
-      checkBatchStart: (data) async {
-        final finalized = await tryAutoFinalizeBeforeLocation(
-          data,
-          receivedAt: DateTime.now(),
-        );
-        if (finalized == true) onJourneyFinalized?.call();
-        return finalized != null;
-      },
-    ),
+    LocationBackend.tracelet => TraceletLocationService((data) async {
+      final result = await recordLocation(data, receivedAt: DateTime.now());
+      if (result.previousJourneyFinalized) onJourneyFinalized?.call();
+    }),
   };
 }
 
