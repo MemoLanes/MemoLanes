@@ -26,7 +26,7 @@ itertools = "0.15"
 strum = "0.28"
 strum_macros = "0.28"
 random-string = "1.1"
-zip = "9.4"
+zip = { version = "9.4", features = ["chrono"] }
 sha1 = "0.11"
 md-5 = "0.11"
 hex = "0.4"

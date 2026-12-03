@@ -1,13 +1,10 @@
 pub mod test_utils;
 
-#[path = "../src/protos/mod.rs"]
-mod protos;
-
 use anyhow::Ok;
 use chrono::{DateTime, NaiveDate, Utc};
 use memolanes_core::main_db::NewJourney;
 use memolanes_core::{
-    archive::{self, MldxReader},
+    archive::{self, for_testing::creation_timestamp_sec, MldxReader},
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor, import_data,
     journey_data::JourneyData,
@@ -157,22 +154,6 @@ fn write_single_journey_archive(
     (writer.into_inner(), header, data)
 }
 
-fn creation_timestamp(bytes: &[u8]) -> i64 {
-    use integer_encoding::VarIntReader;
-    use std::io::Read;
-
-    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut metadata = zip.by_name("metadata.mldm").unwrap();
-    let mut header = [0; 4];
-    metadata.read_exact(&mut header).unwrap();
-    assert_eq!(&header, b"MLM\x01");
-    let len: u64 = metadata.read_varint().unwrap();
-    let mut decoder = zstd::Decoder::new(metadata.take(len)).unwrap();
-    protos::archive::Metadata::parse_from_reader(&mut decoder)
-        .unwrap()
-        .created_at_timestamp_sec
-}
-
 fn metadata_entry_name(bytes: &[u8]) -> String {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
     for index in 0..zip.len() {
@@ -267,23 +248,37 @@ fn read_and_import_legacy_v1() {
 }
 
 #[test]
+fn single_journey_export_uses_creation_time_for_zip_entries() {
+    for (created_at, expected_zip_time) in [
+        (
+            "2024-01-02T03:04:05Z",
+            zip::DateTime::from_date_and_time(2024, 1, 2, 3, 4, 4).unwrap(),
+        ),
+        ("1970-01-01T00:02:03Z", zip::DateTime::DEFAULT),
+    ] {
+        let created_at: DateTime<Utc> = created_at.parse().unwrap();
+        let (bytes, _, _) = write_single_journey_archive(Some(created_at));
+        let reader = MldxReader::open(Cursor::new(&bytes)).unwrap();
+        assert_eq!(creation_timestamp_sec(&reader), created_at.timestamp());
+
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        for i in 0..zip.len() {
+            assert_eq!(
+                zip.by_index(i).unwrap().last_modified(),
+                Some(expected_zip_time)
+            );
+        }
+    }
+}
+
+#[test]
 fn write_v2_and_read_back() {
     let before = Utc::now().timestamp();
-    let (default_bytes, _, _) = write_single_journey_archive(None);
-    assert!((before..=Utc::now().timestamp()).contains(&creation_timestamp(&default_bytes)));
-
-    let created_at = DateTime::from_timestamp(123, 0).unwrap();
-    let (bytes, header, data) = write_single_journey_archive(Some(created_at));
-    assert_eq!(creation_timestamp(&bytes), created_at.timestamp());
-    assert_eq!(bytes, write_single_journey_archive(Some(created_at)).0);
-    let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
-    for i in 0..zip.len() {
-        assert_eq!(
-            zip.by_index(i).unwrap().last_modified(),
-            Some(zip::DateTime::DEFAULT)
-        );
-    }
+    let (bytes, header, data) = write_single_journey_archive(None);
+    let after = Utc::now().timestamp();
+    assert_eq!(metadata_entry_name(&bytes), "metadata.mldm");
     let mut reader = MldxReader::open(Cursor::new(bytes)).unwrap();
+    assert!((before..=after).contains(&creation_timestamp_sec(&reader)));
     assert_eq!(reader.iter_journey_headers(), std::slice::from_ref(&header));
     assert_eq!(
         archive::for_testing::section_version_for_journey(&mut reader, &header.id).unwrap(),

@@ -475,7 +475,7 @@ pub fn export_all_journeys_as_mldx<T: Write + Seek>(
     )
 }
 
-/// Supplying a creation time also fixes ZIP entry timestamps for reproducible exports.
+/// The archive and its ZIP entries use `created_at`, which defaults to the current UTC time.
 #[auto_context]
 pub fn export_single_journey_as_mldx<T: Write + Seek>(
     journey_header: JourneyHeader,
@@ -579,17 +579,13 @@ where
 
     // start writing files
     let mut zip = zip::ZipWriter::new(writer);
-    // we already compress data inside the file, do no need to do it in zip.
-    let default_options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-    let (created_at, default_options) = match created_at {
-        Some(time) => (
-            time,
-            default_options.last_modified_time(zip::DateTime::DEFAULT),
-        ),
-        None => (Utc::now(), default_options),
-    };
+    let created_at = created_at.unwrap_or_else(Utc::now);
+    let zip_time =
+        zip::DateTime::try_from(created_at.naive_utc()).unwrap_or(zip::DateTime::DEFAULT);
+    // Entry payloads are already compressed.
+    let default_options = zip::write::SimpleFileOptions::DEFAULT
+        .compression_method(zip::CompressionMethod::Stored)
+        .last_modified_time(zip_time);
 
     // writing metadata
     let mut metadata_proto = Metadata::new();
@@ -649,6 +645,10 @@ where
 #[doc(hidden)]
 pub mod for_testing {
     use super::*;
+
+    pub fn creation_timestamp_sec<R: Read + Seek>(reader: &MldxReader<R>) -> i64 {
+        reader.metadata.created_at_timestamp_sec
+    }
 
     #[auto_context]
     pub fn section_version_for_journey<R: Read + Seek>(
