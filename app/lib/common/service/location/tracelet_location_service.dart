@@ -7,7 +7,6 @@ import 'package:memolanes/common/service/permission_service.dart';
 import 'package:mutex/mutex.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:tracelet/tracelet.dart' as tl;
-import 'package:uuid/uuid.dart';
 
 import 'location_service.dart';
 
@@ -31,8 +30,6 @@ class TraceletLocationService extends ILocationService {
   LocationBackend get locationBackend => LocationBackend.tracelet;
 
   @override
-  bool get handlesRecording => true;
-
   bool get isRecording => _recording;
 
   Future<bool> get canResumeRecording =>
@@ -193,14 +190,14 @@ class TraceletLocationService extends ILocationService {
         !hasPendingRecording) {
       return;
     }
-    final stoppingIosRecording =
-        _recording && defaultTargetPlatform == TargetPlatform.iOS;
-    if (stoppingIosRecording) {
+    var nativePauseSaved = false;
+    if (_recording && defaultTargetPlatform == TargetPlatform.iOS) {
       try {
         await tl.Tracelet.setContinuousRecordingPaused(true);
+        nativePauseSaved = true;
       } catch (error, stackTrace) {
         log.error(
-          '[Tracelet] Could not persist the iOS pause marker: $error',
+          '[Tracelet] Saving iOS pause marker failed: $error',
           stackTrace,
         );
       }
@@ -208,15 +205,16 @@ class TraceletLocationService extends ILocationService {
     try {
       if (_recording || hasPendingRecording) _saveRecordingIntent(false);
     } catch (error, stackTrace) {
-      if (!stoppingIosRecording) rethrow;
+      if (!nativePauseSaved) rethrow;
       log.error(
-        '[Tracelet] Could not persist the recording state: $error',
+        '[Tracelet] Saving recording intent failed: $error',
         stackTrace,
       );
+    } finally {
+      // The iOS SDK leaves Core Location running after stopWatchPosition().
+      await _stopNativeTracking();
+      await _cancelListeners();
     }
-    // The iOS SDK leaves Core Location running after stopWatchPosition().
-    await _stopNativeTracking();
-    await _cancelListeners();
   }
 
   Future<void> _cancelListeners() async {
@@ -287,11 +285,6 @@ class TraceletLocationService extends ILocationService {
       if (locations.isEmpty) return;
       for (final location in locations) {
         final uuid = location.uuid;
-        if (!Uuid.isValidUUID(fromString: uuid)) {
-          throw const FormatException(
-            'Queued Tracelet location has an invalid UUID',
-          );
-        }
         LocationData? data;
         try {
           data = _toLocationData(location);
@@ -405,7 +398,7 @@ class TraceletLocationService extends ILocationService {
         ),
       ),
       persistence: tl.PersistenceConfig(
-        // MemoLanes acknowledges the queue after committing each fix.
+        // Keep background fixes until Flutter consumes them.
         maxDaysToPersist: -1,
         persistMode: enableBackground
             ? tl.PersistMode.location

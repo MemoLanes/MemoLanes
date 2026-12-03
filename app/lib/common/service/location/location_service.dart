@@ -47,20 +47,16 @@ enum LocationBackend {
 }
 
 abstract class ILocationService {
-  bool get handlesRecording => false;
+  bool get isRecording;
 
   Future<void> initialize() async {}
 
-  Future<bool> prepareRecording() async => true;
-
-  Future<void> flushRecording() async {}
+  /// Waits for recording fixes already buffered by this source.
+  Future<void> flushRecording();
 
   Future<void> startLocationUpdates(bool enableBackground);
 
   Future<void> stopLocationUpdates();
-
-  /// Synchronously delivers all fixes already buffered by this source.
-  void flushPendingUpdates() {}
 
   StreamSubscription<LocationData> onLocationUpdate(
     void Function(LocationData) callback,

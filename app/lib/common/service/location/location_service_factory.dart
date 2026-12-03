@@ -29,12 +29,15 @@ ILocationService createLocationService([
   if (!supportedLocationBackends.contains(backend)) {
     throw UnsupportedError('Location service $backend is unavailable');
   }
+  Future<void> record(LocationData data, {DateTime? receivedAt}) =>
+      recordLocation(
+        data,
+        receivedAt: receivedAt,
+        onJourneyFinalized: onJourneyFinalized,
+      );
   return switch (backend) {
-    LocationBackend.native => GeoLocatorService(),
-    LocationBackend.tracelet => TraceletLocationService((data) async {
-      final result = await recordLocation(data, receivedAt: DateTime.now());
-      if (result.previousJourneyFinalized) onJourneyFinalized?.call();
-    }),
+    LocationBackend.native => GeoLocatorService(record),
+    LocationBackend.tracelet => TraceletLocationService(record),
   };
 }
 

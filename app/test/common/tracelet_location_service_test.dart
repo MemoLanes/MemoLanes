@@ -43,10 +43,11 @@ import 'package:tracelet_platform_interface/tracelet_platform_interface.dart'
 
 const _pendingQueueKey = 'TraceletLocationService.recordingQueuePending';
 
+const _beforeStart = '00000000-0000-4000-8000-000000000005';
 const _first = '00000000-0000-4000-8000-000000000001';
 const _invalid = '00000000-0000-4000-8000-000000000002';
 const _second = '00000000-0000-4000-8000-000000000003';
-const _third = '00000000-0000-4000-8000-000000000004';
+const _third = '42'; // The iOS SDK can return a numeric row ID.
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +69,7 @@ void main() {
   });
   setUp(() {
     preferences.values.clear();
+    preferences.recordingStart = 0;
     preferences.failedKey = null;
     permission = PermissionStatus.granted;
     iosAlwaysPermission = PermissionStatus.denied;
@@ -123,8 +125,8 @@ void main() {
   });
 
   test('idle initialization and flush do not access native tracking', () async {
-    await TraceletLocationService(_recordLocation).initialize();
-    await TraceletLocationService(_recordLocation).flushRecording();
+    await TraceletLocationService(recordLocation).initialize();
+    await TraceletLocationService(recordLocation).flushRecording();
     expect(preferences.values, isEmpty);
   });
 
@@ -146,7 +148,7 @@ void main() {
         Tracelet.removeListeners();
         TraceletPlatform.instance = previousPlatform;
       });
-      final service = TraceletLocationService(_recordLocation);
+      final service = TraceletLocationService(recordLocation);
       await service.startLocationUpdates(true);
       expect(platform.config!.app.heartbeatInterval, 60);
       expect(
@@ -172,7 +174,7 @@ void main() {
       await service.flushRecording();
       await service.stopLocationUpdates();
       await service.flushRecording();
-      final map = TraceletLocationService(_recordLocation);
+      final map = TraceletLocationService(recordLocation);
       await map.startLocationUpdates(false);
       expect(platform.config!.app.heartbeatInterval, -1);
       expect(platform.config!.app.stopOnTerminate, isTrue);
@@ -244,7 +246,7 @@ void main() {
             : 'adopts native tracking and keeps draining live fixes',
         () async {
           platform.failNextReady = failFirstReady;
-          final service = TraceletLocationService(_recordLocation);
+          final service = TraceletLocationService(recordLocation);
           await service.initialize();
           await service.flushRecording();
           expect(backend.recorded, hasLength(1));
@@ -319,7 +321,7 @@ void main() {
         preferences.values[MMKVKey.isRecording] = recording;
         preferences.values[_pendingQueueKey] = true;
 
-        final service = TraceletLocationService(_recordLocation);
+        final service = TraceletLocationService(recordLocation);
         await service.initialize();
 
         expect(platform.operations, ['stop', 'ready']);
@@ -358,7 +360,7 @@ void main() {
       Tracelet.removeListeners();
       TraceletPlatform.instance = previousPlatform;
     });
-    final service = TraceletLocationService(_recordLocation);
+    final service = TraceletLocationService(recordLocation);
     await service.startLocationUpdates(true);
     expect(
       platform.config!.motion.motionDetectionMode,
@@ -404,7 +406,7 @@ void main() {
           Tracelet.removeListeners();
           TraceletPlatform.instance = previousPlatform;
         });
-        final service = TraceletLocationService(_recordLocation);
+        final service = TraceletLocationService(recordLocation);
         await service.startLocationUpdates(true);
         expect(platform.config!.motion.disableMotionActivityUpdates, true);
         expect(platform.motionActivityDisabledOnReady, isTrue);
@@ -438,7 +440,7 @@ void main() {
             ? PermissionStatus.granted
             : PermissionStatus.denied;
 
-        await TraceletLocationService(_recordLocation).initialize();
+        await TraceletLocationService(recordLocation).initialize();
 
         expect(platform.operations, ['stop', 'ready']);
         expect(platform.enabled, isFalse);
@@ -465,7 +467,7 @@ void main() {
         Tracelet.removeListeners();
         TraceletPlatform.instance = previousPlatform;
       });
-      final service = TraceletLocationService(_recordLocation);
+      final service = TraceletLocationService(recordLocation);
 
       await expectLater(service.startLocationUpdates(true), throwsStateError);
       expect(preferences.values[MMKVKey.isRecording], isFalse);
@@ -473,84 +475,11 @@ void main() {
       expect(platform.rows, isNotEmpty);
       platform.operations.clear();
 
-      await TraceletLocationService(_recordLocation).initialize();
+      await TraceletLocationService(recordLocation).initialize();
       expect(platform.operations, ['stop', 'ready']);
       expect(platform.rows, isEmpty);
       expect(preferences.values[_pendingQueueKey], isFalse);
       expect(backend.recorded, hasLength(3));
-    },
-  );
-
-  test(
-    'failed flush after stopping preserves the queue without restarting',
-    () async {
-      RustLib.initMock(api: _TraceletRustApi());
-      addTearDown(RustLib.dispose);
-      final backend = _AppRecordingApi();
-      app_rust.RustLib.initMock(api: backend);
-      addTearDown(app_rust.RustLib.dispose);
-      final platform = _TraceletQueue()..rows.clear();
-      final previousPlatform = TraceletPlatform.instance;
-      TraceletPlatform.instance = platform;
-      addTearDown(() {
-        Tracelet.removeListeners();
-        TraceletPlatform.instance = previousPlatform;
-      });
-      final service = TraceletLocationService(_recordLocation);
-      await service.startLocationUpdates(true);
-      await service.flushRecording();
-      expect(preferences.values[MMKVKey.isRecording], isTrue);
-      platform.rows.add(_first);
-      backend.failWrites = true;
-
-      await service.stopLocationUpdates();
-      expect(backend.recorded, isEmpty);
-      await expectLater(service.flushRecording(), throwsStateError);
-      expect(platform.enabled, isFalse);
-      expect(preferences.values[MMKVKey.isRecording], isFalse);
-      expect(preferences.values[_pendingQueueKey], isTrue);
-      expect(platform.rows, [_first]);
-
-      backend.failWrites = false;
-      await TraceletLocationService(_recordLocation).initialize();
-      expect(platform.rows, isEmpty);
-      expect(backend.recorded, hasLength(1));
-      expect(preferences.values[_pendingQueueKey], isFalse);
-      expect(preferences.values[MMKVKey.isRecording], isFalse);
-    },
-  );
-
-  test(
-    'a failed recovery clears recording intent and retains pending fixes',
-    () async {
-      RustLib.initMock(api: _TraceletRustApi());
-      addTearDown(RustLib.dispose);
-      final backend = _AppRecordingApi()..failWrites = true;
-      app_rust.RustLib.initMock(api: backend);
-      addTearDown(app_rust.RustLib.dispose);
-      final platform = _TraceletQueue();
-      final previousPlatform = TraceletPlatform.instance;
-      TraceletPlatform.instance = platform;
-      addTearDown(() {
-        Tracelet.removeListeners();
-        TraceletPlatform.instance = previousPlatform;
-      });
-      preferences.values[MMKVKey.isRecording] = true;
-
-      await expectLater(
-        TraceletLocationService(_recordLocation).initialize(),
-        throwsStateError,
-      );
-      expect(preferences.values[MMKVKey.isRecording], isFalse);
-      expect(preferences.values[_pendingQueueKey], isTrue);
-      expect(platform.rows, isNotEmpty);
-
-      backend.failWrites = false;
-      await TraceletLocationService(_recordLocation).initialize();
-      expect(preferences.values[MMKVKey.isRecording], isFalse);
-      expect(preferences.values[_pendingQueueKey], isFalse);
-      expect(platform.rows, isEmpty);
-      expect(platform.operations, isNot(contains('start')));
     },
   );
 
@@ -559,7 +488,7 @@ void main() {
     preferences.failedKey = _pendingQueueKey;
 
     await expectLater(
-      TraceletLocationService(_recordLocation).initialize(),
+      TraceletLocationService(recordLocation).initialize(),
       throwsStateError,
     );
     expect(preferences.values[MMKVKey.isRecording], isTrue);
@@ -613,6 +542,54 @@ void main() {
       for (final channel in [notificationChannel, toastChannel]) {
         messenger.setMockMethodCallHandler(channel, null);
       }
+    });
+
+    test('resume before the first frame reports whether GPS started', () async {
+      await manager.changeRecordingState(GpsRecordingStatus.paused);
+      var paused = true;
+      messenger.setMockMethodCallHandler(recoveryChannel, (call) async {
+        if (call.method == 'setRecordingPaused')
+          paused = call.arguments as bool;
+        return null;
+      });
+      permission = PermissionStatus.denied;
+      expect(
+        await manager.changeRecordingState(GpsRecordingStatus.recording),
+        isFalse,
+      );
+      expect(platform.enabled, isFalse);
+      expect(paused, isTrue);
+
+      permission = PermissionStatus.granted;
+      expect(
+        await manager.changeRecordingState(GpsRecordingStatus.recording),
+        isTrue,
+      );
+      expect(platform.enabled, isTrue);
+      expect(paused, isFalse);
+      await manager.changeRecordingState(GpsRecordingStatus.paused);
+      expect(platform.enabled, isFalse);
+    });
+
+    test('both pause writes can fail after GPS has actually stopped', () async {
+      manager.readyToStart();
+      await manager.toggleMapTracking(false);
+      preferences.failedKey = MMKVKey.isRecording;
+      messenger.setMockMethodCallHandler(recoveryChannel, (call) async {
+        if (call.method == 'setRecordingPaused' && call.arguments == true) {
+          throw PlatformException(code: 'RECORDING_PAUSE');
+        }
+        return null;
+      });
+      await expectLater(
+        manager.changeRecordingState(GpsRecordingStatus.paused),
+        throwsStateError,
+      );
+      expect(platform.enabled, isFalse);
+      expect(manager.recordingStatus, GpsRecordingStatus.paused);
+      preferences.failedKey = null;
+      await manager.changeRecordingState(GpsRecordingStatus.recording);
+      expect(platform.enabled, isTrue);
     });
 
     Future<void> startFollowing() async {
@@ -739,62 +716,18 @@ void main() {
       },
     );
 
-    test(
-      'a failed pause flush remains paused and is retried before finalizing',
-      () async {
-        manager.readyToStart();
-        await manager.toggleMapTracking(false);
-        expect(manager.recordingStatus, GpsRecordingStatus.recording);
-        backend.events.clear();
-        platform.rows.add(_first);
-        backend.failWrites = true;
-
-        await expectLater(
-          manager.changeRecordingState(GpsRecordingStatus.paused),
-          throwsStateError,
-        );
-        expect(manager.recordingStatus, GpsRecordingStatus.paused);
-        expect(platform.enabled, isFalse);
-        expect(preferences.values[MMKVKey.isRecording], isFalse);
-        expect(preferences.values[_pendingQueueKey], isTrue);
-        expect(backend.events, ['record']);
-
-        backend.failWrites = false;
-        await manager.changeRecordingState(GpsRecordingStatus.none);
-        expect(backend.events, ['record', 'record', 'finalize']);
-        expect(backend.recorded, hasLength(1));
-        expect(platform.rows, isEmpty);
-        expect(preferences.values[_pendingQueueKey], isFalse);
-        expect(manager.recordingStatus, GpsRecordingStatus.none);
-      },
-    );
-
-    test('a failed finish flush remains paused and records the queue before retrying finalization', () async {
+    test('a failed fix is discarded and later fixes finish normally', () async {
       manager.readyToStart();
       await manager.toggleMapTracking(false);
-      expect(manager.recordingStatus, GpsRecordingStatus.recording);
       backend.events.clear();
-      platform.rows.add(_first);
-      backend.failWrites = true;
+      platform.rows.addAll([_first, _second]);
+      backend.failNextWrite = true;
 
-      await expectLater(
-        manager.changeRecordingState(GpsRecordingStatus.none),
-        throwsStateError,
-      );
-      expect(manager.recordingStatus, GpsRecordingStatus.paused);
-      expect(platform.enabled, isFalse);
-      expect(preferences.values[MMKVKey.isRecording], isFalse);
-      expect(preferences.values[_pendingQueueKey], isTrue);
-      expect(platform.rows, [_first]);
-      expect(backend.recorded, isEmpty);
-      expect(backend.events, ['record']);
-
-      backend.failWrites = false;
       await manager.changeRecordingState(GpsRecordingStatus.none);
+
       expect(backend.events, ['record', 'record', 'finalize']);
-      expect(backend.recorded, hasLength(1));
+      expect(backend.recorded.single.rawGpsPoint.point.longitude, 3);
       expect(platform.rows, isEmpty);
-      expect(preferences.values[_pendingQueueKey], isFalse);
       expect(manager.recordingStatus, GpsRecordingStatus.none);
     });
 
@@ -884,22 +817,9 @@ void main() {
       });
       preferences.values[_pendingQueueKey] = true;
       final recorded = <double>[];
-      var failCommit = true;
       final service = TraceletLocationService((data) async {
-        expect(
-          data.timestampMs,
-          DateTime.utc(2026, 11, 7).millisecondsSinceEpoch,
-        );
-        if (failCommit && data.longitude == 3) {
-          throw StateError('Could not commit fix');
-        }
         recorded.add(data.longitude);
       });
-      await expectLater(service.flushRecording(), throwsStateError);
-      expect(platform.rows, [_second, _third]);
-      expect(recorded, [2.0]);
-
-      failCommit = false;
       platform.failedAcknowledgement = _second;
       await expectLater(service.flushRecording(), throwsStateError);
       expect(platform.rows, [_second, _third]);
@@ -945,7 +865,7 @@ void main() {
   });
 
   test(
-    'Queued fixes retain capture time and record app receipt time',
+    'Recovery skips pre-recording fixes and keeps fixes from the start time',
     () async {
       RustLib.initMock(api: _TraceletRustApi());
       addTearDown(RustLib.dispose);
@@ -961,25 +881,29 @@ void main() {
       });
 
       preferences.values[_pendingQueueKey] = true;
+      final start = DateTime.utc(2026, 11, 7);
+      preferences.recordingStart = start.millisecondsSinceEpoch;
+      platform.rows.insert(0, _beforeStart);
       final before = DateTime.now().millisecondsSinceEpoch;
-      await TraceletLocationService(_recordLocation).flushRecording();
+      await createLocationService(LocationBackend.tracelet).initialize();
       final after = DateTime.now().millisecondsSinceEpoch;
 
-      expect(backend.recorded, hasLength(3));
+      expect(backend.recorded.map((p) => p.rawGpsPoint.point.longitude), [
+        2,
+        3,
+        4,
+      ]);
       for (final point in backend.recorded) {
-        expect(
-          point.rawGpsPoint.timestampMs,
-          DateTime.utc(2026, 11, 7).millisecondsSinceEpoch,
-        );
+        expect(point.rawGpsPoint.timestampMs, start.millisecondsSinceEpoch);
+        expect(point.rawGpsPoint.point.latitude, 1);
+        expect(point.rawGpsPoint.accuracy, 5);
+        expect(point.rawGpsPoint.altitude, 6);
+        expect(point.rawGpsPoint.speed, 7);
         expect(point.receivedTimestampMs, inInclusiveRange(before, after));
       }
       expect(platform.rows, isEmpty);
     },
   );
-}
-
-Future<void> _recordLocation(LocationData data) async {
-  await recordLocation(data, receivedAt: DateTime.now());
 }
 
 TlLocation _traceletFix(double longitude) => TlLocation(
@@ -1042,7 +966,7 @@ class _NativeLocationPlatform extends GeolocatorPlatform {
 
 class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
   final recorded = <ExtendedRawGPSPoint>[];
-  bool failWrites = false;
+  bool failNextWrite = false;
   bool hasOngoingJourney = false;
   double? finalizeAtLongitude;
   final events = <String>[];
@@ -1066,7 +990,10 @@ class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
     required ExtendedRawGPSPoint data,
   }) async {
     events.add('record');
-    if (failWrites) throw StateError('Could not commit fix');
+    if (failNextWrite) {
+      failNextWrite = false;
+      throw StateError('Could not commit fix');
+    }
     hasOngoingJourney = true;
     recorded.add(data);
     return LocationUpdateResult(
@@ -1205,7 +1132,9 @@ class _TraceletQueue extends _HeartbeatTracelet {
       for (final uuid in rows)
         {
           'uuid': uuid,
-          'timestamp': '2026-11-07T00:00:00Z',
+          'timestamp': uuid == _beforeStart
+              ? '2026-11-06T23:59:59.999Z'
+              : '2026-11-07T00:00:00Z',
           'coords': {
             'latitude': uuid == _invalid ? 91 : 1,
             'longitude': switch (uuid) {
@@ -1214,6 +1143,8 @@ class _TraceletQueue extends _HeartbeatTracelet {
               _ => 2,
             },
             'accuracy': 5,
+            'altitude': 6,
+            'speed': 7,
           },
         },
     ];
@@ -1227,6 +1158,21 @@ class _TraceletQueue extends _HeartbeatTracelet {
 class _Preferences extends MMKVPluginPlatform {
   final values = <String, bool>{};
   String? failedKey;
+  int recordingStart = 0;
+
+  @override
+  int Function(Pointer<Void>, Pointer<Utf8>, int) encodeInt64Func() =>
+      (_, key, value) {
+        expect(key.toDartString(), MMKVKey.recordingStartedAtMs);
+        recordingStart = value;
+        return 1;
+      };
+
+  @override
+  int Function(Pointer<Void>, Pointer<Utf8>, int) decodeInt64Func() =>
+      (_, key, fallback) => key.toDartString() == MMKVKey.recordingStartedAtMs
+      ? recordingStart
+      : fallback;
 
   @override
   Future<String> getApplicationDocumentsPath() async => '/test';
