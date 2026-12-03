@@ -10,8 +10,9 @@ Future<void> recordLocation(
   void Function()? onJourneyFinalized,
 }) async {
   try {
-    if (data.timestampMs < MMKVUtil.getInt(MMKVKey.recordingStartedAtMs))
+    if (data.timestampMs < MMKVUtil.getInt(MMKVKey.recordingStartedAtMs)) {
       return;
+    }
     final result = await api.onLocationUpdate(
       data: ExtendedRawGPSPoint(
         rawGpsPoint: RawGPSPoint(

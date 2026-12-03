@@ -548,8 +548,9 @@ void main() {
       await manager.changeRecordingState(GpsRecordingStatus.paused);
       var paused = true;
       messenger.setMockMethodCallHandler(recoveryChannel, (call) async {
-        if (call.method == 'setRecordingPaused')
+        if (call.method == 'setRecordingPaused') {
           paused = call.arguments as bool;
+        }
         return null;
       });
       permission = PermissionStatus.denied;
