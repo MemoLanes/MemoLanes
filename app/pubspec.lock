@@ -1484,45 +1484,46 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/tracelet"
-      ref: "codex/memolanes"
-      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
+      ref: "v3.8.10-memolanes-e1cb2e53"
+      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_android:
-    dependency: "direct overridden"
+    dependency: transitive
     description:
       path: "packages/tracelet_android"
-      ref: "codex/memolanes"
-      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
+      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
+      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_ios:
-    dependency: "direct overridden"
+    dependency: transitive
     description:
       path: "packages/tracelet_ios"
-      ref: "codex/memolanes"
-      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
+      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
+      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_platform_interface:
-    dependency: "direct overridden"
+    dependency: transitive
     description:
       path: "packages/tracelet_platform_interface"
-      ref: "codex/memolanes"
-      resolved-ref: "140f6872583c19a90e35d1d96d79bab89335ba4d"
+      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
+      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
       url: "https://github.com/kuailezhiyuan/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_web:
     dependency: transitive
     description:
-      name: tracelet_web
-      sha256: c6ada9be0be5fc7c2360c16841508be27b00ec4b9096bf659ac9963f2bdeddb6
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/tracelet_web"
+      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
+      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
+      url: "https://github.com/kuailezhiyuan/Tracelet.git"
+    source: git
     version: "3.8.10"
   typed_data:
     dependency: transitive
