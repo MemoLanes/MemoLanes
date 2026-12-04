@@ -34,7 +34,7 @@ fn should_end_journey(start_ms: i64, end_ms: i64, now_ms: i64) -> bool {
     gap_ms >= required_minutes * MINUTE_MS
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct BoundaryTracker {
     start_ms: Option<i64>,
     end_ms: Option<i64>,

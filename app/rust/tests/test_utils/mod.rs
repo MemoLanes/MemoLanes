@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use memolanes_core::cache_db::{self, CacheDb};
 use memolanes_core::geo::GeoIndex;
-use memolanes_core::gps::RawGPSPoint;
+use memolanes_core::gps::{ExtendedRawGPSPoint, RawGPSPoint};
 use memolanes_core::journey_bitmap::JourneyBitmap;
 use memolanes_core::journey_data::JourneyData;
 use memolanes_core::journey_header::JourneyKind;
@@ -49,15 +49,10 @@ pub struct RenderResult {
 }
 
 pub fn record_gpx_point(sample: &RawGPSPoint) {
-    let timestamp_ms = sample.timestamp_ms.unwrap();
-    memolanes_core::api::api::on_location_update(
-        sample.point.clone(),
-        timestamp_ms,
-        timestamp_ms,
-        sample.accuracy,
-        sample.altitude,
-        sample.speed,
-    )
+    memolanes_core::api::api::on_location_update(ExtendedRawGPSPoint {
+        raw_gps_point: sample.clone(),
+        received_timestamp_ms: sample.timestamp_ms.unwrap(),
+    })
     .unwrap();
 }
 

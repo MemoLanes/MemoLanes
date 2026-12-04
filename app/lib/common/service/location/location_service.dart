@@ -29,23 +29,34 @@ class LocationData {
 }
 
 enum LocationBackend {
-  native;
+  native,
+  tracelet(supportsSmartPowerSaving: true);
+
+  const LocationBackend({this.supportsSmartPowerSaving = false});
+
+  final bool supportsSmartPowerSaving;
 
   String displayName(BuildContext context) {
     switch (this) {
       case LocationBackend.native:
         return context.tr("location_service.location_backend.native");
+      case LocationBackend.tracelet:
+        return 'Tracelet';
     }
   }
 }
 
 abstract class ILocationService {
+  bool get isRecording;
+
+  Future<void> initialize() async {}
+
+  /// Waits for recording fixes already buffered by this source.
+  Future<void> flushRecording();
+
   Future<void> startLocationUpdates(bool enableBackground);
 
   Future<void> stopLocationUpdates();
-
-  /// Synchronously delivers all fixes already buffered by this source.
-  void flushPendingUpdates();
 
   StreamSubscription<LocationData> onLocationUpdate(
     void Function(LocationData) callback,

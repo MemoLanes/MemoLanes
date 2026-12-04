@@ -93,6 +93,11 @@ dependencies:
   wolt_modal_sheet: 0.12.0
   flutter_svg: ^2.4.0
   screenshot_detect: ^2.0.0
+  tracelet:
+    git:
+      url: https://github.com/kuailezhiyuan/Tracelet.git
+      ref: v3.8.10-memolanes-e1cb2e53
+      path: packages/tracelet
 
 dependency_overrides:
   flutter_inappwebview_platform_interface:
