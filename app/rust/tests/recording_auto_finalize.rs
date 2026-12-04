@@ -1,4 +1,4 @@
-use chrono::{Duration, Local, TimeZone};
+use chrono::{DateTime, Duration, Local, TimeZone};
 use memolanes_core::{
     api::api,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
@@ -13,7 +13,7 @@ fn recording_boundaries_follow_sample_time() {
     let dir = TempDir::new("recording-auto-finalize").unwrap();
     let folder = dir.path().to_str().unwrap();
     let start = Local.with_ymd_and_hms(2025, 1, 15, 23, 50, 0).unwrap();
-    let sample = |minutes: i64, delayed: bool| {
+    let sample = |start: DateTime<Local>, minutes: i64, delayed: bool| {
         let at = (start + Duration::minutes(minutes)).timestamp_millis();
         ExtendedRawGPSPoint {
             raw_gps_point: RawGPSPoint {
@@ -37,52 +37,49 @@ fn recording_boundaries_follow_sample_time() {
     // Existing recording spans 26 hours: its restored idle threshold is two minutes.
     let mut db = MainDb::open(folder).unwrap();
     for minutes in [-26 * 60, -1] {
-        db.record(&sample(minutes, false).raw_gps_point, ProcessResult::Append)
-            .unwrap();
+        db.record(
+            &sample(start, minutes, false).raw_gps_point,
+            ProcessResult::Append,
+        )
+        .unwrap();
     }
     drop(db);
     api::init(folder.into(), folder.into(), folder.into(), folder.into()).unwrap();
     let finalizes_previous = |fix: ExtendedRawGPSPoint| {
-        let p = fix.raw_gps_point;
-        api::on_location_update(
-            p.point,
-            p.timestamp_ms.unwrap(),
-            fix.received_timestamp_ms,
-            p.accuracy,
-            p.altitude,
-            p.speed,
-        )
-        .unwrap()
-        .previous_journey_finalized
+        api::on_location_update(fix)
+            .unwrap()
+            .previous_journey_finalized
     };
 
     assert!(api::has_ongoing_journey().unwrap());
-    assert!(!finalizes_previous(sample(-5, true)));
+    assert!(!finalizes_previous(sample(start, -5, true)));
     let (_, restored_tail) = MainDb::open(folder)
         .unwrap()
         .with_txn(|txn| txn.get_ongoing_journey_timestamp_range())
         .unwrap()
         .unwrap();
     assert_eq!(restored_tail, start - Duration::minutes(1));
-    assert!(!finalizes_previous(sample(0, false)));
-    assert!(finalizes_previous(sample(2, false)));
+    assert!(!finalizes_previous(sample(start, 0, false)));
+    assert!(finalizes_previous(sample(start, 2, false)));
     assert!(api::try_auto_finalize_journey().unwrap());
     assert!(!api::has_ongoing_journey().unwrap());
     api::delete_all_journeys().unwrap();
 
     // Same samples in a running process, delivered live or together two days later.
-    for delayed in [false, true] {
-        assert!(!finalizes_previous(sample(0, delayed)));
+    for (day, delayed) in [(1, false), (2, true)] {
+        let start = start + Duration::days(day);
+        let sample = |minutes| sample(start, minutes, delayed);
+        assert!(!finalizes_previous(sample(0)));
         for minutes in [5, 15] {
-            assert!(!finalizes_previous(sample(minutes, delayed)));
+            assert!(!finalizes_previous(sample(minutes)));
         }
-        let mut ignored = sample(34, delayed);
+        let mut ignored = sample(34);
         ignored.raw_gps_point.accuracy = Some(1000.0);
         assert!(!finalizes_previous(ignored));
-        assert!(finalizes_previous(sample(35, delayed)));
+        assert!(finalizes_previous(sample(35)));
         // An older fix in a later batch must not move the new journey's tail backwards.
-        assert!(!finalizes_previous(sample(10, delayed)));
-        assert!(!finalizes_previous(sample(36, delayed)));
+        assert!(!finalizes_previous(sample(10)));
+        assert!(!finalizes_previous(sample(36)));
         assert!(api::finalize_ongoing_journey().unwrap());
 
         let mut headers = api::list_all_journeys().unwrap();
