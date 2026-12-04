@@ -38,7 +38,11 @@ void main() {
       addTearDown(() => GeolocatorPlatform.instance = original);
       final platform = _LocationPlatform();
       GeolocatorPlatform.instance = platform;
-      final service = GeoLocatorService();
+      final recorded = <int>[];
+      final service = GeoLocatorService((fix, {receivedAt}) async {
+        await Future<void>.delayed(Duration.zero);
+        recorded.add(fix.timestampMs);
+      });
       final fixes = <int>[];
       service.onLocationUpdate((fix) => fixes.add(fix.timestampMs));
       await service.startLocationUpdates(true);
@@ -46,12 +50,14 @@ void main() {
       platform.send(20);
       platform.send(10);
       expect(fixes, isEmpty);
-      service.flushPendingUpdates();
+      await service.flushRecording();
+      expect(recorded, [10, 20]);
       expect(fixes, [10, 20]);
 
       platform.send(30);
       await service.dispose();
       expect(fixes, [10, 20, 30]);
+      expect(recorded, fixes);
       await platform.positions.close();
     },
   );

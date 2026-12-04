@@ -1,4 +1,54 @@
 {
+  "onboarding": {
+    "title": "Getting started",
+    "skip": "Skip",
+    "previous": "Back",
+    "next": "Next",
+    "finish": "Done",
+    "progress": "{page} · {current} / {total}",
+    "waiting": "Loading this screen. You can continue or skip the tour.",
+    "tabs": {
+      "0": "Record",
+      "1": "Time Machine",
+      "2": "Journeys",
+      "3": "Achievements",
+      "4": "Settings"
+    },
+    "recording": {
+      "title": "Start a journey",
+      "body": "Tap “Start new journey” to start recording. The app continuously records your route and automatically saves it in segments. You can also pause or resume at any time, or tap the stop button to end your journey manually.",
+      "rec_hint": "REC appears in the upper left while recording. It disappears when you pause or finish."
+    },
+    "map_controls": {
+      "title": "Map tools",
+      "body": "Arrow: show your location and follow it on the map.\n\nACC: check GPS accuracy; smaller numbers are better.\n\nLayers: show your current journey, ground tracks, or flights, together or separately."
+    },
+    "map_screenshot": {
+      "title": "Map screenshots",
+      "body": "Tap the map once to enter screenshot mode, then tap the camera button to take a screenshot."
+    },
+    "time_range": {
+      "title": "Select a time to revisit your journeys",
+      "body": "Tap the button on the left to switch selection modes. On the right, drag along the timeline to select a time or choose a date range on the calendar."
+    },
+    "journeys": {
+      "title": "Select a journey date",
+      "body": "Select a date to see that day's journeys."
+    },
+    "journey_record": {
+      "title": "Select a journey",
+      "body": "Tap a journey to view its route and details, edit notes, or draw and erase tracks. Save your changes when finished.",
+      "example": "Example journey · For this tour only"
+    },
+    "achievements": {
+      "title": "Achievements",
+      "body": "The Achievements screen shows your explored area and visited countries and regions."
+    },
+    "settings": {
+      "title": "Settings",
+      "body": "In Settings, you can adjust recording settings, change maps and appearance, and manage journey data. We recommend backing up your data regularly using Data → Export All Data.\nYou can revisit this guide under About MemoLanes → Getting started."
+    }
+  },
   "screenshot": {
     "logo_topRight": "Top right",
     "logo_bottomRight": "Bottom right",

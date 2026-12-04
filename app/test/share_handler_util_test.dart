@@ -4,10 +4,17 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:memolanes/body/onboarding/onboarding_page.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
+import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/theme/app_theme.dart';
+import 'package:provider/provider.dart';
 import 'package:zikzak_share_handler/zikzak_share_handler.dart';
+
+import 'support/no_location_gps.dart';
+
+const _homeKey = ValueKey('share-test-home');
 
 SharedMedia _media(String name) => SharedMedia(
   attachments: [
@@ -17,9 +24,10 @@ SharedMedia _media(String name) => SharedMedia(
 
 class _ShareHandler extends ShareHandlerPlatform {
   final events = StreamController<SharedMedia>.broadcast(sync: true);
+  final initialShare = Completer<SharedMedia?>();
 
   @override
-  Future<SharedMedia?> getInitialSharedMedia() async => _media('cold.mldx');
+  Future<SharedMedia?> getInitialSharedMedia() => initialShare.future;
 
   @override
   Future<void> resetInitialSharedMedia() async {}
@@ -41,6 +49,26 @@ class _Translations extends AssetLoader {
   };
 }
 
+Widget _app(GlobalKey<NavigatorState> key) => EasyLocalization(
+  supportedLocales: const [Locale('en', 'US')],
+  startLocale: const Locale('en', 'US'),
+  path: 'unused',
+  assetLoader: _Translations(),
+  child: Builder(
+    builder: (context) => MaterialApp(
+      theme: AppTheme.light,
+      navigatorKey: key,
+      localizationsDelegates: [
+        ...GlobalMaterialLocalizations.delegates,
+        ...context.localizationDelegates,
+      ],
+      supportedLocales: context.supportedLocales,
+      locale: context.locale,
+      home: const Scaffold(key: _homeKey),
+    ),
+  ),
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -50,6 +78,28 @@ void main() {
           (call) async => call.method == 'getAll' ? <String, Object>{} : null,
         );
     await EasyLocalization.ensureInitialized();
+  });
+
+  test('a share arriving during the initial check skips the tour', () async {
+    final handler = _ShareHandler();
+    final uiReady = Completer<void>();
+    final service = ShareHandlerUtil(
+      navigatorKey: GlobalKey<NavigatorState>(),
+      uiReady: uiReady.future,
+      handler: handler,
+    )..init();
+    addTearDown(() async {
+      await service.dispose();
+      uiReady.complete();
+      await handler.events.close();
+    });
+
+    final startup = service.runBeforeStartupShare((_) async {
+      fail('The tour must yield to the incoming share');
+    });
+    handler.events.add(_media('early.mldx'));
+    handler.initialShare.complete(null);
+    await startup;
   });
 
   testWidgets('retains a cold share and updates the pending confirmation', (
@@ -64,6 +114,10 @@ void main() {
       handler: handler,
     );
     service.init();
+    final startup = service.runBeforeStartupShare((_) async {
+      fail('Startup UI must yield to a cold share');
+    });
+    handler.initialShare.complete(_media('cold.mldx'));
     addTearDown(() async {
       await service.dispose();
       if (!uiReady.isCompleted) uiReady.complete();
@@ -73,27 +127,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     expect(key.currentState, isNull);
-    await tester.pumpWidget(
-      EasyLocalization(
-        supportedLocales: const [Locale('en', 'US')],
-        startLocale: const Locale('en', 'US'),
-        path: 'unused',
-        assetLoader: _Translations(),
-        child: Builder(
-          builder: (context) => MaterialApp(
-            theme: AppTheme.light,
-            navigatorKey: key,
-            localizationsDelegates: [
-              ...GlobalMaterialLocalizations.delegates,
-              ...context.localizationDelegates,
-            ],
-            supportedLocales: context.supportedLocales,
-            locale: context.locale,
-            home: const Scaffold(),
-          ),
-        ),
-      ),
-    );
+    await startup;
+    await tester.pumpWidget(_app(key));
     await tester.pumpAndSettle();
     expect(find.byType(CommonDialog), findsNothing);
 
@@ -114,5 +149,95 @@ void main() {
         .onPressed();
     await tester.pumpAndSettle();
     expect(find.byType(CommonDialog), findsNothing);
+  });
+
+  testWidgets('a late share interrupts the automatic tour and opens import', (
+    tester,
+  ) async {
+    final handler = _ShareHandler();
+    final uiReady = Completer<void>();
+    final key = GlobalKey<NavigatorState>();
+    final service = ShareHandlerUtil(
+      navigatorKey: key,
+      uiReady: uiReady.future,
+      handler: handler,
+    )..init();
+    addTearDown(() async {
+      await service.dispose();
+      if (!uiReady.isCompleted) uiReady.complete();
+      await handler.events.close();
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<GpsManager>(
+        create: (_) => NoLocationGps(),
+        child: _app(key),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final home = tester.element(find.byKey(_homeKey));
+    final saved = <String, int>{};
+    Onboarding openOnboarding() => Onboarding(
+      page: const OnboardingPage(map: SizedBox.expand()),
+      readInt: (key) => saved[key] ?? 0,
+      writeInt: (key, value) => saved[key] = value,
+    );
+    final tourPage = find.byType(OnboardingPage);
+    final startup = service.runBeforeStartupShare(
+      (shares) =>
+          openOnboarding().showGettingStarted(home, interruptOn: shares),
+    );
+    unawaited(
+      startup.then((_) {
+        if (!uiReady.isCompleted) uiReady.complete();
+      }),
+    );
+    handler.initialShare.complete(null);
+    await tester.pumpAndSettle();
+    expect(tourPage, findsOneWidget);
+
+    handler.events.add(SharedMedia(content: 'text without a file'));
+    await tester.pump();
+    expect(tourPage, findsOneWidget);
+
+    handler.events.add(_media('late.mldx'));
+    await tester.pumpAndSettle();
+    expect(tourPage, findsNothing);
+    expect(saved, isEmpty);
+    expect(find.text('Receive late.mldx?'), findsOneWidget);
+
+    tester
+        .widget<CommonDialog>(find.byType(CommonDialog))
+        .buttons
+        .first
+        .onPressed();
+    await tester.pumpAndSettle();
+    final nextLaunch = openOnboarding();
+    expect(nextLaunch.isCurrentVersionPending(), isTrue);
+    final retry = service.runBeforeStartupShare(
+      (shares) => nextLaunch.showGettingStarted(home, interruptOn: shares),
+    );
+    await tester.pumpAndSettle();
+    expect(tourPage, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('onboarding-skip')));
+    await tester.pumpAndSettle();
+    await retry;
+    expect(openOnboarding().isCurrentVersionPending(), isFalse);
+
+    final replay = openOnboarding().showGettingStarted(home);
+    await tester.pumpAndSettle();
+    handler.events.add(_media('latest.mldx'));
+    await tester.pumpAndSettle();
+    expect(tourPage, findsOneWidget);
+    tester
+        .widget<CommonDialog>(find.byType(CommonDialog))
+        .buttons
+        .first
+        .onPressed();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('onboarding-skip')));
+    await tester.pumpAndSettle();
+    await replay;
+    expect(tourPage, findsNothing);
   });
 }
