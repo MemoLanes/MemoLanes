@@ -56,16 +56,16 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<string>No</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>MemoLanes uses your location to continue recording a journey when the screen is locked or you switch apps.</string>
+	<string>Always allowing location access helps MemoLanes avoid gaps in your route while recording a journey in the background.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>MemoLanes uses your location to show your position on the map and record journeys.</string>
+	<string>MemoLanes shows your location on the map and records your journey when you start a recording.</string>
 	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
 	<dict>
 		<key>TraceletFullAccuracy</key>
-		<string>Precise location helps MemoLanes draw the route you actually travelled.</string>
+		<string>Precise location helps MemoLanes record your route in more detail.</string>
 	</dict>
 	<key>NSMotionUsageDescription</key>
-	<string>MemoLanes uses motion and fitness activity to detect when you move or stop and adjust location tracking while recording a journey.</string>
+	<string>While recording a journey, MemoLanes uses your motion activity to adjust how it tracks your location, balancing route detail and battery use.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Photo Library Access Warning</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

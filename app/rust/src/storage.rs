@@ -236,11 +236,13 @@ impl Storage {
         legacy_raw_data::delete_legacy_raw_data_file(&self.support_dir, &filename)
     }
 
-    pub fn record_gps_data(&self, data: &ExtendedRawGPSPoint, process_result: ProcessResult) {
+    pub fn record_gps_data(
+        &self,
+        data: &ExtendedRawGPSPoint,
+        process_result: ProcessResult,
+    ) -> Result<()> {
         let main_db = &mut self.dbs.lock().unwrap().main_db;
-        main_db
-            .record_with_raw_data(data, process_result, self.get_raw_data_mode())
-            .unwrap();
+        main_db.record_with_raw_data(data, process_result, self.get_raw_data_mode())
     }
 
     /// Sample the retention setting under the same lock as recording and mode

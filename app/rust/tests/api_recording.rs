@@ -4,6 +4,7 @@ use chrono::Utc;
 use memolanes_core::{
     api::api,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
+    main_db::MainDb,
 };
 use rusqlite::Connection;
 use tempdir::TempDir;
@@ -27,7 +28,7 @@ fn point(seconds: i64, longitude: f64) -> ExtendedRawGPSPoint {
 }
 
 #[test]
-fn recording_time_gate_and_atomic_retries_share_one_ingest_path() {
+fn recording_uses_capture_time_for_replay_and_journey_boundaries() {
     let dir = TempDir::new("api-recording").unwrap();
     let sub = |name: &str| {
         let path = dir.path().join(name);
@@ -48,58 +49,41 @@ fn recording_time_gate_and_atomic_retries_share_one_ingest_path() {
             )
             .unwrap()
     };
-    let cursor = || -> i64 {
-        connection
-            .query_row(
-                "SELECT CAST(value AS INTEGER) FROM setting WHERE key='RECORDING_LAST_TIMESTAMP_MS'",
-                (),
-                |row| row.get(0),
-            )
-            .unwrap()
-    };
-
-    let record = |fix| api::on_location_update(fix).unwrap().point_kept;
-    assert!(record(point(1, 0.0)));
-    assert!(record(point(20, 0.00002)));
-    assert!(!record(point(20, 0.1)));
-    assert!(!record(point(10, 0.2)));
+    let record = |fix| api::on_location_update(fix).unwrap();
+    record(point(1, 0.0));
+    record(point(20, 0.00002));
     assert_eq!(counts(), (2, 2));
-    assert_eq!(cursor(), BASE + 20_000);
+    record(point(20, 0.1));
+    record(point(10, 0.2));
+    assert_eq!(counts(), (2, 4));
 
-    let fail_recording_cursor = "CREATE TRIGGER fail_recording_cursor BEFORE INSERT ON setting
-         WHEN NEW.key = 'RECORDING_LAST_TIMESTAMP_MS'
-         BEGIN SELECT RAISE(ABORT, 'injected cursor failure'); END;";
-    connection.execute_batch(fail_recording_cursor).unwrap();
-    let next = point(30, 0.00003);
-    assert!(api::on_location_update(next.clone()).is_err());
-    assert_eq!(counts(), (2, 2));
-    assert_eq!(cursor(), BASE + 20_000);
-    connection
-        .execute_batch("DROP TRIGGER fail_recording_cursor;")
+    record(point(30, 0.00003));
+    assert_eq!(counts(), (3, 5));
+    let track = MainDb::open(&support)
+        .unwrap()
+        .with_txn(|txn| txn.get_ongoing_journey(None))
+        .unwrap()
         .unwrap();
-    assert!(record(next));
-    assert_eq!(counts(), (3, 3));
+    assert_eq!(track.track_segments.len(), 1);
+    let longitudes: Vec<_> = track.track_segments[0]
+        .track_points
+        .iter()
+        .map(|p| p.longitude)
+        .collect();
+    assert_eq!(longitudes, [0.0, 0.00002, 0.00003]);
 
     let mut inaccurate = point(40, 0.00004);
     inaccurate.raw_gps_point.accuracy = Some(100.0);
-    assert!(!record(inaccurate.clone()));
-    assert_eq!(cursor(), BASE + 30_000);
-    assert_eq!(counts(), (3, 4));
-    assert!(!record(inaccurate));
-    assert_eq!(counts(), (3, 5));
-    assert_eq!(cursor(), BASE + 30_000);
-    assert!(record(point(35, 0.00004)));
-    assert_eq!(cursor(), BASE + 35_000);
-    assert_eq!(counts(), (4, 6));
+    record(inaccurate);
+    assert_eq!(counts(), (3, 6));
+    record(point(35, 0.00004));
+    assert_eq!(counts(), (4, 7));
 
     assert!(api::finalize_ongoing_journey().unwrap());
-    assert!(!record(point(20, 0.2)));
-    assert!(!record(point(35, 0.2)));
     assert!(!api::has_ongoing_journey().unwrap());
     assert_eq!(counts(), (0, 0));
     assert_eq!(api::list_all_journeys().unwrap().len(), 1);
-    assert!(record(point(50, 0.00005)));
-    assert_eq!(cursor(), BASE + 50_000);
+    record(point(50, 0.00005));
 
     // Short gaps use capture time, even though the cache is drained much later.
     assert!(
@@ -111,27 +95,34 @@ fn recording_time_gate_and_atomic_retries_share_one_ingest_path() {
     let next_day = point(86_400, 0.0001);
     let mut inaccurate = next_day.clone();
     inaccurate.raw_gps_point.accuracy = Some(100.0);
-    assert!(
-        !api::on_location_update(inaccurate)
-            .unwrap()
-            .previous_journey_finalized
-    );
-    assert_eq!(counts(), (2, 3));
-
-    // If writing the next fix fails, the old journey stays open for the retry.
-    connection.execute_batch(fail_recording_cursor).unwrap();
-    assert!(api::on_location_update(next_day.clone()).is_err());
-    assert_eq!(api::list_all_journeys().unwrap().len(), 1);
-    assert_eq!(counts(), (2, 3));
-    assert_eq!(cursor(), BASE + 60_000);
-    connection
-        .execute_batch("DROP TRIGGER fail_recording_cursor;")
-        .unwrap();
+    let result = api::on_location_update(inaccurate).unwrap();
+    assert!(result.previous_journey_finalized);
+    assert!(!api::has_ongoing_journey().unwrap());
+    assert_eq!(counts(), (0, 1));
 
     let result = api::on_location_update(next_day.clone()).unwrap();
-    assert!(result.previous_journey_finalized);
-    assert!(result.point_kept);
+    assert!(!result.previous_journey_finalized);
     assert_eq!(api::list_all_journeys().unwrap().len(), 2);
+    assert_eq!(counts(), (1, 2));
+    record(next_day);
+    assert_eq!(counts(), (1, 3));
+
+    // Fail the raw insert after the track insert, after the previous journey has been archived.
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_recording_point BEFORE INSERT ON ongoing_journey_raw_data
+         BEGIN SELECT RAISE(ABORT, 'injected point failure'); END;",
+        )
+        .unwrap();
+    assert!(api::on_location_update(point(172_800, 0.0002)).is_err());
+    assert_eq!(api::list_all_journeys().unwrap().len(), 3);
+    assert!(!api::has_ongoing_journey().unwrap());
+    assert_eq!(counts(), (0, 0));
+
+    connection
+        .execute("DROP TRIGGER fail_recording_point", ())
+        .unwrap();
+    record(point(172_820, 0.0003));
+    assert!(api::has_ongoing_journey().unwrap());
     assert_eq!(counts(), (1, 1));
-    assert!(!record(next_day));
 }

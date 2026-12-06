@@ -11,17 +11,17 @@ use crate::cache_db::LayerKind;
 pub use crate::export_data::RawDataExportType;
 use crate::frb_generated::StreamSink;
 pub use crate::gps::ExtendedRawGPSPoint;
-use crate::gps_processor::{GpsPreprocessor, ProcessResult};
+use crate::gps_processor::ProcessResult;
 use crate::journey_bitmap::{BitmapPlane, JourneyBitmap};
 use crate::journey_data::JourneyData;
-use crate::journey_date_picker::BoundaryTracker;
 use crate::journey_header::{JourneyHeader, JourneyInfo, JourneyKind};
 use crate::legacy_raw_data::LegacyRawDataFile;
 use crate::logs;
+use crate::recording::RecordingState;
 use crate::renderer::internal_server::{dispatch_request, WebviewResponse};
 use crate::renderer::MapRenderer;
 use crate::storage::Storage;
-use crate::{archive, build_info, export_data, recording};
+use crate::{archive, build_info, export_data};
 
 use crate::utils::{db::DbError, get_bounds_from_journey_bitmap, MapBounds};
 
@@ -34,37 +34,6 @@ pub(super) struct MainState {
     pub storage: Storage,
     recording: Mutex<RecordingState>,
     main_map_state: Arc<Mutex<MainMapState>>,
-}
-
-#[derive(Clone)]
-struct RecordingState {
-    preprocessor: GpsPreprocessor,
-    boundary: BoundaryTracker,
-}
-
-impl RecordingState {
-    fn new(range_ms: Option<(i64, i64)>) -> Self {
-        Self {
-            preprocessor: GpsPreprocessor::from_last_timestamp(range_ms.map(|(_, end)| end)),
-            boundary: BoundaryTracker::from_range(range_ms),
-        }
-    }
-
-    fn finalize(&mut self, storage: &Storage) -> Result<bool> {
-        let finalized = storage.finalize_ongoing_journey()?;
-        if finalized {
-            *self = Self::new(None);
-        }
-        Ok(finalized)
-    }
-
-    fn try_finalize_at(&mut self, storage: &Storage, timestamp_ms: i64) -> Result<bool> {
-        if self.boundary.should_end_at(timestamp_ms) {
-            self.finalize(storage)
-        } else {
-            Ok(false)
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -464,28 +433,16 @@ pub fn get_map_renderer_proxy_for_journey_data(
 }
 
 pub struct LocationUpdateResult {
-    pub point_kept: bool,
     pub previous_journey_finalized: bool,
 }
 
-/// Persistence errors propagate so callers can retry.
 pub fn on_location_update(data: ExtendedRawGPSPoint) -> Result<LocationUpdateResult> {
     let state = get();
-    // The idle finalizer shares this lock with point ingestion.
+    // The idle finalizer takes this same lock. Hold it through the point write.
     let mut recording = state.recording.lock().unwrap();
-    let mut next = recording.clone();
-    // Commit before taking the renderer lock so disk I/O does not block tile generation.
-    let recorded = state.storage.with_db_txn(|txn| {
-        recording::record_location(
-            txn,
-            &mut next.preprocessor,
-            &mut next.boundary,
-            &data,
-            state.storage.get_raw_data_mode(),
-        )
-    })?;
+    // Persist before drawing so a concurrent map reload cannot overwrite this fix with an older snapshot.
+    let recorded = recording.record_location(&state.storage, &data)?;
 
-    *recording = next;
     let mut main_map_state = state.main_map_state.lock().unwrap();
 
     let raw_gps_point = &data.raw_gps_point;
@@ -510,7 +467,6 @@ pub fn on_location_update(data: ExtendedRawGPSPoint) -> Result<LocationUpdateRes
         };
     }
     Ok(LocationUpdateResult {
-        point_kept: process_result != ProcessResult::Ignore,
         previous_journey_finalized: recorded.previous_journey_finalized,
     })
 }

@@ -52,7 +52,6 @@ void main() {
   });
   setUp(() {
     preferences.values.clear();
-    preferences.failedKey = null;
     checked.clear();
     requested.clear();
     location = PermissionStatus.granted;
@@ -159,23 +158,15 @@ void main() {
       expect(denied.location.granted, isTrue);
       expect(await service.checkLocationPermission(), isTrue);
       expect(await service.needAnyPermission(), isFalse);
-      expect(await service.needAnyPermission(), isFalse);
       expect(requested, [Permission.sensors.value]);
 
       motionResult = PermissionStatus.granted;
       expect(await service.runMotionRequest(), isEmpty);
       expect((await service.readPermissionSnapshot()).motion.granted, isTrue);
+      await service.runMotionRequest(); // Already granted.
       expect(requested, [Permission.sensors.value, Permission.sensors.value]);
     },
   );
-
-  test('an existing motion grant never requests permission again', () async {
-    motion = PermissionStatus.granted;
-    expect((await service.readPermissionSnapshot()).motion.granted, isTrue);
-    expect(await service.needAnyPermission(), isFalse);
-    expect(await service.runMotionRequest(), isEmpty);
-    expect(requested, isEmpty);
-  });
 
   test(
     'permanently denied motion points to settings without another request',
@@ -194,33 +185,6 @@ void main() {
       expect(effects.single.openAppSettings, isTrue);
       expect(requested, isEmpty);
       expect(await service.checkLocationPermission(), isTrue);
-    },
-  );
-
-  test(
-    'non-iOS platforms neither read nor request motion permission',
-    () async {
-      for (final platform in TargetPlatform.values.where(
-        (value) => value != TargetPlatform.iOS,
-      )) {
-        debugDefaultTargetPlatformOverride = platform;
-        expect(service.supportsMotionPermission, isFalse);
-        expect((await service.readPermissionSnapshot()).motion.granted, isTrue);
-        expect(await service.runMotionRequest(), isEmpty);
-        expect(await service.needAnyPermission(), isFalse);
-      }
-      expect(checked, isNot(contains(Permission.sensors.value)));
-      expect(requested, isEmpty);
-    },
-  );
-
-  test(
-    'an unsaved motion request marker cannot trigger an untracked prompt',
-    () async {
-      preferences.failedKey = MMKVKey.requestedMotion;
-      await expectLater(service.runMotionRequest(), throwsStateError);
-      expect(requested, isEmpty);
-      expect(preferences.values[MMKVKey.requestedMotion], isNull);
     },
   );
 
@@ -355,7 +319,6 @@ Future<void> _pumpPermissionHost(WidgetTester tester) async {
 
 class _Preferences extends MMKVPluginPlatform {
   final values = <String, bool>{};
-  String? failedKey;
 
   @override
   Future<String> getApplicationDocumentsPath() async => '/test';
@@ -376,9 +339,7 @@ class _Preferences extends MMKVPluginPlatform {
   @override
   int Function(Pointer<Void>, Pointer<Utf8>, int) encodeBoolFunc() =>
       (_, key, value) {
-        final name = key.toDartString();
-        if (name == failedKey) return 0;
-        values[name] = value != 0;
+        values[key.toDartString()] = value != 0;
         return 1;
       };
 

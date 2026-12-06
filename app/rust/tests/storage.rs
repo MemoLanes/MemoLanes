@@ -19,22 +19,24 @@ fn storage_for_main_map_renderer() {
     setup_storage_for_test(|storage| {
         let record = |index: i64, latitude, longitude| {
             let timestamp_ms = 1_700_000_000_000 + index * 1_000;
-            storage.record_gps_data(
-                &ExtendedRawGPSPoint {
-                    raw_gps_point: RawGPSPoint {
-                        point: Point {
-                            latitude,
-                            longitude,
+            storage
+                .record_gps_data(
+                    &ExtendedRawGPSPoint {
+                        raw_gps_point: RawGPSPoint {
+                            point: Point {
+                                latitude,
+                                longitude,
+                            },
+                            timestamp_ms: Some(timestamp_ms),
+                            accuracy: None,
+                            altitude: None,
+                            speed: None,
                         },
-                        timestamp_ms: Some(timestamp_ms),
-                        accuracy: None,
-                        altitude: None,
-                        speed: None,
+                        received_timestamp_ms: timestamp_ms,
                     },
-                    received_timestamp_ms: timestamp_ms,
-                },
-                ProcessResult::Append,
-            );
+                    ProcessResult::Append,
+                )
+                .unwrap();
         };
         let assert_map = |include_ongoing, expected: &JourneyBitmap| {
             assert_eq!(
@@ -151,14 +153,18 @@ fn raw_data_mode_controls_capture_and_finalization() {
                 },
                 received_timestamp_ms: 1_700_000_000_010,
             };
-            storage.record_gps_data(&point, ProcessResult::Append);
+            storage
+                .record_gps_data(&point, ProcessResult::Append)
+                .unwrap();
             storage.toggle_raw_data_mode(retain_raw_data);
             assert_eq!(storage.get_raw_data_mode(), retain_raw_data);
             let mut next_point = point.clone();
             next_point.raw_gps_point.point.latitude += 0.001;
             next_point.raw_gps_point.timestamp_ms = Some(1_700_000_001_000);
             next_point.received_timestamp_ms += 1_000;
-            storage.record_gps_data(&next_point, ProcessResult::Append);
+            storage
+                .record_gps_data(&next_point, ProcessResult::Append)
+                .unwrap();
 
             let expected_points = if retain_raw_data {
                 vec![point, next_point]
