@@ -319,6 +319,50 @@ void main() {
       );
     }
 
+    for (final target in [GpsRecordingStatus.paused, GpsRecordingStatus.none]) {
+      test('interrupted drain for $target resumes without tracking', () async {
+        final manager = GpsManager();
+        addTearDown(manager.dispose);
+        await manager.toggleMapTracking(false);
+        platform.rows.add(_second);
+        platform.failedAcknowledgement = _second;
+
+        await expectLater(manager.changeRecordingState(target), throwsStateError);
+        expect(paused, isTrue);
+        expect(platform.enabled, isFalse);
+        expect(preferences.values[MMKVKey.isRecording], isTrue);
+        expect(platform.rows, [_second]);
+
+        final recovery = TraceletLocationService(recordLocation);
+        await expectLater(recovery.initialize(), throwsStateError);
+        expect(preferences.values[MMKVKey.isRecording], isTrue);
+
+        platform.failedAcknowledgement = null;
+        final relaunched = TraceletLocationService(recordLocation);
+        await relaunched.initialize();
+        expect(platform.rows, isEmpty);
+        expect(preferences.values[MMKVKey.isRecording], isFalse);
+        expect(platform.operations, isNot(contains('start')));
+      });
+    }
+
+    test('a failed pause marker clears the intent even if draining fails', () async {
+      final manager = GpsManager();
+      addTearDown(manager.dispose);
+      await manager.toggleMapTracking(false);
+      platform.rows.add(_second);
+      platform.failedAcknowledgement = _second;
+      failPauseWrite = true;
+
+      await expectLater(
+        manager.changeRecordingState(GpsRecordingStatus.paused),
+        throwsStateError,
+      );
+      expect(paused, isFalse);
+      expect(platform.enabled, isFalse);
+      expect(preferences.values[MMKVKey.isRecording], isFalse);
+    });
+
     test('a paused journey skips the native queue at cold start', () async {
       preferences.values[MMKVKey.isRecording] = false;
       backend.hasOngoingJourney = true;

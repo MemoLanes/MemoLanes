@@ -43,11 +43,12 @@ class TraceletLocationService extends ILocationService {
         await _attachRestoredIosRecording()) {
       return;
     }
-    if (!shouldResume || !await canResumeRecording) {
+    if (shouldResume && !await canResumeRecording) {
       _saveRecordingIntent(false);
     }
     await _configure(false);
     await _writeRecordingQueue();
+    if (!shouldResume) _saveRecordingIntent(false);
   });
 
   Future<bool> _attachRestoredIosRecording() async {
@@ -181,13 +182,8 @@ class TraceletLocationService extends ILocationService {
       }
     }
     try {
-      if (_recording) _saveRecordingIntent(false);
-    } catch (error, stackTrace) {
-      if (!nativePauseSaved) rethrow;
-      log.error(
-        '[Tracelet] Saving recording intent failed: $error',
-        stackTrace,
-      );
+      // With a native pause marker, GpsManager clears the intent after draining.
+      if (_recording && !nativePauseSaved) _saveRecordingIntent(false);
     } finally {
       // The iOS SDK leaves Core Location running after stopWatchPosition().
       await _stopNativeTracking();
