@@ -168,7 +168,9 @@ class TraceletLocationService extends ILocationService {
 
   @override
   Future<void> stopLocationUpdates() async {
-    if (!_recording && _locationSubscription == null && _watchId == null) return;
+    if (!_recording && _locationSubscription == null && _watchId == null) {
+      return;
+    }
     var nativePauseSaved = false;
     if (_recording && defaultTargetPlatform == TargetPlatform.iOS) {
       try {
