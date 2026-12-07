@@ -95,8 +95,8 @@ dependencies:
   screenshot_detect: ^2.0.0
   tracelet:
     git:
-      url: https://github.com/kuailezhiyuan/Tracelet.git
-      ref: v3.8.10-memolanes-e1cb2e53
+      url: https://github.com/MemoLanes/Tracelet.git
+      ref: v3.8.10-memolanes-42131ef6
       path: packages/tracelet
 
 dependency_overrides:

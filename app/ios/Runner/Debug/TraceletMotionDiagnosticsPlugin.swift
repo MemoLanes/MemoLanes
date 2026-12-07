@@ -38,9 +38,6 @@ final class TraceletMotionDiagnosticsPlugin: NSObject, FlutterPlugin {
       "accelerometerMoving": coordinator.isAccelMoving,
       "speedMoving": coordinator.isSpeedMoving,
     ]
-    if let motion = sdk.locationEngine?.getMotionSpeedDiagnostics() {
-      details.merge(motion) { _, new in new }
-    }
     if let state = sdk.speedMotionManager?.state {
       details["speedState"] = String(describing: state)
     }

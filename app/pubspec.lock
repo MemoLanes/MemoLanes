@@ -1484,45 +1484,45 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/tracelet"
-      ref: "v3.8.10-memolanes-e1cb2e53"
-      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      url: "https://github.com/kuailezhiyuan/Tracelet.git"
+      ref: "v3.8.10-memolanes-42131ef6"
+      resolved-ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_android:
     dependency: transitive
     description:
       path: "packages/tracelet_android"
-      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      url: "https://github.com/kuailezhiyuan/Tracelet.git"
+      ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      resolved-ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_ios:
     dependency: transitive
     description:
       path: "packages/tracelet_ios"
-      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      url: "https://github.com/kuailezhiyuan/Tracelet.git"
+      ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      resolved-ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_platform_interface:
     dependency: transitive
     description:
       path: "packages/tracelet_platform_interface"
-      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      url: "https://github.com/kuailezhiyuan/Tracelet.git"
+      ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      resolved-ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
   tracelet_web:
     dependency: transitive
     description:
       path: "packages/tracelet_web"
-      ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      resolved-ref: "4b4e8ae74c32e6de3cf4c5b7113043b7ddd2e8ba"
-      url: "https://github.com/kuailezhiyuan/Tracelet.git"
+      ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      resolved-ref: "059f24f79b20f23de2da9c1806a29ba3babb5399"
+      url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
   typed_data:
