@@ -96,7 +96,7 @@ dependencies:
   tracelet:
     git:
       url: https://github.com/MemoLanes/Tracelet.git
-      ref: v3.8.10-memolanes-42131ef6
+      ref: v3.8.10-memolanes-dd2e471c
       path: packages/tracelet
 
 dependency_overrides:

@@ -189,6 +189,30 @@ void main() {
       },
     );
 
+    for (final throwsOnStop in [false, true]) {
+      test(
+        throwsOnStop
+            ? 'watch cleanup retries after stopWatchPosition throws'
+            : 'watch cleanup retries after stopWatchPosition returns false',
+        () async {
+          await service.startLocationUpdates(false);
+          platform.failStopWatch = true;
+          platform.throwOnStopWatch = throwsOnStop;
+
+          await service.stopLocationUpdates();
+          expect(platform.stoppedWatchIds, [1]);
+
+          platform.failStopWatch = false;
+          platform.throwOnStopWatch = false;
+          await service.stopLocationUpdates();
+          expect(platform.stoppedWatchIds, [1, 1]);
+
+          await service.stopLocationUpdates();
+          expect(platform.stoppedWatchIds, [1, 1]);
+        },
+      );
+    }
+
     test('denied motion permission leaves recording available', () async {
       motionPermission = PermissionStatus.denied;
       await service.startLocationUpdates(true);
@@ -1003,6 +1027,9 @@ class _HeartbeatTracelet extends TraceletPlatform {
   bool failWatch = false;
   int watchCalls = 0;
   int stopWatchCalls = 0;
+  bool failStopWatch = false;
+  bool throwOnStopWatch = false;
+  final stoppedWatchIds = <int>[];
   final operations = <String>[];
   StreamController<TlLocation>? liveLocations;
   StreamController<TlLocation>? watchedLocations;
@@ -1066,7 +1093,9 @@ class _HeartbeatTracelet extends TraceletPlatform {
   @override
   Future<bool> stopWatchPosition(int watchId) async {
     stopWatchCalls++;
-    return watchId > 0;
+    stoppedWatchIds.add(watchId);
+    if (throwOnStopWatch) throw StateError('Could not stop watching positions');
+    return !failStopWatch && watchId > 0;
   }
 }
 

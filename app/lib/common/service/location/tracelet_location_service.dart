@@ -195,12 +195,12 @@ class TraceletLocationService extends ILocationService {
 
   Future<void> _cancelListeners() async {
     final watchId = _watchId;
-    _watchId = null;
     if (watchId != null) {
       try {
         if (!await tl.Tracelet.stopWatchPosition(watchId)) {
           throw StateError('Tracelet could not stop the position watcher');
         }
+        _watchId = null;
       } catch (error, stackTrace) {
         log.error(
           '[Tracelet] Position watcher cleanup failed: $error',
