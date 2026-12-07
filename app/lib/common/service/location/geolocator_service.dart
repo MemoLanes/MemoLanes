@@ -137,7 +137,7 @@ class GeoLocatorService extends ILocationService {
   }
 
   @override
-  Future<void> flushRecording() {
+  Future<void> flushRecording({bool initializeIfNeeded = false}) {
     _deliverBatch();
     return _writes;
   }

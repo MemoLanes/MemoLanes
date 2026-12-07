@@ -369,7 +369,7 @@ class GpsManager extends ChangeNotifier {
           recordingStatus != to && to == GpsRecordingStatus.none;
       if (to == GpsRecordingStatus.recording && recordingStatus != to) {
         // Replay any pending fixes against the previous start time.
-        await _locationService.flushRecording();
+        await _locationService.flushRecording(initializeIfNeeded: true);
         if (!MMKVUtil.putInt(
           MMKVKey.recordingStartedAtMs,
           DateTime.now().millisecondsSinceEpoch,
@@ -388,7 +388,7 @@ class GpsManager extends ChangeNotifier {
             throw StateError('Location service did not start recording');
           }
         } else {
-          await _locationService.flushRecording();
+          await _locationService.flushRecording(initializeIfNeeded: true);
         }
       } catch (_) {
         recordingStatus = _locationService.isRecording

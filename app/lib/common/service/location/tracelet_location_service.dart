@@ -11,9 +11,6 @@ import 'package:tracelet/tracelet.dart' as tl;
 import 'location_service.dart';
 
 class TraceletLocationService extends ILocationService {
-  static const _pendingQueueKey =
-      'TraceletLocationService.recordingQueuePending';
-
   TraceletLocationService(this._recordLocation);
 
   final Future<void> Function(LocationData data) _recordLocation;
@@ -35,29 +32,22 @@ class TraceletLocationService extends ILocationService {
   Future<bool> get canResumeRecording =>
       PermissionService().checkLocationPermission();
 
-  bool get _hasPendingRecording => MMKVUtil.getBool(_pendingQueueKey);
-
   @override
   Future<void> initialize() => _recordingQueue.protect(() async {
-    if (_recording) return;
-    final wasRecording = MMKVUtil.getBool(MMKVKey.isRecording);
-    if (wasRecording) _saveQueuePending(true);
-    if (!_hasPendingRecording) return;
+    if (_recording || !MMKVUtil.getBool(MMKVKey.isRecording)) return;
     final shouldResume =
-        wasRecording &&
-        (defaultTargetPlatform != TargetPlatform.iOS ||
-            !await tl.Tracelet.isContinuousRecordingPaused());
+        defaultTargetPlatform != TargetPlatform.iOS ||
+        !await tl.Tracelet.isContinuousRecordingPaused();
     if (shouldResume &&
         defaultTargetPlatform == TargetPlatform.iOS &&
         await _attachRestoredIosRecording()) {
       return;
     }
-    _saveRecordingIntent(false);
-    final resumeRecording = shouldResume && await canResumeRecording;
+    if (!shouldResume || !await canResumeRecording) {
+      _saveRecordingIntent(false);
+    }
     await _configure(false);
     await _writeRecordingQueue();
-    _saveQueuePending(false);
-    if (resumeRecording) _saveRecordingIntent(true);
   });
 
   Future<bool> _attachRestoredIosRecording() async {
@@ -90,12 +80,6 @@ class TraceletLocationService extends ILocationService {
     log.info('[Tracelet] Attached to the restored iOS recording');
   }
 
-  void _saveQueuePending(bool pending) {
-    if (!MMKVUtil.putBool(_pendingQueueKey, pending)) {
-      throw StateError('Could not save the Tracelet recording queue state');
-    }
-  }
-
   void _saveRecordingIntent(bool recording) {
     if (!MMKVUtil.putBool(MMKVKey.isRecording, recording)) {
       throw StateError('Could not save the Tracelet recording state');
@@ -126,7 +110,6 @@ class TraceletLocationService extends ILocationService {
         if (!await canResumeRecording) {
           throw StateError('Tracelet recording requires location access');
         }
-        _saveQueuePending(true);
         _saveRecordingIntent(true);
         _listenToRecording();
       }
@@ -184,12 +167,7 @@ class TraceletLocationService extends ILocationService {
 
   @override
   Future<void> stopLocationUpdates() async {
-    final hasPendingRecording = _hasPendingRecording;
-    if (_locationSubscription == null &&
-        _watchId == null &&
-        !hasPendingRecording) {
-      return;
-    }
+    if (!_recording && _locationSubscription == null && _watchId == null) return;
     var nativePauseSaved = false;
     if (_recording && defaultTargetPlatform == TargetPlatform.iOS) {
       try {
@@ -203,7 +181,7 @@ class TraceletLocationService extends ILocationService {
       }
     }
     try {
-      if (_recording || hasPendingRecording) _saveRecordingIntent(false);
+      if (_recording) _saveRecordingIntent(false);
     } catch (error, stackTrace) {
       if (!nativePauseSaved) rethrow;
       log.error(
@@ -248,11 +226,16 @@ class TraceletLocationService extends ILocationService {
   ) => _locations.stream.listen(callback);
 
   @override
-  Future<void> flushRecording() => _recordingQueue.protect(() async {
-    if (!_hasPendingRecording) return;
-    await _writeRecordingQueue();
-    if (!_recording) _saveQueuePending(false);
-  });
+  Future<void> flushRecording({bool initializeIfNeeded = false}) =>
+      _recordingQueue.protect(() async {
+        if (!_ready &&
+            !_recording &&
+            !initializeIfNeeded &&
+            !MMKVUtil.getBool(MMKVKey.isRecording)) {
+          return;
+        }
+        await _writeRecordingQueue();
+      });
 
   void _scheduleRecordingDrain() {
     if (!_recording || _drainScheduled) return;

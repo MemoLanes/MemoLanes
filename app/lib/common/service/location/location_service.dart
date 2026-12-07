@@ -52,7 +52,8 @@ abstract class ILocationService {
   Future<void> initialize() async {}
 
   /// Waits for recording fixes already buffered by this source.
-  Future<void> flushRecording();
+  /// Set [initializeIfNeeded] to drain an unused backend before changing journeys.
+  Future<void> flushRecording({bool initializeIfNeeded = false});
 
   Future<void> startLocationUpdates(bool enableBackground);
 
