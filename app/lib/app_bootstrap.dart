@@ -222,14 +222,14 @@ class AppBootstrap {
       );
     }
     if (!context.mounted) return;
+    await tryShowPermissionSheetIfFirstTime();
+    if (!context.mounted) return;
     if (onboarding.isCurrentVersionPending()) {
       await _shareImport.runBeforeStartupShare(
         (shareArrivals) =>
             onboarding.showGettingStarted(context, interruptOn: shareArrivals),
       );
     }
-    if (!context.mounted) return;
-    await tryShowPermissionSheetIfFirstTime();
     if (!context.mounted) return;
 
     if (!_uiReady.isCompleted) _uiReady.complete();
