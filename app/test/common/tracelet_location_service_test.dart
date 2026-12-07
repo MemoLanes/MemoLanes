@@ -60,6 +60,7 @@ void main() {
   var permission = PermissionStatus.granted;
   var iosAlwaysPermission = PermissionStatus.denied;
   var motionPermission = PermissionStatus.granted;
+  final checkedPermissions = <int>[];
 
   setUpAll(() async {
     MMKVPluginPlatform.instance = preferences;
@@ -72,6 +73,7 @@ void main() {
     permission = PermissionStatus.granted;
     iosAlwaysPermission = PermissionStatus.denied;
     motionPermission = PermissionStatus.granted;
+    checkedPermissions.clear();
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     messenger.setMockMethodCallHandler(recoveryChannel, (_) async => null);
     messenger.setMockMethodCallHandler(geolocatorChannel, (call) async {
@@ -80,13 +82,15 @@ void main() {
     });
     messenger.setMockMethodCallHandler(permissionChannel, (call) async {
       expect(call.method, 'checkPermissionStatus');
+      checkedPermissions.add(call.arguments as int);
       if (call.arguments == Permission.notification.value) {
         return PermissionStatus.denied.index;
       }
       if (call.arguments == Permission.locationAlways.value) {
         return iosAlwaysPermission.index;
       }
-      if (call.arguments == Permission.sensors.value) {
+      if (call.arguments == Permission.sensors.value ||
+          call.arguments == Permission.activityRecognition.value) {
         return motionPermission.index;
       }
       expect(call.arguments, Permission.location.value);
@@ -100,27 +104,22 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('Tracelet is available only on iOS and can switch to native', () {
-    expect(selectedLocationBackend, LocationBackend.tracelet);
-    saveLocationBackend(LocationBackend.native);
-    expect(selectedLocationBackend, LocationBackend.native);
-    saveLocationBackend(LocationBackend.tracelet);
-    expect(selectedLocationBackend, LocationBackend.tracelet);
-    for (final platform in TargetPlatform.values) {
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    test('Tracelet defaults on ${platform.name} and can switch to native', () {
       debugDefaultTargetPlatformOverride = platform;
-      expect(
-        supportedLocationBackends.contains(LocationBackend.tracelet),
-        platform == TargetPlatform.iOS,
-      );
-      if (platform != TargetPlatform.iOS) {
-        expect(selectedLocationBackend, LocationBackend.native);
-        expect(
-          () => createLocationService(LocationBackend.tracelet),
-          throwsUnsupportedError,
-        );
-      }
-    }
-  });
+      expect(supportedLocationBackends, [
+        LocationBackend.tracelet,
+        LocationBackend.native,
+      ]);
+      expect(selectedLocationBackend, LocationBackend.tracelet);
+      expect(createLocationService(), isA<TraceletLocationService>());
+      saveLocationBackend(LocationBackend.native);
+      expect(selectedLocationBackend, LocationBackend.native);
+      expect(createLocationService().locationBackend, LocationBackend.native);
+      saveLocationBackend(LocationBackend.tracelet);
+      expect(selectedLocationBackend, LocationBackend.tracelet);
+    });
+  }
 
   test('idle initialization and flush do not access native tracking', () async {
     await TraceletLocationService(recordLocation).initialize();
@@ -214,52 +213,180 @@ void main() {
       );
     }
 
-    for (final preference in [null, true, false]) {
+    test('negative watchId does not block subsequent recording and cancels watch listener', () async {
+      final watched = StreamController<TlLocation>();
+      addTearDown(watched.close);
+      platform.watchedLocations = watched;
+      platform.failWatchWithNegativeId = true;
+
+      await expectLater(service.startLocationUpdates(false), throwsStateError);
+      expect(platform.stoppedWatchIds, [-1]);
+      expect(watched.hasListener, isFalse);
+
+      platform.failWatchWithNegativeId = false;
+      await service.startLocationUpdates(true);
+      expect(service.isRecording, isTrue);
+      expect(platform.enabled, isTrue);
+      await service.stopLocationUpdates();
+      await service.flushRecording();
+      expect(platform.stoppedWatchIds, [-1]);
+    });
+
+    for (final platformTarget in [TargetPlatform.iOS, TargetPlatform.android]) {
+      for (final preference in [null, true, false]) {
+        test(
+          '${platformTarget.name} missing motion preserves preference $preference and the upgrade',
+          () async {
+            debugDefaultTargetPlatformOverride = platformTarget;
+            if (preference != null) {
+              MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
+            }
+            MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+            motionPermission = PermissionStatus.denied;
+            await service.startLocationUpdates(true);
+            expect(platform.motionActivityDisabledOnReady, isTrue);
+            expect(
+              platform.config!.motion.disableMotionActivityUpdates,
+              isTrue,
+            );
+            expect(platform.config!.motion.disableStopDetection, isTrue);
+            expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
+            if (platformTarget == TargetPlatform.android) {
+              expect(
+                platform.config!.android.releaseWakelockWhenStationary,
+                isFalse,
+              );
+            }
+            expect(platform.motionRequests, 0);
+            expect(
+              preferences.values[MMKVKey.smartPowerSavingEnabled],
+              preference,
+            );
+            expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
+            expect(platform.enabled, isTrue);
+
+            motionPermission = PermissionStatus.granted;
+            await service.startLocationUpdates(true);
+            // Granting motion does not reconfigure or interrupt this session.
+            expect(platform.config!.motion.disableStopDetection, isTrue);
+            expect(platform.motionActivityDisabledOnReady, isTrue);
+            await service.stopLocationUpdates();
+            await service.flushRecording();
+
+            await service.startLocationUpdates(true);
+            expect(platform.motionActivityDisabledOnReady, isFalse);
+            expect(
+              platform.config!.motion.disableStopDetection,
+              preference == false,
+            );
+            if (platformTarget == TargetPlatform.android) {
+              expect(
+                platform.config!.android.releaseWakelockWhenStationary,
+                preference != false,
+              );
+            }
+            expect(
+              preferences.values[MMKVKey.smartPowerSavingEnabled],
+              preference,
+            );
+            expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
+            await service.stopLocationUpdates();
+            await service.flushRecording();
+          },
+        );
+      }
+    }
+
+    for (final smartPowerSaving in [true, false]) {
       test(
-        'missing motion preserves preference $preference and the upgrade',
+        'Android foreground-only recording and resume with power saving $smartPowerSaving',
         () async {
-          if (preference != null) {
-            MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
-          }
-          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
-          motionPermission = PermissionStatus.denied;
-          await service.startLocationUpdates(true);
-          expect(platform.motionActivityDisabledOnReady, isTrue);
-          expect(platform.config!.motion.disableMotionActivityUpdates, isTrue);
-          expect(platform.config!.motion.disableStopDetection, isTrue);
-          expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
-          expect(platform.motionRequests, 0);
-          expect(
-            preferences.values[MMKVKey.smartPowerSavingEnabled],
-            preference,
-          );
-          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
-          expect(platform.enabled, isTrue);
-
+          debugDefaultTargetPlatformOverride = TargetPlatform.android;
           motionPermission = PermissionStatus.granted;
-          await service.startLocationUpdates(true);
-          // Granting motion does not reconfigure or interrupt this session.
-          expect(platform.config!.motion.disableStopDetection, isTrue);
-          expect(platform.motionActivityDisabledOnReady, isTrue);
-          await service.stopLocationUpdates();
-          await service.flushRecording();
+          MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, smartPowerSaving);
+          messenger.setMockMethodCallHandler(recoveryChannel, (call) async {
+            throw StateError(
+              'Android must not call iOS recovery: ${call.method}',
+            );
+          });
 
-          await service.startLocationUpdates(true);
-          expect(platform.motionActivityDisabledOnReady, isFalse);
+          for (var attempt = 0; attempt < 2; attempt++) {
+            expect(await service.canResumeRecording, isTrue);
+            await service.startLocationUpdates(true);
+            final config = platform.config!;
+            expect(service.isRecording, isTrue);
+            expect(platform.enabled, isTrue);
+            expect(
+              config.ios.locationAuthorizationRequest,
+              TlAuthorizationRequest.whenInUse,
+            );
+            expect(config.app.startOnBoot, isFalse);
+            expect(config.app.stopOnTerminate, isTrue);
+            expect(config.android.locationUpdateInterval, 1000);
+            expect(config.android.fastestLocationUpdateInterval, 1000);
+            expect(
+              config.android.releaseWakelockWhenStationary,
+              smartPowerSaving,
+            );
+            expect(
+              config.motion.stationaryExitDistanceMeters,
+              smartPowerSaving ? 500 : 0,
+            );
+            expect(config.motion.enableGpsTremorOverride, isFalse);
+            expect(config.motion.disableMotionActivityUpdates, isFalse);
+            expect(config.motion.disableStopDetection, !smartPowerSaving);
+            final notification = config.android.foregroundService!;
+            expect(notification.enabled, isTrue);
+            expect(
+              notification.channelName,
+              'location_service.android_foreground_notification_channel_name',
+            );
+            expect(
+              notification.notificationTitle,
+              'location_service.android_foreground_notification_title',
+            );
+            expect(
+              notification.notificationText,
+              'location_service.android_foreground_notification_text',
+            );
+            expect(platform.motionRequests, 0);
+            await service.stopLocationUpdates();
+            await service.flushRecording();
+          }
+          expect(checkedPermissions, contains(Permission.location.value));
           expect(
-            platform.config!.motion.disableStopDetection,
-            preference == false,
+            checkedPermissions,
+            contains(Permission.activityRecognition.value),
           );
           expect(
-            preferences.values[MMKVKey.smartPowerSavingEnabled],
-            preference,
+            checkedPermissions,
+            isNot(contains(Permission.locationAlways.value)),
           );
-          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
-          await service.stopLocationUpdates();
-          await service.flushRecording();
+          expect(checkedPermissions, isNot(contains(Permission.sensors.value)));
         },
       );
     }
+
+    test(
+      'Android restores recording intent with foreground-only access',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        preferences.values[MMKVKey.isRecording] = true;
+        motionPermission = PermissionStatus.denied;
+
+        await service.initialize();
+        expect(preferences.values[MMKVKey.isRecording], isTrue);
+        expect(platform.enabled, isFalse);
+        await service.startLocationUpdates(true);
+        expect(service.isRecording, isTrue);
+        expect(
+          checkedPermissions,
+          isNot(contains(Permission.locationAlways.value)),
+        );
+        await service.stopLocationUpdates();
+        await service.flushRecording();
+      },
+    );
   });
 
   group('native recording handoff', () {
@@ -1079,6 +1206,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
   bool failStart = false;
   bool failStop = false;
   bool failWatch = false;
+  bool failWatchWithNegativeId = false;
   int watchCalls = 0;
   int stopWatchCalls = 0;
   bool failStopWatch = false;
@@ -1142,6 +1270,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
   Future<int> watchPosition(TlCurrentPositionOptions options) async {
     watchCalls++;
     if (failWatch) throw StateError('Could not watch positions');
+    if (failWatchWithNegativeId) return -1;
     return watchCalls;
   }
 

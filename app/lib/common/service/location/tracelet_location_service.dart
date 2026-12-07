@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
@@ -118,8 +119,18 @@ class TraceletLocationService extends ILocationService {
       await _configure(enableBackground);
       if (!enableBackground) {
         final watchId = await tl.Tracelet.watchPosition(_onLocation);
+        if (watchId < 0) {
+          try {
+            await tl.Tracelet.stopWatchPosition(watchId);
+          } catch (error, stackTrace) {
+            log.error(
+              '[Tracelet] Failed position watcher cleanup failed: $error',
+              stackTrace,
+            );
+          }
+          throw StateError('Tracelet could not watch positions');
+        }
         _watchId = watchId;
-        if (watchId < 0) throw StateError('Tracelet could not watch positions');
       } else {
         if (defaultTargetPlatform == TargetPlatform.iOS) {
           await tl.Tracelet.setContinuousRecordingPaused(false);
@@ -296,7 +307,7 @@ class TraceletLocationService extends ILocationService {
       await _stopPersistedTracking();
     }
     final motionAuthorization = enableBackground
-        ? await Permission.sensors.status
+        ? await PermissionService().motionPermission.status
         : PermissionStatus.denied;
     final locationAuthorizationRequest =
         defaultTargetPlatform == TargetPlatform.iOS &&
@@ -361,6 +372,25 @@ class TraceletLocationService extends ILocationService {
         locationAuthorizationRequest: locationAuthorizationRequest,
         disableLocationAuthorizationAlert: true,
       ),
+      android: defaultTargetPlatform == TargetPlatform.android
+          ? base.android.copyWith(
+              locationUpdateInterval: 1000,
+              fastestLocationUpdateInterval: 1000,
+              releaseWakelockWhenStationary: useSmartPowerSaving,
+              foregroundService: tl.ForegroundServiceConfig(
+                enabled: enableBackground,
+                channelName: tr(
+                  'location_service.android_foreground_notification_channel_name',
+                ),
+                notificationTitle: tr(
+                  'location_service.android_foreground_notification_title',
+                ),
+                notificationText: tr(
+                  'location_service.android_foreground_notification_text',
+                ),
+              ),
+            )
+          : base.android,
       motion: base.motion.mergedWith(
         tl.MotionConfig(
           stopTimeout: enableBackground

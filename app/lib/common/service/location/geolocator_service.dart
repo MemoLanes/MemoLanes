@@ -169,50 +169,46 @@ class GeoLocatorService extends ILocationService {
     return _locationUpdateController.stream.listen(callback);
   }
 
-  LocationSettings? _buildLocationSettings(bool enableBackground) {
+  LocationSettings _buildLocationSettings(bool enableBackground) {
     const accuracy = LocationAccuracy.best;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-        var foregroundNotificationConfig = ForegroundNotificationConfig(
-          notificationChannelName: tr(
-            "location_service.android_foreground_notification_channel_name",
-          ),
-          notificationTitle: tr(
-            "location_service.android_foreground_notification_title",
-          ),
-          notificationText: tr(
-            "location_service.android_foreground_notification_text",
-          ),
-          setOngoing: true,
-          enableWakeLock: true,
-        );
-        return AndroidSettings(
-          accuracy: accuracy,
-          distanceFilter: 0, // On Android, `0` means no distance filter.
-          forceLocationManager: false,
-          // 1 sec feels like a reasonable interval
-          intervalDuration: const Duration(seconds: 1),
-          foregroundNotificationConfig: (enableBackground)
-              ? foregroundNotificationConfig
-              : null,
-        );
-      case TargetPlatform.iOS || TargetPlatform.macOS:
-        return AppleSettings(
-          accuracy: accuracy,
-          // On iOS, `-1` means no distance filter. It is different from
-          // Android and a bit weird. https://github.com/Baseflow/flutter-geolocator/issues/1746
-          distanceFilter: -1,
-          activityType: ActivityType.other,
-          // TODO: we should try to make use of `pauseLocationUpdatesAutomatically`.
-          // According to doc "After a pause occurs, it’s your responsibility to
-          // restart location services again".
-          pauseLocationUpdatesAutomatically: false,
-          showBackgroundLocationIndicator: false,
-          allowBackgroundLocationUpdates: enableBackground,
-        );
-      case _:
-        return null;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      var foregroundNotificationConfig = ForegroundNotificationConfig(
+        notificationChannelName: tr(
+          "location_service.android_foreground_notification_channel_name",
+        ),
+        notificationTitle: tr(
+          "location_service.android_foreground_notification_title",
+        ),
+        notificationText: tr(
+          "location_service.android_foreground_notification_text",
+        ),
+        setOngoing: true,
+        enableWakeLock: true,
+      );
+      return AndroidSettings(
+        accuracy: accuracy,
+        distanceFilter: 0, // On Android, `0` means no distance filter.
+        forceLocationManager: false,
+        // 1 sec feels like a reasonable interval
+        intervalDuration: const Duration(seconds: 1),
+        foregroundNotificationConfig: (enableBackground)
+            ? foregroundNotificationConfig
+            : null,
+      );
     }
+    return AppleSettings(
+      accuracy: accuracy,
+      // On iOS, `-1` means no distance filter. It is different from
+      // Android and a bit weird. https://github.com/Baseflow/flutter-geolocator/issues/1746
+      distanceFilter: -1,
+      activityType: ActivityType.other,
+      // TODO: we should try to make use of `pauseLocationUpdatesAutomatically`.
+      // According to doc "After a pause occurs, it’s your responsibility to
+      // restart location services again".
+      pauseLocationUpdatesAutomatically: false,
+      showBackgroundLocationIndicator: false,
+      allowBackgroundLocationUpdates: enableBackground,
+    );
   }
 
   Future<void> dispose() async {

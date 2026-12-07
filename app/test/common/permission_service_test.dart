@@ -84,17 +84,24 @@ void main() {
             }
             return location.index;
           }
-          if (permission == Permission.sensors.value) return motion.index;
+          if (permission == Permission.sensors.value ||
+              permission == Permission.activityRecognition.value) {
+            return motion.index;
+          }
           if (permission == Permission.notification.value) {
             return notification.index;
           }
           return PermissionStatus.granted.index;
         case 'requestPermissions':
           final permissions = (call.arguments as List).cast<int>();
-          expectSync(permissions, [Permission.sensors.value]);
+          final motionPermission =
+              defaultTargetPlatform == TargetPlatform.android
+              ? Permission.activityRecognition
+              : Permission.sensors;
+          expectSync(permissions, [motionPermission.value]);
           requested.addAll(permissions);
           motion = motionResult;
-          return {Permission.sensors.value: motion.index};
+          return {motionPermission.value: motion.index};
         default:
           throw UnsupportedError('Unexpected permission call: ${call.method}');
       }
@@ -114,10 +121,7 @@ void main() {
 
       service.markStartupSheetCompleted();
 
-      expect(
-        MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion),
-        platform == TargetPlatform.iOS ? 2 : 1,
-      );
+      expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
       expect(service.isStartupSheetCompleted, isTrue);
     });
 
@@ -160,46 +164,45 @@ void main() {
     );
   }
 
-  test('legacy Android setup remains completed without motion', () async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      'legacy ${platform.name} setup completes after skipping motion',
+      (tester) async {
+        try {
+          debugDefaultTargetPlatformOverride = platform;
+          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+          expect(service.isStartupSheetCompleted, isFalse);
+          expect(await service.needAnyPermission(), isTrue);
+          expect(checked, contains(service.motionPermission.value));
+          RustLib.initMock(api: _JourneyApi());
+          addTearDown(RustLib.dispose);
+          await _pumpPermissionHost(tester);
 
-    expect(service.isStartupSheetCompleted, isTrue);
-    expect(await service.needAnyPermission(), isFalse);
-    expect(checked, isNot(contains(Permission.sensors.value)));
-  });
+          final startupSheet = tryShowPermissionSheetIfFirstTime();
+          await tester.pumpAndSettle();
+          expect(
+            find.text(tr('permission_sheet.motion_title')),
+            findsOneWidget,
+          );
+          await tester.tap(find.text(tr('permission_sheet.skip')));
+          await tester.pumpAndSettle();
+          await startupSheet;
 
-  testWidgets('legacy iOS setup completes after skipping motion', (
-    tester,
-  ) async {
-    try {
-      MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
-      expect(service.isStartupSheetCompleted, isFalse);
-      expect(await service.needAnyPermission(), isTrue);
-      RustLib.initMock(api: _JourneyApi());
-      addTearDown(RustLib.dispose);
-      await _pumpPermissionHost(tester);
-
-      final startupSheet = tryShowPermissionSheetIfFirstTime();
-      await tester.pumpAndSettle();
-      expect(find.text(tr('permission_sheet.motion_title')), findsOneWidget);
-      await tester.tap(find.text(tr('permission_sheet.skip')));
-      await tester.pumpAndSettle();
-      await startupSheet;
-
-      expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
-      expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
-      expect(MMKVUtil.getBool(MMKVKey.requestedMotion), isFalse);
-      expect(requested, isEmpty);
-      expect(await service.needAnyPermission(), isTrue);
-      expect(service.isStartupSheetCompleted, isTrue);
-      await tryShowPermissionSheetIfFirstTime();
-      await tester.pumpAndSettle();
-      expect(find.text(tr('permission_sheet.title')), findsNothing);
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
+          expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
+          expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
+          expect(MMKVUtil.getBool(MMKVKey.requestedMotion), isFalse);
+          expect(requested, isEmpty);
+          expect(await service.needAnyPermission(), isTrue);
+          expect(service.isStartupSheetCompleted, isTrue);
+          await tryShowPermissionSheetIfFirstTime();
+          await tester.pumpAndSettle();
+          expect(find.text(tr('permission_sheet.title')), findsNothing);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
+  }
 
   for (final upgraded in [false, true]) {
     test(
@@ -298,6 +301,45 @@ void main() {
     },
   );
 
+  test(
+    'Android activity recognition is optional and retries to settings',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      expect(service.motionPermission, Permission.activityRecognition);
+      expect((await service.readPermissionSnapshot()).motion.granted, isFalse);
+      expect(await service.needAnyPermission(), isTrue);
+
+      motionResult = PermissionStatus.permanentlyDenied;
+      final first = await service.runMotionRequest();
+      expect(
+        first.single.messageTrKey,
+        'permission_sheet.motion_denied_power_saving_off',
+      );
+      expect(first.single.openAppSettings, isFalse);
+      expect((await service.readPermissionSnapshot()).motion.denied, isTrue);
+      expect(await service.checkLocationPermission(), isTrue);
+      expect(await service.needAnyPermission(), isFalse);
+
+      // On Android, checkPermissionStatus still reports denied after "Don't ask again".
+      motion = PermissionStatus.denied;
+      final second = await service.runMotionRequest();
+      expect(
+        second.single.messageTrKey,
+        'permission_sheet.motion_denied_power_saving_off',
+      );
+      expect(second.single.openAppSettings, isTrue);
+
+      await service.logPermissionState('android-motion-denied');
+      expect(requested, [
+        Permission.activityRecognition.value,
+        Permission.activityRecognition.value,
+      ]);
+      expect(checked, contains(Permission.activityRecognition.value));
+      expect(checked, isNot(contains(Permission.sensors.value)));
+      expect(checked, isNot(contains(Permission.locationAlways.value)));
+    },
+  );
+
   testWidgets(
     'the unified sheet requests optional motion only after Enable All',
     (tester) async {
@@ -375,7 +417,9 @@ void main() {
     );
   }
 
-  testWidgets('the unified sheet hides motion outside iOS', (tester) async {
+  testWidgets('the unified sheet shows Android activity recognition', (
+    tester,
+  ) async {
     try {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       notification = PermissionStatus.denied;
@@ -383,7 +427,8 @@ void main() {
       await tester.tap(find.text('Permissions'));
       await tester.pumpAndSettle();
       expect(find.text(tr('permission_sheet.title')), findsOneWidget);
-      expect(find.text(tr('permission_sheet.motion_title')), findsNothing);
+      expect(find.text(tr('permission_sheet.motion_title')), findsOneWidget);
+      expect(checked, contains(Permission.activityRecognition.value));
       expect(checked, isNot(contains(Permission.sensors.value)));
       expect(requested, isEmpty);
       await tester.tap(find.text(tr('permission_sheet.skip')));
@@ -460,6 +505,61 @@ void main() {
     );
   }
 
+  for (final (result, preference) in [
+    (null, true),
+    (PermissionStatus.denied, true),
+    (PermissionStatus.granted, false),
+  ]) {
+    testWidgets(
+      'Android v1 onboarding during background launch: ${result?.name ?? 'skip'}',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        MMKVUtil.putInt(MMKVKey.permissionSheetCompletedVersion, 1);
+        MMKVUtil.putBool(MMKVKey.isRecording, true);
+        MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
+        final api = _JourneyApi(hasOngoingJourney: true);
+        RustLib.initMock(api: api);
+        addTearDown(RustLib.dispose);
+        await _pumpPermissionHost(tester);
+
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tryShowPermissionSheetIfFirstTime();
+        expect(service.startupSheetCompletedVersion, 1);
+        expect(preferences.values[MMKVKey.smartPowerSavingEnabled], preference);
+        expect(checked, isEmpty);
+        expect(api.checks, 0);
+
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final startup = tryShowPermissionSheetIfFirstTime();
+        await tester.pumpAndSettle();
+        if (result == null) {
+          await tester.tap(find.text(tr('permission_sheet.skip')));
+        } else {
+          motionResult = result;
+          await tester.tap(find.text(tr('permission_sheet.enable_all')));
+        }
+        await tester.pumpAndSettle();
+        if (result == PermissionStatus.denied) {
+          await tester.tap(find.text(tr('common.ok')));
+          await tester.pumpAndSettle();
+        }
+        await startup;
+
+        expect(find.text(tr('permission_sheet.title')), findsNothing);
+        expect(service.startupSheetCompletedVersion, 2);
+        expect(
+          preferences.values[MMKVKey.smartPowerSavingEnabled],
+          result == PermissionStatus.granted ? preference : false,
+        );
+        expect(MMKVUtil.getBool(MMKVKey.isRecording), isTrue);
+        expect(
+          requested,
+          result == null ? isEmpty : [Permission.activityRecognition.value],
+        );
+      },
+    );
+  }
+
   testWidgets('an inactive foreground launch and resume show one sheet', (
     tester,
   ) async {
@@ -507,33 +607,38 @@ void main() {
     expect(checked, isEmpty);
   });
 
-  testWidgets('the smart power saving switch requires motion access', (
-    tester,
-  ) async {
-    MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false);
-    await _pumpPermissionHost(
-      tester,
-      home: ChangeNotifierProvider<GpsManager>(
-        create: (_) => _SettingsGps(),
-        child: const AdvancedSettingsPage(),
-      ),
-    );
-    final toggle = find.byType(Switch);
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(tr('permission_sheet.skip')));
-    await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(toggle).value, isFalse);
-    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      'the smart power saving switch requires motion access on ${platform.name}',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false);
+        await _pumpPermissionHost(
+          tester,
+          home: ChangeNotifierProvider<GpsManager>(
+            create: (_) => _SettingsGps(),
+            child: const AdvancedSettingsPage(),
+          ),
+        );
+        final toggle = find.byType(Switch);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(tr('permission_sheet.skip')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+        expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
 
-    motionResult = PermissionStatus.granted;
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(tr('permission_sheet.enable_all')));
-    await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(toggle).value, isTrue);
-    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isTrue);
-  });
+        motionResult = PermissionStatus.granted;
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(tr('permission_sheet.enable_all')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(toggle).value, isTrue);
+        expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isTrue);
+        expect(requested, [service.motionPermission.value]);
+      },
+    );
+  }
 
   testWidgets(
     'manual permissions stay open after a grant without changing power saving',

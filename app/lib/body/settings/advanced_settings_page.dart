@@ -14,6 +14,7 @@ import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/theme/app_colors.dart';
@@ -112,10 +113,11 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   }
 
   Future<void> _setSmartPowerSaving(bool enabled, GpsManager gpsManager) async {
-    if (enabled && !await Permission.sensors.isGranted) {
+    final motionPermission = PermissionService().motionPermission;
+    if (enabled && !await motionPermission.isGranted) {
       if (!mounted) return;
       await showPermissionRequestSheet(context);
-      if (!await Permission.sensors.isGranted) return;
+      if (!await motionPermission.isGranted) return;
     }
     if (!mounted || gpsManager.recordingStatus != GpsRecordingStatus.none) {
       return;
