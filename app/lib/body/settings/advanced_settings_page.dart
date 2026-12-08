@@ -8,6 +8,7 @@ import 'package:memolanes/body/settings/location_service_settings.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/capsule_style_app_bar.dart';
 import 'package:memolanes/common/component/common_export.dart';
+import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/gps_manager.dart';
@@ -18,6 +19,7 @@ import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 class AdvancedSettingsPage extends StatefulWidget {
@@ -109,8 +111,15 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     );
   }
 
-  void _setSmartPowerSaving(bool enabled, GpsManager gpsManager) {
-    if (gpsManager.recordingStatus != GpsRecordingStatus.none) return;
+  Future<void> _setSmartPowerSaving(bool enabled, GpsManager gpsManager) async {
+    if (enabled && !await Permission.sensors.isGranted) {
+      if (!mounted) return;
+      await showPermissionRequestSheet(context);
+      if (!await Permission.sensors.isGranted) return;
+    }
+    if (!mounted || gpsManager.recordingStatus != GpsRecordingStatus.none) {
+      return;
+    }
     if (!MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, enabled)) {
       log.error(
         '[Settings] Failed to save smart power saving (enabled=$enabled)',

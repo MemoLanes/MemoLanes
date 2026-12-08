@@ -179,6 +179,7 @@ void main() {
       'map following watches without starting background recording',
       () async {
         await service.startLocationUpdates(false);
+        expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
         expect(platform.watchCalls, 1);
         expect(platform.enabled, isFalse);
         expect(platform.config!.app.stopOnTerminate, isTrue);
@@ -213,16 +214,52 @@ void main() {
       );
     }
 
-    test('denied motion permission leaves recording available', () async {
-      motionPermission = PermissionStatus.denied;
-      await service.startLocationUpdates(true);
-      expect(platform.motionActivityDisabledOnReady, isTrue);
-      expect(platform.config!.motion.disableMotionActivityUpdates, isTrue);
-      expect(platform.motionRequests, 0);
-      expect(platform.enabled, isTrue);
-      await service.stopLocationUpdates();
-      await service.flushRecording();
-    });
+    for (final preference in [null, true, false]) {
+      test(
+        'missing motion preserves preference $preference and the upgrade',
+        () async {
+          if (preference != null) {
+            MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
+          }
+          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+          motionPermission = PermissionStatus.denied;
+          await service.startLocationUpdates(true);
+          expect(platform.motionActivityDisabledOnReady, isTrue);
+          expect(platform.config!.motion.disableMotionActivityUpdates, isTrue);
+          expect(platform.config!.motion.disableStopDetection, isTrue);
+          expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
+          expect(platform.motionRequests, 0);
+          expect(
+            preferences.values[MMKVKey.smartPowerSavingEnabled],
+            preference,
+          );
+          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
+          expect(platform.enabled, isTrue);
+
+          motionPermission = PermissionStatus.granted;
+          await service.startLocationUpdates(true);
+          // Granting motion does not reconfigure or interrupt this session.
+          expect(platform.config!.motion.disableStopDetection, isTrue);
+          expect(platform.motionActivityDisabledOnReady, isTrue);
+          await service.stopLocationUpdates();
+          await service.flushRecording();
+
+          await service.startLocationUpdates(true);
+          expect(platform.motionActivityDisabledOnReady, isFalse);
+          expect(
+            platform.config!.motion.disableStopDetection,
+            preference == false,
+          );
+          expect(
+            preferences.values[MMKVKey.smartPowerSavingEnabled],
+            preference,
+          );
+          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
+          await service.stopLocationUpdates();
+          await service.flushRecording();
+        },
+      );
+    }
   });
 
   group('native recording handoff', () {
@@ -279,18 +316,30 @@ void main() {
       });
     });
 
-    for (final failFirstReady in [false, true]) {
+    for (final (failFirstReady, withoutMotion) in [
+      (false, false),
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
       test(
-        failFirstReady
-            ? 'retries a failed handoff without stopping native tracking'
-            : 'adopts native tracking and keeps draining live fixes',
+        'restores native recording (without motion: $withoutMotion, retry: $failFirstReady)',
         () async {
           platform.failNextReady = failFirstReady;
+          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+          motionPermission = withoutMotion
+              ? PermissionStatus.denied
+              : PermissionStatus.granted;
+          platform.isMoving = false;
           final service = TraceletLocationService(recordLocation);
           await service.initialize();
           await service.flushRecording();
           expect(backend.recorded, hasLength(1));
           expect(platform.enabled, isTrue);
+          expect(platform.isMoving, withoutMotion);
+          expect(platform.config!.motion.disableStopDetection, withoutMotion);
+          expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
+          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
           expect(platform.config!.app.stopOnTerminate, isFalse);
           expect(
             platform.config!.ios.locationAuthorizationRequest,
@@ -304,7 +353,11 @@ void main() {
 
           expect(backend.recorded, hasLength(2));
           expect(platform.rows, isEmpty);
-          expect(platform.operations, [if (failFirstReady) 'ready', 'ready']);
+          expect(platform.operations, [
+            if (failFirstReady) 'ready',
+            'ready',
+            if (withoutMotion) 'changePace(true)',
+          ]);
           expect(preferences.values[MMKVKey.isRecording], isTrue);
 
           await service.stopLocationUpdates();
@@ -1022,6 +1075,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
   bool? motionActivityDisabledOnReady;
   int motionRequests = 0;
   bool enabled = false;
+  bool isMoving = true;
   bool failStart = false;
   bool failStop = false;
   bool failWatch = false;
@@ -1064,15 +1118,16 @@ class _HeartbeatTracelet extends TraceletPlatform {
     operations.add('ready');
     this.config = config;
     motionActivityDisabledOnReady = config.motion.disableMotionActivityUpdates;
-    return {'enabled': enabled};
+    return {'enabled': enabled, 'isMoving': isMoving};
   }
 
   @override
   Future<Map<String, Object?>> start() async {
     operations.add('start');
     if (failStart) throw StateError('Could not start location tracking');
+    if (!enabled) isMoving = config!.motion.isMoving!;
     enabled = true;
-    return {'enabled': true};
+    return {'enabled': true, 'isMoving': isMoving};
   }
 
   @override
@@ -1117,6 +1172,13 @@ class _TraceletQueue extends _HeartbeatTracelet {
     }
     _ready = true;
     return super.ready(config);
+  }
+
+  @override
+  Future<bool> changePace(bool moving) async {
+    operations.add('changePace($moving)');
+    isMoving = moving;
+    return true;
   }
 
   @override

@@ -8,9 +8,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/settings/advanced_settings_page.dart';
 import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/setup_tile.dart';
+import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/common/service/location/location_service.dart';
 import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/theme/app_theme.dart';
@@ -18,9 +21,12 @@ import 'package:memolanes/utils/nav_helper.dart';
 // ignore: depend_on_referenced_packages
 import 'package:mmkv_platform_interface/mmkv_platform_interface.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
+
+import '../support/no_location_gps.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const permissionChannel = MethodChannel(
     'flutter.baseflow.com/permissions/methods',
   );
@@ -54,6 +60,7 @@ void main() {
   });
   setUp(() {
     preferences.values.clear();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     checked.clear();
     requested.clear();
     location = PermissionStatus.granted;
@@ -63,7 +70,7 @@ void main() {
     notification = PermissionStatus.granted;
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     messenger.setMockMethodCallHandler(geolocatorChannel, (call) async {
-      expect(call.method, 'isLocationServiceEnabled');
+      expectSync(call.method, 'isLocationServiceEnabled');
       return true;
     });
     messenger.setMockMethodCallHandler(permissionChannel, (call) async {
@@ -84,7 +91,7 @@ void main() {
           return PermissionStatus.granted.index;
         case 'requestPermissions':
           final permissions = (call.arguments as List).cast<int>();
-          expect(permissions, [Permission.sensors.value]);
+          expectSync(permissions, [Permission.sensors.value]);
           requested.addAll(permissions);
           motion = motionResult;
           return {Permission.sensors.value: motion.index};
@@ -181,6 +188,7 @@ void main() {
       await startupSheet;
 
       expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
+      expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
       expect(MMKVUtil.getBool(MMKVKey.requestedMotion), isFalse);
       expect(requested, isEmpty);
       expect(await service.needAnyPermission(), isTrue);
@@ -193,17 +201,29 @@ void main() {
     }
   });
 
-  test('completes startup setup when no permission is needed', () async {
-    motion = PermissionStatus.granted;
-    RustLib.initMock(api: _JourneyApi());
-    addTearDown(RustLib.dispose);
+  for (final upgraded in [false, true]) {
+    test(
+      'already granted motion preserves power saving (upgrade: $upgraded)',
+      () async {
+        motion = PermissionStatus.granted;
+        if (upgraded) {
+          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+          MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false);
+        }
+        RustLib.initMock(api: _JourneyApi());
+        addTearDown(RustLib.dispose);
 
-    await tryShowPermissionSheetIfFirstTime();
+        await tryShowPermissionSheetIfFirstTime();
 
-    expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
-    expect(service.isStartupSheetCompleted, isTrue);
-    expect(requested, isEmpty);
-  });
+        expect(service.startupSheetCompletedVersion, 2);
+        expect(
+          preferences.values[MMKVKey.smartPowerSavingEnabled],
+          upgraded ? false : null,
+        );
+        expect(requested, isEmpty);
+      },
+    );
+  }
 
   for (final isRecording in [true, false]) {
     test(
@@ -239,7 +259,7 @@ void main() {
       final effects = await service.runMotionRequest();
       expect(
         effects.single.messageTrKey,
-        'permission_sheet.motion_permission_denied',
+        'permission_sheet.motion_denied_power_saving_off',
       );
       expect(effects.single.openAppSettings, isFalse);
       expect(preferences.values[MMKVKey.requestedMotion], isTrue);
@@ -270,7 +290,7 @@ void main() {
       final effects = await service.runMotionRequest();
       expect(
         effects.single.messageTrKey,
-        'permission_sheet.motion_permission_denied',
+        'permission_sheet.motion_denied_power_saving_off',
       );
       expect(effects.single.openAppSettings, isTrue);
       expect(requested, isEmpty);
@@ -292,7 +312,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(requested, [Permission.sensors.value]);
         expect(
-          find.text(tr('permission_sheet.motion_permission_denied')),
+          find.text(tr('permission_sheet.motion_denied_power_saving_off')),
           findsOneWidget,
         );
         await tester.tap(find.text(tr('common.ok')));
@@ -300,6 +320,8 @@ void main() {
         expect(find.text(tr('permission_sheet.title')), findsNothing);
         expect(await service.checkLocationPermission(), isTrue);
         expect(await service.needAnyPermission(), isFalse);
+        expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
+        expect(service.startupSheetCompletedVersion, 0);
 
         await tester.tap(find.text('Permissions'));
         await tester.pumpAndSettle();
@@ -370,9 +392,177 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
+  // A background launch must leave the decision for foreground onboarding.
+  for (final (version, recording, motionStatus, result, preference) in [
+    (0, false, PermissionStatus.denied, null, null),
+    (
+      0,
+      false,
+      PermissionStatus.denied,
+      PermissionStatus.permanentlyDenied,
+      true,
+    ),
+    (0, false, PermissionStatus.denied, PermissionStatus.granted, null),
+    (1, true, PermissionStatus.denied, PermissionStatus.granted, false),
+    (1, true, PermissionStatus.permanentlyDenied, null, true),
+    (1, false, PermissionStatus.restricted, null, null),
+  ]) {
+    testWidgets(
+      'v$version onboarding with ${motionStatus.name}: ${result?.name ?? 'skip'}',
+      (tester) async {
+        MMKVUtil.putInt(MMKVKey.permissionSheetCompletedVersion, version);
+        MMKVUtil.putBool(MMKVKey.isRecording, recording);
+        if (preference != null) {
+          MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
+        }
+        motion = motionStatus;
+        final api = _JourneyApi(hasOngoingJourney: version == 1);
+        RustLib.initMock(api: api);
+        addTearDown(RustLib.dispose);
+        await _pumpPermissionHost(tester);
+
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tryShowPermissionSheetIfFirstTime();
+        expect(service.startupSheetCompletedVersion, version);
+        expect(preferences.values[MMKVKey.smartPowerSavingEnabled], preference);
+        expect(checked, isEmpty);
+        expect(api.checks, 0);
+
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final startup = tryShowPermissionSheetIfFirstTime();
+        await tester.pumpAndSettle();
+        if (result == null) {
+          await tester.tap(find.text(tr('permission_sheet.skip')));
+        } else {
+          motionResult = result;
+          await tester.tap(find.text(tr('permission_sheet.enable_all')));
+        }
+        await tester.pumpAndSettle();
+        if (result == PermissionStatus.permanentlyDenied) {
+          await tester.tap(find.text(tr('common.ok')));
+          await tester.pumpAndSettle();
+        }
+        await startup;
+
+        expect(find.text(tr('permission_sheet.title')), findsNothing);
+        expect(service.startupSheetCompletedVersion, 2);
+        expect(
+          preferences.values[MMKVKey.smartPowerSavingEnabled],
+          result == PermissionStatus.granted ? preference : false,
+        );
+        expect(MMKVUtil.getBool(MMKVKey.isRecording), recording);
+        expect(
+          requested,
+          result == null ? isEmpty : [Permission.sensors.value],
+        );
+      },
+    );
+  }
+
+  testWidgets('an inactive foreground launch and resume show one sheet', (
+    tester,
+  ) async {
+    MMKVUtil.putInt(MMKVKey.permissionSheetCompletedVersion, 1);
+    MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false);
+    await _pumpPermissionHost(tester);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final startup = tryShowPermissionSheetIfFirstTime();
+    final concurrent = tryShowPermissionSheetIfFirstTime();
+    await tester.pumpAndSettle();
+    expect(find.text(tr('permission_sheet.title')), findsOneWidget);
+
+    motion = PermissionStatus.granted;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    await Future.wait([startup, concurrent]);
+
+    expect(find.text(tr('permission_sheet.title')), findsNothing);
+    expect(service.startupSheetCompletedVersion, 2);
+    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
+    expect(requested, isEmpty);
+  });
+
+  testWidgets('closing in background leaves the upgrade for the next startup', (
+    tester,
+  ) async {
+    MMKVUtil.putInt(MMKVKey.permissionSheetCompletedVersion, 1);
+    await _pumpPermissionHost(tester);
+    final startup = tryShowPermissionSheetIfFirstTime();
+    await tester.pumpAndSettle();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.tap(find.text(tr('permission_sheet.skip')));
+    await tester.pumpAndSettle();
+    await startup;
+    expect(service.startupSheetCompletedVersion, 1);
+    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
+  });
+
+  test('completed v2 does not resync power saving after revocation', () async {
+    MMKVUtil.putInt(MMKVKey.permissionSheetCompletedVersion, 2);
+    MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, true);
+    await tryShowPermissionSheetIfFirstTime();
+    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isTrue);
+    expect(checked, isEmpty);
+  });
+
+  testWidgets('the smart power saving switch requires motion access', (
+    tester,
+  ) async {
+    MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false);
+    await _pumpPermissionHost(
+      tester,
+      home: ChangeNotifierProvider<GpsManager>(
+        create: (_) => _SettingsGps(),
+        child: const AdvancedSettingsPage(),
+      ),
+    );
+    final toggle = find.byType(Switch);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('permission_sheet.skip')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
+
+    motionResult = PermissionStatus.granted;
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('permission_sheet.enable_all')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isTrue);
+  });
+
+  testWidgets(
+    'manual permissions stay open after a grant without changing power saving',
+    (tester) async {
+      motionResult = PermissionStatus.granted;
+      MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false);
+      await _pumpPermissionHost(tester, autoClose: false);
+      await tester.tap(find.text('Permissions'));
+      await tester.pumpAndSettle();
+      expect(find.text(tr('permission_sheet.close')), findsOneWidget);
+      await tester.tap(find.text(tr('permission_sheet.enable_all')));
+      await tester.pumpAndSettle();
+      expect(find.text(tr('permission_sheet.title')), findsOneWidget);
+      expect(find.text(tr('permission_sheet.enable_all')), findsNothing);
+      await tester.tap(find.text(tr('permission_sheet.close')));
+      await tester.pumpAndSettle();
+      expect(find.text(tr('permission_sheet.title')), findsNothing);
+      expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
+      expect(service.startupSheetCompletedVersion, 0);
+    },
+  );
 }
 
-Future<void> _pumpPermissionHost(WidgetTester tester) async {
+Future<void> _pumpPermissionHost(
+  WidgetTester tester, {
+  bool autoClose = true,
+  Widget? home,
+}) async {
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
   const locale = Locale('en', 'US');
   await tester.runAsync(() async {
     await tester.pumpWidget(
@@ -391,14 +581,19 @@ Future<void> _pumpPermissionHost(WidgetTester tester) async {
             ],
             supportedLocales: context.supportedLocales,
             locale: context.locale,
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
-                  onPressed: () => showPermissionRequestSheet(context),
-                  child: const Text('Permissions'),
+            home:
+                home ??
+                Builder(
+                  builder: (context) => Scaffold(
+                    body: TextButton(
+                      onPressed: () => showPermissionRequestSheet(
+                        context,
+                        autoClose: autoClose,
+                      ),
+                      child: const Text('Permissions'),
+                    ),
+                  ),
                 ),
-              ),
-            ),
           ),
         ),
       ),
@@ -406,6 +601,11 @@ Future<void> _pumpPermissionHost(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 100));
   });
   await tester.pumpAndSettle();
+}
+
+class _SettingsGps extends NoLocationGps {
+  @override
+  LocationBackend get locationBackend => LocationBackend.tracelet;
 }
 
 class _Preferences extends MMKVPluginPlatform {

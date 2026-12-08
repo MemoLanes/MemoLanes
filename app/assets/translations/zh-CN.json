@@ -88,15 +88,17 @@
     }
   },
   "permission_sheet": {
+    "setting_title": "权限管理",
     "title": "授权以体验完整功能",
     "enable_all": "全部开启",
     "allow": "允许",
     "skip": "跳过",
+    "close": "关闭",
     "location_title": "位置",
     "location_desc": "用于地图展示与旅程记录",
     "motion_title": "运动与健身",
     "motion_permission_reason": "用于录制时判断移动与停留。",
-    "motion_permission_denied": "运动与健身权限未开启，仍可继续录制。你可以在系统设置中开启。",
+    "motion_denied_power_saving_off": "未允许「运动与健身」，智能省电会自动关闭。你仍可录制，也可以稍后在系统设置中授权。",
     "battery_title": "电池优化",
     "battery_desc": "降低系统在后台对应用的限制，旅程记录更稳定",
     "notification_title": "通知",

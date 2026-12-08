@@ -17,6 +17,7 @@ import 'package:memolanes/common/component/app_option_tile.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/capsule_style_app_bar.dart';
 import 'package:memolanes/common/component/common_export.dart';
+import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/gps_manager.dart';
@@ -48,16 +49,12 @@ class JourneyRecordingSettingsPage extends StatefulWidget {
 
 class _JourneyRecordingSettingsPageState
     extends State<JourneyRecordingSettingsPage> {
-  late bool _notificationEnabled;
+  bool _notificationEnabled = _readNotificationPreference();
 
-  @override
-  void initState() {
-    super.initState();
-    _notificationEnabled = MMKVUtil.getBool(
-      MMKVKey.isUnexpectedExitNotificationEnabled,
-      defaultValue: true,
-    );
-  }
+  static bool _readNotificationPreference() => MMKVUtil.getBool(
+    MMKVKey.isUnexpectedExitNotificationEnabled,
+    defaultValue: true,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -104,10 +101,17 @@ class _JourneyRecordingSettingsPageState
             title: context.tr('settings.groups.recording_protection'),
             children: [
               SettingsTile(
+                label: context.tr('permission_sheet.setting_title'),
+                position: LabelTilePosition.top,
+                bottom: false,
+                trailing: const LabelTileContent(showArrow: true),
+                onTap: _openPermissions,
+              ),
+              SettingsTile(
                 label: context.tr('unexpected_exit_notification.setting_title'),
                 position: defaultTargetPlatform == TargetPlatform.android
-                    ? LabelTilePosition.top
-                    : LabelTilePosition.single,
+                    ? LabelTilePosition.middle
+                    : LabelTilePosition.bottom,
                 bottom: false,
                 trailing: Switch(
                   value: _notificationEnabled,
@@ -139,6 +143,12 @@ class _JourneyRecordingSettingsPageState
         ],
       ),
     );
+  }
+
+  Future<void> _openPermissions() async {
+    await showPermissionRequestSheet(context, autoClose: false);
+    if (!mounted) return;
+    setState(() => _notificationEnabled = _readNotificationPreference());
   }
 
   Future<void> _setNotification(

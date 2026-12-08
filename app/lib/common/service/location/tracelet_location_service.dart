@@ -310,11 +310,21 @@ class TraceletLocationService extends ILocationService {
         locationAuthorizationRequest,
       ),
     );
+    // ready() restores the last pace, including a stationary session with GPS off.
+    if (preserveNativeRecording &&
+        state.enabled &&
+        !motionAuthorization.isGranted &&
+        !state.isMoving &&
+        !await tl.Tracelet.changePace(true)) {
+      throw StateError(
+        'Could not resume continuous GPS on the restored recording',
+      );
+    }
     _ready = true;
     if (enableBackground && !motionAuthorization.isGranted) {
       log.info(
         '[Tracelet] Motion activity unavailable or not authorized '
-        '($motionAuthorization); using sensor-based detection',
+        '($motionAuthorization); using continuous recording',
       );
     }
     return state;
@@ -328,7 +338,7 @@ class TraceletLocationService extends ILocationService {
     final base = tl.Config.balanced();
     const accelerometerStopDelay = Duration(minutes: 2);
     final useSmartPowerSaving =
-        enableBackground &&
+        enableMotionActivity &&
         MMKVUtil.getBool(MMKVKey.smartPowerSavingEnabled, defaultValue: true);
     return base.copyWith(
       geo: base.geo.copyWith(

@@ -59,22 +59,27 @@ class PermissionService {
   bool get supportsMotionPermission =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
+  // Version 2 adds Motion & Fitness on iOS. Android still uses version 1.
   int get _startupSheetVersion => supportsMotionPermission ? 2 : 1;
 
-  bool get isStartupSheetCompleted {
+  int get startupSheetCompletedVersion {
     final legacy = MMKVUtil.getBool(MMKVKey.permissionSheetShown) ? 1 : 0;
     return MMKVUtil.getInt(
-          MMKVKey.permissionSheetCompletedVersion,
-          defaultValue: legacy,
-        ) >=
-        _startupSheetVersion;
+      MMKVKey.permissionSheetCompletedVersion,
+      defaultValue: legacy,
+    );
   }
 
+  bool get isStartupSheetCompleted =>
+      startupSheetCompletedVersion >= _startupSheetVersion;
+
   void markStartupSheetCompleted() {
-    MMKVUtil.putInt(
+    if (!MMKVUtil.putInt(
       MMKVKey.permissionSheetCompletedVersion,
       _startupSheetVersion,
-    );
+    )) {
+      throw StateError('Could not save the startup permission sheet version');
+    }
   }
 
   bool _isPermanentlyDeniedFromStatus(PermissionStatus status) {
@@ -102,10 +107,6 @@ class PermissionService {
         MMKVKey.permissionSheetShown,
         defaultValue: false,
       );
-      final permissionSheetCompletedVersion = MMKVUtil.getInt(
-        MMKVKey.permissionSheetCompletedVersion,
-        defaultValue: permissionSheetShown ? 1 : 0,
-      );
       final requestedLocation = MMKVUtil.getBool(
         MMKVKey.requestedLocation,
         defaultValue: false,
@@ -131,7 +132,7 @@ class PermissionService {
         'batteryOptimization=$batteryOptimizationStatus '
         'notification=$notificationStatus motion=$motionStatus} '
         'mmkv={permissionSheetShown=$permissionSheetShown '
-        'permissionSheetCompletedVersion=$permissionSheetCompletedVersion '
+        'permissionSheetCompletedVersion=$startupSheetCompletedVersion '
         'requestedLocation=$requestedLocation '
         'requestedBatteryOptimization=$requestedBatteryOptimization '
         'requestedNotification=$requestedNotification '
@@ -236,7 +237,8 @@ class PermissionService {
       final motionStatus = await Permission.sensors.status;
       if (!motionStatus.isGranted &&
           !MMKVUtil.getBool(MMKVKey.requestedMotion) &&
-          !motionStatus.isPermanentlyDenied) {
+          !motionStatus.isPermanentlyDenied &&
+          !motionStatus.isRestricted) {
         return true;
       }
     }
@@ -411,23 +413,16 @@ class PermissionService {
       log.info(
         '[PermissionService] runMotionRequest open app settings: status=$status',
       );
-      return const [
-        PermissionEffect(
-          messageTrKey: 'permission_sheet.motion_permission_denied',
-          openAppSettings: true,
-        ),
-      ];
+    } else {
+      final result = await Permission.sensors.request();
+      log.info('[PermissionService] runMotionRequest requested result=$result');
+      if (result.isGranted) return const [];
     }
-    final result = await Permission.sensors.request();
-    log.info('[PermissionService] runMotionRequest requested result=$result');
-    if (!result.isGranted) {
-      return [
-        PermissionEffect(
-          messageTrKey: 'permission_sheet.motion_permission_denied',
-          openAppSettings: result.isPermanentlyDenied,
-        ),
-      ];
-    }
-    return const [];
+    return [
+      PermissionEffect(
+        messageTrKey: 'permission_sheet.motion_denied_power_saving_off',
+        openAppSettings: status.isPermanentlyDenied,
+      ),
+    ];
   }
 }

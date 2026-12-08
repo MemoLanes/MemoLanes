@@ -88,15 +88,17 @@
     }
   },
   "permission_sheet": {
+    "setting_title": "Permissions",
     "title": "Authorize for the full experience",
     "enable_all": "Enable All",
     "allow": "Allow",
     "skip": "Skip",
+    "close": "Close",
     "location_title": "Location",
     "location_desc": "For map display and journey recording",
     "motion_title": "Motion & Fitness",
     "motion_permission_reason": "Used to detect movement and stops while recording.",
-    "motion_permission_denied": "Motion & Fitness access is off. Recording remains available. You can allow access in system settings.",
+    "motion_denied_power_saving_off": "Without Motion & Fitness access, Smart Power Saving turns off automatically. You can still record and can allow access later in Settings.",
     "battery_title": "Battery optimization",
     "battery_desc": "Reduces system background limits on the app for more stable journey recording",
     "notification_title": "Notifications",
