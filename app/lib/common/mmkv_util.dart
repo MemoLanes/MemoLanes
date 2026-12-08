@@ -31,6 +31,8 @@ class MMKVKey {
       'Permission.requestedNotification';
   static const String requestedMotion = 'Permission.requestedMotion';
   static const String permissionSheetShown = 'Permission.sheetShown';
+  static const String permissionSheetCompletedVersion =
+      'Permission.sheetCompletedVersion';
 }
 
 class MMKVUtil {

@@ -4,6 +4,7 @@ import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/src/rust/api/api.dart' as api;
 
 /// Root [Navigator] key shared across the app (dialogs, permission flow, share handler).
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -32,27 +33,31 @@ Future<T?> navigatorPush<T>(
 
 // --- Permission sheet (needs [navigatorKey], kept out of [PermissionService]) ---
 
-/// First launch only: if any permission is still needed and the sheet was never shown,
-/// show it once and persist in MMKV.
+/// Show the current startup permission sheet once, when no journey is ongoing.
 Future<void> tryShowPermissionSheetIfFirstTime() async {
   try {
-    log.info('[PermissionFlow] first-launch permission sheet check started');
-    final sheetShown = MMKVUtil.getBool(
-      MMKVKey.permissionSheetShown,
-      defaultValue: false,
-    );
-    if (sheetShown) {
+    log.info('[PermissionFlow] startup permission sheet check started');
+    final permissions = PermissionService();
+    if (permissions.isStartupSheetCompleted) {
       log.info(
-        '[PermissionFlow] skip first-launch permission sheet: already shown',
+        '[PermissionFlow] skip startup permission sheet: already completed',
       );
       return;
     }
 
-    final needAny = await PermissionService().needAnyPermission();
-    if (!needAny) {
-      MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+    if (MMKVUtil.getBool(MMKVKey.isRecording) ||
+        await api.hasOngoingJourney()) {
       log.info(
-        '[PermissionFlow] skip first-launch permission sheet: no permission needed',
+        '[PermissionFlow] defer startup permission sheet: ongoing journey',
+      );
+      return;
+    }
+
+    final needAny = await permissions.needAnyPermission();
+    if (!needAny) {
+      permissions.markStartupSheetCompleted();
+      log.info(
+        '[PermissionFlow] skip startup permission sheet: no permission needed',
       );
       return;
     }
@@ -60,14 +65,14 @@ Future<void> tryShowPermissionSheetIfFirstTime() async {
     final context = navigatorKey.currentState?.context;
     if (context == null || !context.mounted) {
       log.warning(
-        '[PermissionFlow] cannot show first-launch permission sheet: context unavailable',
+        '[PermissionFlow] cannot show startup permission sheet: context unavailable',
       );
       return;
     }
 
-    log.info('[PermissionFlow] showing first-launch permission sheet');
+    log.info('[PermissionFlow] showing startup permission sheet');
     await showPermissionRequestSheet(context);
-    MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+    permissions.markStartupSheetCompleted();
   } catch (e, s) {
     log.error("[NavHelper] tryShowPermissionSheetIfFirstTime $e", s);
   }

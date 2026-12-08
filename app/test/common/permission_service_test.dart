@@ -12,7 +12,9 @@ import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/setup_tile.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/theme/app_theme.dart';
+import 'package:memolanes/utils/nav_helper.dart';
 // ignore: depend_on_referenced_packages
 import 'package:mmkv_platform_interface/mmkv_platform_interface.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -98,6 +100,20 @@ void main() {
   });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    test('saves the startup sheet version on fresh ${platform.name}', () {
+      debugDefaultTargetPlatformOverride = platform;
+      expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 0);
+      expect(service.isStartupSheetCompleted, isFalse);
+
+      service.markStartupSheetCompleted();
+
+      expect(
+        MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion),
+        platform == TargetPlatform.iOS ? 2 : 1,
+      );
+      expect(service.isStartupSheetCompleted, isTrue);
+    });
+
     test(
       'keeps location usable after permission setup on ${platform.name}',
       () async {
@@ -133,6 +149,80 @@ void main() {
         expect(await service.runLocationRequest(), isEmpty);
         expect(requested, expectedRequests);
         expect(await service.checkLocationPermission(), isTrue);
+      },
+    );
+  }
+
+  test('legacy Android setup remains completed without motion', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+
+    expect(service.isStartupSheetCompleted, isTrue);
+    expect(await service.needAnyPermission(), isFalse);
+    expect(checked, isNot(contains(Permission.sensors.value)));
+  });
+
+  testWidgets('legacy iOS setup completes after skipping motion', (
+    tester,
+  ) async {
+    try {
+      MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+      expect(service.isStartupSheetCompleted, isFalse);
+      expect(await service.needAnyPermission(), isTrue);
+      RustLib.initMock(api: _JourneyApi());
+      addTearDown(RustLib.dispose);
+      await _pumpPermissionHost(tester);
+
+      final startupSheet = tryShowPermissionSheetIfFirstTime();
+      await tester.pumpAndSettle();
+      expect(find.text(tr('permission_sheet.motion_title')), findsOneWidget);
+      await tester.tap(find.text(tr('permission_sheet.skip')));
+      await tester.pumpAndSettle();
+      await startupSheet;
+
+      expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
+      expect(MMKVUtil.getBool(MMKVKey.requestedMotion), isFalse);
+      expect(requested, isEmpty);
+      expect(await service.needAnyPermission(), isTrue);
+      expect(service.isStartupSheetCompleted, isTrue);
+      await tryShowPermissionSheetIfFirstTime();
+      await tester.pumpAndSettle();
+      expect(find.text(tr('permission_sheet.title')), findsNothing);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('completes startup setup when no permission is needed', () async {
+    motion = PermissionStatus.granted;
+    RustLib.initMock(api: _JourneyApi());
+    addTearDown(RustLib.dispose);
+
+    await tryShowPermissionSheetIfFirstTime();
+
+    expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
+    expect(service.isStartupSheetCompleted, isTrue);
+    expect(requested, isEmpty);
+  });
+
+  for (final isRecording in [true, false]) {
+    test(
+      'defers startup setup during an ${isRecording ? 'active' : 'paused'} journey',
+      () async {
+        MMKVUtil.putBool(MMKVKey.isRecording, isRecording);
+        final api = _JourneyApi(hasOngoingJourney: true);
+        RustLib.initMock(api: api);
+        addTearDown(RustLib.dispose);
+
+        await tryShowPermissionSheetIfFirstTime();
+
+        expect(service.isStartupSheetCompleted, isFalse);
+        expect(
+          preferences.values,
+          isNot(contains(MMKVKey.permissionSheetCompletedVersion)),
+        );
+        expect(checked, isEmpty);
+        expect(api.checks, isRecording ? 0 : 1);
       },
     );
   }
@@ -293,6 +383,7 @@ Future<void> _pumpPermissionHost(WidgetTester tester) async {
         saveLocale: false,
         child: Builder(
           builder: (context) => MaterialApp(
+            navigatorKey: navigatorKey,
             theme: AppTheme.light,
             localizationsDelegates: [
               ...GlobalMaterialLocalizations.delegates,
@@ -318,7 +409,7 @@ Future<void> _pumpPermissionHost(WidgetTester tester) async {
 }
 
 class _Preferences extends MMKVPluginPlatform {
-  final values = <String, bool>{};
+  final values = <String, Object>{};
 
   @override
   Future<String> getApplicationDocumentsPath() async => '/test';
@@ -346,5 +437,29 @@ class _Preferences extends MMKVPluginPlatform {
   @override
   int Function(Pointer<Void>, Pointer<Utf8>, int) decodeBoolFunc() =>
       (_, key, fallback) =>
-          (values[key.toDartString()] ?? (fallback != 0)) ? 1 : 0;
+          ((values[key.toDartString()] as bool?) ?? (fallback != 0)) ? 1 : 0;
+
+  @override
+  int Function(Pointer<Void>, Pointer<Utf8>, int) encodeInt64Func() =>
+      (_, key, value) {
+        values[key.toDartString()] = value;
+        return 1;
+      };
+
+  @override
+  int Function(Pointer<Void>, Pointer<Utf8>, int) decodeInt64Func() =>
+      (_, key, fallback) => (values[key.toDartString()] as int?) ?? fallback;
+}
+
+class _JourneyApi extends Fake implements RustLibApi {
+  _JourneyApi({this.hasOngoingJourney = false});
+
+  final bool hasOngoingJourney;
+  int checks = 0;
+
+  @override
+  Future<bool> crateApiApiHasOngoingJourney() async {
+    checks++;
+    return hasOngoingJourney;
+  }
 }

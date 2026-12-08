@@ -59,6 +59,24 @@ class PermissionService {
   bool get supportsMotionPermission =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
+  int get _startupSheetVersion => supportsMotionPermission ? 2 : 1;
+
+  bool get isStartupSheetCompleted {
+    final legacy = MMKVUtil.getBool(MMKVKey.permissionSheetShown) ? 1 : 0;
+    return MMKVUtil.getInt(
+          MMKVKey.permissionSheetCompletedVersion,
+          defaultValue: legacy,
+        ) >=
+        _startupSheetVersion;
+  }
+
+  void markStartupSheetCompleted() {
+    MMKVUtil.putInt(
+      MMKVKey.permissionSheetCompletedVersion,
+      _startupSheetVersion,
+    );
+  }
+
   bool _isPermanentlyDeniedFromStatus(PermissionStatus status) {
     // Android status cannot distinguish permanent denial from "Ask every time".
     // Only request() results can report permanent denial there.
@@ -83,6 +101,10 @@ class PermissionService {
       final permissionSheetShown = MMKVUtil.getBool(
         MMKVKey.permissionSheetShown,
         defaultValue: false,
+      );
+      final permissionSheetCompletedVersion = MMKVUtil.getInt(
+        MMKVKey.permissionSheetCompletedVersion,
+        defaultValue: permissionSheetShown ? 1 : 0,
       );
       final requestedLocation = MMKVUtil.getBool(
         MMKVKey.requestedLocation,
@@ -109,6 +131,7 @@ class PermissionService {
         'batteryOptimization=$batteryOptimizationStatus '
         'notification=$notificationStatus motion=$motionStatus} '
         'mmkv={permissionSheetShown=$permissionSheetShown '
+        'permissionSheetCompletedVersion=$permissionSheetCompletedVersion '
         'requestedLocation=$requestedLocation '
         'requestedBatteryOptimization=$requestedBatteryOptimization '
         'requestedNotification=$requestedNotification '
