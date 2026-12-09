@@ -3,6 +3,8 @@
 */
 
 "CFBundleDisplayName" = "MemoLanes";
+"NSMotionUsageDescription" = "While recording a journey, MemoLanes uses your motion activity to adjust how it tracks your location, balancing route detail and battery use.";
 "NSPhotoLibraryAddUsageDescription" = "Allow MemoLanes to save screenshots of your tracks to your photo library.";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "This app needs your location to record your tracks in the background.";
-"NSLocationWhenInUseUsageDescription" = "This app needs your location to record your tracks.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Always allowing location access helps MemoLanes avoid gaps in your route while recording a journey in the background.";
+"NSLocationWhenInUseUsageDescription" = "MemoLanes shows your location on the map and records your journey when you start a recording.";
+"TraceletFullAccuracy" = "Precise location helps MemoLanes record your route in more detail.";

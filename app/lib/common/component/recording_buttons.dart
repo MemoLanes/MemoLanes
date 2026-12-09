@@ -6,9 +6,11 @@ import 'package:memolanes/common/app_haptics.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/liquid_glass_surface.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/theme/app_colors.dart';
+import 'package:memolanes/utils/nav_helper.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:provider/provider.dart';
 
@@ -33,6 +35,8 @@ class RecordingButtons extends StatefulWidget {
 }
 
 class _RecordingButtonsState extends State<RecordingButtons> {
+  bool _startingJourney = false;
+
   Future<void> _showEndJourneyDialog() async {
     AppHaptics.warning();
     final gpsManager = context.read<GpsManager>();
@@ -72,9 +76,22 @@ class _RecordingButtonsState extends State<RecordingButtons> {
         child: switch (status) {
           GpsRecordingStatus.none => StartJourneyButton(
             key: const ValueKey('record-start'),
-            onPressed: () {
-              AppHaptics.heavy();
-              gpsManager.changeRecordingState(GpsRecordingStatus.recording);
+            onPressed: () async {
+              if (_startingJourney) return;
+              _startingJourney = true;
+              try {
+                AppHaptics.heavy();
+                final permissions = PermissionService();
+                if (!permissions.isStartupSheetCompleted) {
+                  await tryShowPermissionSheetIfFirstTime();
+                  if (!await permissions.checkLocationPermission()) return;
+                }
+                await gpsManager.changeRecordingState(
+                  GpsRecordingStatus.recording,
+                );
+              } finally {
+                _startingJourney = false;
+              }
             },
           ),
           GpsRecordingStatus.recording => _ActiveJourneyControls(
