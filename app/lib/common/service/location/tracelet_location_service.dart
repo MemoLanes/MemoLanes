@@ -376,7 +376,7 @@ class TraceletLocationService extends ILocationService {
           ? base.android.copyWith(
               locationUpdateInterval: 1000,
               fastestLocationUpdateInterval: 1000,
-              releaseWakelockWhenStationary: useSmartPowerSaving,
+              releaseWakelockWhenStationary: false,
               foregroundService: tl.ForegroundServiceConfig(
                 enabled: enableBackground,
                 channelName: tr(

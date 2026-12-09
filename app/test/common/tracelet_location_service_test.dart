@@ -282,7 +282,7 @@ void main() {
             if (platformTarget == TargetPlatform.android) {
               expect(
                 platform.config!.android.releaseWakelockWhenStationary,
-                preference != false,
+                isFalse,
               );
             }
             expect(
@@ -324,10 +324,7 @@ void main() {
             expect(config.app.stopOnTerminate, isTrue);
             expect(config.android.locationUpdateInterval, 1000);
             expect(config.android.fastestLocationUpdateInterval, 1000);
-            expect(
-              config.android.releaseWakelockWhenStationary,
-              smartPowerSaving,
-            );
+            expect(config.android.releaseWakelockWhenStationary, isFalse);
             expect(
               config.motion.stationaryExitDistanceMeters,
               smartPowerSaving ? 500 : 0,
