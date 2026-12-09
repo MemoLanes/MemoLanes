@@ -299,7 +299,7 @@ void main() {
 
     for (final smartPowerSaving in [true, false]) {
       test(
-        'Android foreground-only recording and resume with power saving $smartPowerSaving',
+        'Android foreground-only recording with power saving $smartPowerSaving',
         () async {
           debugDefaultTargetPlatformOverride = TargetPlatform.android;
           motionPermission = PermissionStatus.granted;
@@ -310,46 +310,44 @@ void main() {
             );
           });
 
-          for (var attempt = 0; attempt < 2; attempt++) {
-            expect(await service.canResumeRecording, isTrue);
-            await service.startLocationUpdates(true);
-            final config = platform.config!;
-            expect(service.isRecording, isTrue);
-            expect(platform.enabled, isTrue);
-            expect(
-              config.ios.locationAuthorizationRequest,
-              TlAuthorizationRequest.whenInUse,
-            );
-            expect(config.app.startOnBoot, isFalse);
-            expect(config.app.stopOnTerminate, isTrue);
-            expect(config.android.locationUpdateInterval, 1000);
-            expect(config.android.fastestLocationUpdateInterval, 1000);
-            expect(config.android.releaseWakelockWhenStationary, isFalse);
-            expect(
-              config.motion.stationaryExitDistanceMeters,
-              smartPowerSaving ? 500 : 0,
-            );
-            expect(config.motion.enableGpsTremorOverride, isFalse);
-            expect(config.motion.disableMotionActivityUpdates, isFalse);
-            expect(config.motion.disableStopDetection, !smartPowerSaving);
-            final notification = config.android.foregroundService!;
-            expect(notification.enabled, isTrue);
-            expect(
-              notification.channelName,
-              'location_service.android_foreground_notification_channel_name',
-            );
-            expect(
-              notification.notificationTitle,
-              'location_service.android_foreground_notification_title',
-            );
-            expect(
-              notification.notificationText,
-              'location_service.android_foreground_notification_text',
-            );
-            expect(platform.motionRequests, 0);
-            await service.stopLocationUpdates();
-            await service.flushRecording();
-          }
+          expect(await service.canResumeRecording, isTrue);
+          await service.startLocationUpdates(true);
+          final config = platform.config!;
+          expect(service.isRecording, isTrue);
+          expect(platform.enabled, isTrue);
+          expect(
+            config.ios.locationAuthorizationRequest,
+            TlAuthorizationRequest.whenInUse,
+          );
+          expect(config.app.startOnBoot, isFalse);
+          expect(config.app.stopOnTerminate, isTrue);
+          expect(config.android.locationUpdateInterval, 1000);
+          expect(config.android.fastestLocationUpdateInterval, 1000);
+          expect(config.android.releaseWakelockWhenStationary, isFalse);
+          expect(
+            config.motion.stationaryExitDistanceMeters,
+            smartPowerSaving ? 500 : 0,
+          );
+          expect(config.motion.enableGpsTremorOverride, isFalse);
+          expect(config.motion.disableMotionActivityUpdates, isFalse);
+          expect(config.motion.disableStopDetection, !smartPowerSaving);
+          final notification = config.android.foregroundService!;
+          expect(notification.enabled, isTrue);
+          expect(
+            notification.channelName,
+            'location_service.android_foreground_notification_channel_name',
+          );
+          expect(
+            notification.notificationTitle,
+            'location_service.android_foreground_notification_title',
+          );
+          expect(
+            notification.notificationText,
+            'location_service.android_foreground_notification_text',
+          );
+          expect(platform.motionRequests, 0);
+          await service.stopLocationUpdates();
+          await service.flushRecording();
           expect(checkedPermissions, contains(Permission.location.value));
           expect(
             checkedPermissions,

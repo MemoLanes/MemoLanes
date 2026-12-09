@@ -449,23 +449,28 @@ void main() {
   });
 
   // A background launch must leave the decision for foreground onboarding.
-  for (final (version, recording, motionStatus, result, preference) in [
-    (0, false, PermissionStatus.denied, null, null),
-    (
-      0,
-      false,
-      PermissionStatus.denied,
-      PermissionStatus.permanentlyDenied,
-      true,
-    ),
-    (0, false, PermissionStatus.denied, PermissionStatus.granted, null),
-    (1, true, PermissionStatus.denied, PermissionStatus.granted, false),
-    (1, true, PermissionStatus.permanentlyDenied, null, true),
-    (1, false, PermissionStatus.restricted, null, null),
-  ]) {
+  const ios = TargetPlatform.iOS;
+  const android = TargetPlatform.android;
+  const denied = PermissionStatus.denied;
+  const granted = PermissionStatus.granted;
+  const permanentlyDenied = PermissionStatus.permanentlyDenied;
+  const scenarios = [
+    (ios, 0, false, denied, null, null),
+    (ios, 0, false, denied, permanentlyDenied, true),
+    (ios, 0, false, denied, granted, null),
+    (ios, 1, true, denied, granted, false),
+    (ios, 1, true, permanentlyDenied, null, true),
+    (ios, 1, false, PermissionStatus.restricted, null, null),
+    (android, 1, true, denied, null, true),
+    (android, 1, true, denied, denied, true),
+    (android, 1, true, denied, granted, false),
+  ];
+  for (final (platform, version, recording, motionStatus, result, preference)
+      in scenarios) {
     testWidgets(
-      'v$version onboarding with ${motionStatus.name}: ${result?.name ?? 'skip'}',
+      '${platform.name} v$version onboarding with ${motionStatus.name}: ${result?.name ?? 'skip'}',
       (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
         MMKVUtil.putInt(MMKVKey.permissionSheetCompletedVersion, version);
         MMKVUtil.putBool(MMKVKey.isRecording, recording);
         if (preference != null) {
@@ -494,7 +499,7 @@ void main() {
           await tester.tap(find.text(tr('permission_sheet.enable_all')));
         }
         await tester.pumpAndSettle();
-        if (result == PermissionStatus.permanentlyDenied) {
+        if (result != null && !result.isGranted) {
           await tester.tap(find.text(tr('common.ok')));
           await tester.pumpAndSettle();
         }
@@ -509,62 +514,7 @@ void main() {
         expect(MMKVUtil.getBool(MMKVKey.isRecording), recording);
         expect(
           requested,
-          result == null ? isEmpty : [Permission.sensors.value],
-        );
-      },
-    );
-  }
-
-  for (final (result, preference) in [
-    (null, true),
-    (PermissionStatus.denied, true),
-    (PermissionStatus.granted, false),
-  ]) {
-    testWidgets(
-      'Android v1 onboarding during background launch: ${result?.name ?? 'skip'}',
-      (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.android;
-        MMKVUtil.putInt(MMKVKey.permissionSheetCompletedVersion, 1);
-        MMKVUtil.putBool(MMKVKey.isRecording, true);
-        MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
-        final api = _JourneyApi(hasOngoingJourney: true);
-        RustLib.initMock(api: api);
-        addTearDown(RustLib.dispose);
-        await _pumpPermissionHost(tester);
-
-        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-        await tryShowPermissionSheetIfFirstTime();
-        expect(service.startupSheetCompletedVersion, 1);
-        expect(preferences.values[MMKVKey.smartPowerSavingEnabled], preference);
-        expect(checked, isEmpty);
-        expect(api.checks, 0);
-
-        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-        final startup = tryShowPermissionSheetIfFirstTime();
-        await tester.pumpAndSettle();
-        if (result == null) {
-          await tester.tap(find.text(tr('permission_sheet.skip')));
-        } else {
-          motionResult = result;
-          await tester.tap(find.text(tr('permission_sheet.enable_all')));
-        }
-        await tester.pumpAndSettle();
-        if (result == PermissionStatus.denied) {
-          await tester.tap(find.text(tr('common.ok')));
-          await tester.pumpAndSettle();
-        }
-        await startup;
-
-        expect(find.text(tr('permission_sheet.title')), findsNothing);
-        expect(service.startupSheetCompletedVersion, 2);
-        expect(
-          preferences.values[MMKVKey.smartPowerSavingEnabled],
-          result == PermissionStatus.granted ? preference : false,
-        );
-        expect(MMKVUtil.getBool(MMKVKey.isRecording), isTrue);
-        expect(
-          requested,
-          result == null ? isEmpty : [Permission.activityRecognition.value],
+          result == null ? isEmpty : [service.motionPermission.value],
         );
       },
     );
