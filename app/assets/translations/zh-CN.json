@@ -98,7 +98,7 @@
     "location_desc": "用于地图展示与旅程记录",
     "motion_title": "运动与健身",
     "motion_permission_reason": "用于录制时判断移动与停留。",
-    "motion_denied_power_saving_off": "未允许「运动与健身」，智能省电会自动关闭。你仍可录制，也可以稍后在系统设置中授权。",
+    "motion_denied_power_saving_off": "迹忆尚未获得「运动与健身」权限，暂时无法开启智能省电。你仍可录制旅程，但录制时可能更耗电。稍后可在「设置 → 旅途与录制」中开启智能省电。",
     "battery_title": "电池优化",
     "battery_desc": "降低系统在后台对应用的限制，旅程记录更稳定",
     "notification_title": "通知",
@@ -417,7 +417,6 @@
     "advanced_settings": {
       "title": "高级设置",
       "export_logs": "导出日志",
-      "smart_power_saving": "智能省电",
       "raw_data_mode": "原始数据模式",
       "raw_data_mode_description": "此功能默认关闭。\n关闭时记录的旅程，仅保留处理后的轨迹。\n开启后，会额外保存录制时收到的完整 GPS 原始数据，包括位置、时间戳、精度、海拔和速度。保存原始数据会占用更多存储空间。",
       "raw_data_files": "原始数据列表（弃用）",
@@ -525,7 +524,8 @@
     "title": "设置",
     "categories": {
       "journey_recording": {
-        "title": "旅途与录制"
+        "title": "旅途与录制",
+        "smart_power_saving": "智能省电"
       },
       "map": {
         "title": "地图设置"
@@ -544,7 +544,7 @@
       }
     },
     "groups": {
-      "recording_data": "录制数据",
+      "recording_settings": "录制设置",
       "recording_protection": "录制保护",
       "usage_settings": "使用设置",
       "data_system": "数据与系统",

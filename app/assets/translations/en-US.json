@@ -98,7 +98,7 @@
     "location_desc": "For map display and journey recording",
     "motion_title": "Motion & Fitness",
     "motion_permission_reason": "Used to detect movement and stops while recording.",
-    "motion_denied_power_saving_off": "Without Motion & Fitness access, Smart Power Saving turns off automatically. You can still record and can allow access later in Settings.",
+    "motion_denied_power_saving_off": "MemoLanes doesn’t have Motion & Fitness access, so Smart Power Saving is unavailable. You can still record journeys, but recording may use more battery. You can turn on Smart Power Saving later in Settings → Journey & Recording.",
     "battery_title": "Battery optimization",
     "battery_desc": "Reduces system background limits on the app for more stable journey recording",
     "notification_title": "Notifications",
@@ -417,7 +417,6 @@
     "advanced_settings": {
       "title": "Advanced settings",
       "export_logs": "Export Logs",
-      "smart_power_saving": "Smart Power Saving",
       "raw_data_mode": "Raw Data Mode",
       "raw_data_mode_description": "This feature is off by default.\nJourneys recorded while it is off retain only the processed track.\nWhen it is on, all raw GPS data received during recording is also saved, including location, timestamps, accuracy, altitude, and speed. Saving raw data uses more storage space.",
       "raw_data_files": "Raw Data Files (Deprecated)",
@@ -525,7 +524,8 @@
     "title": "Settings",
     "categories": {
       "journey_recording": {
-        "title": "Journey & Recording"
+        "title": "Journey & Recording",
+        "smart_power_saving": "Smart Power Saving"
       },
       "map": {
         "title": "Map Settings"
@@ -544,7 +544,7 @@
       }
     },
     "groups": {
-      "recording_data": "Recording Data",
+      "recording_settings": "Recording Settings",
       "recording_protection": "Recording Protection",
       "usage_settings": "Usage Settings",
       "data_system": "Data & System",

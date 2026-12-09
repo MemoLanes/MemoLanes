@@ -8,7 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/settings/advanced_settings_page.dart';
+import 'package:memolanes/body/settings/settings_category_pages.dart';
+import 'package:memolanes/body/settings/settings_section.dart';
 import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/setup_tile.dart';
 import 'package:memolanes/common/gps_manager.dart';
@@ -626,10 +627,16 @@ void main() {
           tester,
           home: ChangeNotifierProvider<GpsManager>(
             create: (_) => _SettingsGps(),
-            child: const AdvancedSettingsPage(),
+            child: const JourneyRecordingSettingsPage(),
           ),
         );
-        final toggle = find.byType(Switch);
+        final toggle = find.descendant(
+          of: find.widgetWithText(
+            SettingsTile,
+            tr('settings.categories.journey_recording.smart_power_saving'),
+          ),
+          matching: find.byType(Switch),
+        );
         await tester.tap(toggle);
         await tester.pumpAndSettle();
         await tester.tap(find.text(tr('permission_sheet.skip')));
