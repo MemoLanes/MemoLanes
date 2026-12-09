@@ -131,14 +131,18 @@ void main() {
         debugDefaultTargetPlatformOverride = platform;
         final expectedRequests = [
           Permission.location.value,
-          if (platform == TargetPlatform.iOS) Permission.locationAlways.value,
+          Permission.locationAlways.value,
         ];
         var location = PermissionStatus.denied;
+        var always = PermissionStatus.denied;
         messenger.setMockMethodCallHandler(permissionChannel, (call) async {
           switch (call.method) {
             case 'checkPermissionStatus':
-              expect(call.arguments, Permission.location.value);
-              return location.index;
+              if (call.arguments == Permission.location.value) {
+                return location.index;
+              }
+              expect(call.arguments, Permission.locationAlways.value);
+              return always.index;
             case 'requestPermissions':
               final permissions = (call.arguments as List).cast<int>();
               final permission = expectedRequests[requested.length];
@@ -160,6 +164,11 @@ void main() {
         expect(await service.runLocationRequest(), isEmpty);
         expect(requested, expectedRequests);
         expect(await service.checkLocationPermission(), isTrue);
+
+        always = PermissionStatus.granted;
+        requested.clear();
+        expect(await service.runLocationRequest(), isEmpty);
+        expect(requested, isEmpty);
       },
     );
   }

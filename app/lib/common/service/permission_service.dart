@@ -313,14 +313,14 @@ class PermissionService {
       }
     }
 
-    if (status.isGranted && defaultTargetPlatform == TargetPlatform.iOS) {
-      // Keep When In Use sufficient even if the user declines the upgrade.
-      final alwaysResult = await Permission.locationAlways.request();
-      log.info(
-        '[PermissionService] runLocationRequest iOS always result=$alwaysResult',
-      );
-    }
+    if (await Permission.locationAlways.isGranted) return const [];
 
+    // The permission library handles each platform's upgrade UI. Keep ordinary
+    // location sufficient even if the user declines Always access.
+    final alwaysResult = await Permission.locationAlways.request();
+    log.info(
+      '[PermissionService] runLocationRequest always result=$alwaysResult',
+    );
     return const [];
   }
 

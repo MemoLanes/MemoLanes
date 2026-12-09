@@ -36,50 +36,58 @@ class TraceletLocationService extends ILocationService {
   @override
   Future<void> initialize() => _recordingQueue.protect(() async {
     if (_recording || !MMKVUtil.getBool(MMKVKey.isRecording)) return;
-    final shouldResume =
-        defaultTargetPlatform != TargetPlatform.iOS ||
-        !await tl.Tracelet.isContinuousRecordingPaused();
-    if (shouldResume &&
-        defaultTargetPlatform == TargetPlatform.iOS &&
-        await _attachRestoredIosRecording()) {
-      return;
+    // TODO: Let the Tracelet plugin report paused and restored sessions on both platforms.
+    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
+    final paused = isIos && await tl.Tracelet.isContinuousRecordingPaused();
+    final restored = isIos && !paused && await _hasRestoredIosRecording();
+    final canResume = !paused && (restored || await canResumeRecording);
+    if (!paused && !canResume) _saveRecordingIntent(false);
+
+    if (canResume && (!isIos || restored)) {
+      _recording = restored;
+      try {
+        await _bindRestoredRecording();
+      } catch (error, stackTrace) {
+        if (!restored) rethrow;
+        log.error(
+          '[Tracelet] Binding restored recording failed: $error',
+          stackTrace,
+        );
+      }
+      if (_recording) {
+        _scheduleRecordingDrain();
+        return;
+      }
+    } else {
+      await _configure(false);
     }
-    if (shouldResume && !await canResumeRecording) {
-      _saveRecordingIntent(false);
-    }
-    await _configure(false);
     await _writeRecordingQueue();
-    if (!shouldResume) _saveRecordingIntent(false);
+    if (paused) _saveRecordingIntent(false);
   });
 
-  Future<bool> _attachRestoredIosRecording() async {
+  Future<bool> _hasRestoredIosRecording() async {
     try {
-      if (!await Permission.locationAlways.isGranted ||
-          !await tl.Tracelet.hasRestoredContinuousRecording()) {
-        return false;
-      }
-      _recording = true;
-      await _bindRestoredRecording();
+      return await Permission.locationAlways.isGranted &&
+          await tl.Tracelet.hasRestoredContinuousRecording();
     } catch (error, stackTrace) {
       log.error(
-        '[Tracelet] Attaching to iOS recording failed: $error',
+        '[Tracelet] Checking restored iOS recording failed: $error',
         stackTrace,
       );
+      return false;
     }
-    // A failed Dart attachment can retry on the next drain or first frame.
-    // The confirmed native recording and its pending points remain active.
-    _scheduleRecordingDrain();
-    return _recording;
   }
 
   Future<void> _bindRestoredRecording() async {
-    if (!_ready &&
-        !(await _configure(true, preserveNativeRecording: true)).enabled) {
-      _recording = false;
+    if (!_ready || !_recording) {
+      _recording = (await _configure(
+        true,
+        preserveNativeRecording: true,
+      )).enabled;
     }
     if (!_recording) return;
     _listenToRecording();
-    log.info('[Tracelet] Attached to the restored iOS recording');
+    log.info('[Tracelet] Attached to the restored recording');
   }
 
   void _saveRecordingIntent(bool recording) {
@@ -309,16 +317,12 @@ class TraceletLocationService extends ILocationService {
     final motionAuthorization = enableBackground
         ? await PermissionService().motionPermission.status
         : PermissionStatus.denied;
-    final locationAuthorizationRequest =
-        defaultTargetPlatform == TargetPlatform.iOS &&
-            await Permission.locationAlways.isGranted
-        ? tl.LocationAuthorizationRequest.always
-        : tl.LocationAuthorizationRequest.whenInUse;
+    final hasAlwaysLocation = await Permission.locationAlways.isGranted;
     final state = await tl.Tracelet.ready(
       _config(
         enableBackground,
         motionAuthorization.isGranted,
-        locationAuthorizationRequest,
+        hasAlwaysLocation,
       ),
     );
     // ready() restores the last pace, including a stationary session with GPS off.
@@ -344,7 +348,7 @@ class TraceletLocationService extends ILocationService {
   tl.Config _config(
     bool enableBackground,
     bool enableMotionActivity,
-    tl.LocationAuthorizationRequest locationAuthorizationRequest,
+    bool hasAlwaysLocation,
   ) {
     final base = tl.Config.balanced();
     const accelerometerStopDelay = Duration(minutes: 2);
@@ -364,12 +368,15 @@ class TraceletLocationService extends ILocationService {
       ),
       app: base.app.copyWith(
         stopOnTerminate:
-            !enableBackground || defaultTargetPlatform != TargetPlatform.iOS,
+            !enableBackground ||
+            (defaultTargetPlatform != TargetPlatform.iOS && !hasAlwaysLocation),
         startOnBoot: false,
         heartbeatInterval: enableBackground ? 60 : -1,
       ),
       ios: base.ios.copyWith(
-        locationAuthorizationRequest: locationAuthorizationRequest,
+        locationAuthorizationRequest: hasAlwaysLocation
+            ? tl.LocationAuthorizationRequest.always
+            : tl.LocationAuthorizationRequest.whenInUse,
         disableLocationAuthorizationAlert: true,
       ),
       android: defaultTargetPlatform == TargetPlatform.android

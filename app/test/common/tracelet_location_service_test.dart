@@ -355,10 +355,7 @@ void main() {
             checkedPermissions,
             contains(Permission.activityRecognition.value),
           );
-          expect(
-            checkedPermissions,
-            isNot(contains(Permission.locationAlways.value)),
-          );
+          expect(checkedPermissions, contains(Permission.locationAlways.value));
           expect(checkedPermissions, isNot(contains(Permission.sensors.value)));
         },
       );
@@ -376,10 +373,7 @@ void main() {
         expect(platform.enabled, isFalse);
         await service.startLocationUpdates(true);
         expect(service.isRecording, isTrue);
-        expect(
-          checkedPermissions,
-          isNot(contains(Permission.locationAlways.value)),
-        );
+        expect(checkedPermissions, contains(Permission.locationAlways.value));
         await service.stopLocationUpdates();
         await service.flushRecording();
       },
@@ -418,6 +412,7 @@ void main() {
       iosAlwaysPermission = PermissionStatus.granted;
       preferences.values[MMKVKey.isRecording] = true;
       messenger.setMockMethodCallHandler(recoveryChannel, (call) async {
+        expect(defaultTargetPlatform, TargetPlatform.iOS);
         switch (call.method) {
           case 'isRecordingPaused':
             return paused;
@@ -438,6 +433,98 @@ void main() {
             throw StateError('Unexpected recording method: ${call.method}');
         }
       });
+    });
+
+    for (final always in [false, true]) {
+      test(
+        'takes over an enabled session with Always $always without stopping or starting it',
+        () async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.android;
+          iosAlwaysPermission = always
+              ? PermissionStatus.granted
+              : PermissionStatus.denied;
+          final recordingStart = DateTime.parse('2026-11-07T00:00:00Z')
+              .millisecondsSinceEpoch;
+          preferences.recordingStart = recordingStart;
+          final service = TraceletLocationService(recordLocation);
+          final delivered = <LocationData>[];
+          final listener = service.onLocationUpdate(delivered.add);
+          addTearDown(listener.cancel);
+          await service.initialize();
+          await service.flushRecording();
+          expect(service.isRecording, isTrue);
+          expect(platform.operations, ['ready']);
+          expect(backend.recorded, hasLength(1));
+          expect(platform.rows, isEmpty);
+          expect(platform.config!.app.stopOnTerminate, !always);
+          expect(platform.config!.app.startOnBoot, isFalse);
+          expect(preferences.recordingStart, recordingStart);
+
+          await service.initialize();
+          await service.startLocationUpdates(true);
+          await service.startLocationUpdates(true);
+          platform.rows.add(_second);
+          platform.liveLocations!.add(_traceletFix(3));
+          await Future<void>.delayed(Duration.zero);
+          await service.flushRecording();
+          expect(delivered, hasLength(1));
+          expect(backend.recorded, hasLength(2));
+          expect(platform.operations, ['ready']);
+          expect(preferences.recordingStart, recordingStart);
+          await service.stopLocationUpdates();
+          await service.flushRecording();
+        },
+      );
+    }
+
+    for (final shortcut in [false, true]) {
+      test(
+        'an old backend recording with no native session starts ${shortcut ? 'from a shortcut' : 'in the foreground'}',
+        () async {
+          platform.enabled = false;
+          debugDefaultTargetPlatformOverride = TargetPlatform.android;
+          iosAlwaysPermission = PermissionStatus.denied;
+          final recordingStart = DateTime.parse('2026-11-07T00:00:00Z')
+              .millisecondsSinceEpoch;
+          preferences.recordingStart = recordingStart;
+          final manager = GpsManager();
+          addTearDown(manager.dispose);
+          await manager.toggleMapTracking(false);
+          expect(manager.recordingStatus, GpsRecordingStatus.recording);
+          expect(platform.operations, ['ready']);
+          expect(platform.enabled, isFalse);
+          expect(platform.rows, isEmpty);
+          expect(backend.recorded, hasLength(1));
+          expect(preferences.values[MMKVKey.isRecording], isTrue);
+          expect(preferences.recordingStart, recordingStart);
+          if (shortcut) {
+            expect(
+              await manager.changeRecordingState(GpsRecordingStatus.recording),
+              isTrue,
+            );
+          } else {
+            manager.readyToStart();
+            await manager.toggleMapTracking(false);
+          }
+          expect(platform.enabled, isTrue);
+          expect(platform.operations, ['ready', 'ready', 'start']);
+          expect(preferences.recordingStart, recordingStart);
+          expect(backend.recorded, hasLength(1));
+        },
+      );
+    }
+
+    test('Android reports a failed attachment and leaves the session and queue intact', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      platform.failNextReady = true;
+      final service = TraceletLocationService(recordLocation);
+
+      await expectLater(service.initialize(), throwsStateError);
+      expect(service.isRecording, isFalse);
+      expect(platform.operations, ['ready']);
+      expect(platform.enabled, isTrue);
+      expect(platform.rows, [_first]);
+      expect(preferences.values[MMKVKey.isRecording], isTrue);
     });
 
     for (final (failFirstReady, withoutMotion) in [
