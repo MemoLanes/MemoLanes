@@ -1,4 +1,5 @@
 import 'package:memolanes/body/settings/appearance_picker.dart';
+import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_theme_controller.dart';
 import 'package:badges/badges.dart' as badges;
 import 'package:easy_localization/easy_localization.dart';
@@ -16,6 +17,7 @@ import 'package:memolanes/common/component/app_option_tile.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/capsule_style_app_bar.dart';
 import 'package:memolanes/common/component/common_export.dart';
+import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/gps_manager.dart';
@@ -47,20 +49,18 @@ class JourneyRecordingSettingsPage extends StatefulWidget {
 
 class _JourneyRecordingSettingsPageState
     extends State<JourneyRecordingSettingsPage> {
-  late bool _notificationEnabled;
+  bool _notificationEnabled = _readNotificationPreference();
 
-  @override
-  void initState() {
-    super.initState();
-    _notificationEnabled = MMKVUtil.getBool(
-      MMKVKey.isUnexpectedExitNotificationEnabled,
-      defaultValue: true,
-    );
-  }
+  static bool _readNotificationPreference() => MMKVUtil.getBool(
+    MMKVKey.isUnexpectedExitNotificationEnabled,
+    defaultValue: true,
+  );
 
   @override
   Widget build(BuildContext context) {
     final gpsManager = context.watch<GpsManager>();
+    final canChangeSmartPowerSaving =
+        gpsManager.recordingStatus == GpsRecordingStatus.none;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.journey_recording.title'),
@@ -69,11 +69,41 @@ class _JourneyRecordingSettingsPageState
         children: [
           SettingsSection(
             titleColor: context.appColors.deepGreen,
-            title: context.tr('settings.groups.recording_data'),
+            title: context.tr('settings.groups.recording_settings'),
             children: [
               SettingsTile(
+                label: context.tr('permission_sheet.setting_title'),
+                position: LabelTilePosition.top,
+                bottom: false,
+                trailing: const LabelTileContent(showArrow: true),
+                onTap: _openPermissions,
+              ),
+              if (gpsManager.locationBackend.supportsSmartPowerSaving)
+                SettingsTile(
+                  label: context.tr(
+                    'settings.categories.journey_recording.smart_power_saving',
+                  ),
+                  position: LabelTilePosition.middle,
+                  bottom: false,
+                  onTap: canChangeSmartPowerSaving
+                      ? null
+                      : () => showCommonDialog(
+                          context,
+                          context.tr('journey.stop_ongoing_journey'),
+                        ),
+                  trailing: Switch(
+                    value: MMKVUtil.getBool(
+                      MMKVKey.smartPowerSavingEnabled,
+                      defaultValue: true,
+                    ),
+                    onChanged: canChangeSmartPowerSaving
+                        ? (value) => _setSmartPowerSaving(value, gpsManager)
+                        : null,
+                  ),
+                ),
+              SettingsTile(
                 label: context.tr('general.advanced_settings.raw_data_mode'),
-                position: LabelTilePosition.single,
+                position: LabelTilePosition.bottom,
                 bottom: false,
                 labelTrailing: IconButton(
                   tooltip: context.tr(
@@ -138,6 +168,31 @@ class _JourneyRecordingSettingsPageState
         ],
       ),
     );
+  }
+
+  Future<void> _setSmartPowerSaving(bool enabled, GpsManager gpsManager) async {
+    if (enabled && !await Permission.sensors.isGranted) {
+      if (!mounted) return;
+      await showPermissionRequestSheet(context);
+      if (!await Permission.sensors.isGranted) return;
+    }
+    if (!mounted || gpsManager.recordingStatus != GpsRecordingStatus.none) {
+      return;
+    }
+    if (!MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, enabled)) {
+      log.error(
+        '[Settings] Failed to save smart power saving (enabled=$enabled)',
+        StackTrace.current,
+      );
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _openPermissions() async {
+    await showPermissionRequestSheet(context, autoClose: false);
+    if (!mounted) return;
+    setState(() => _notificationEnabled = _readNotificationPreference());
   }
 
   Future<void> _setNotification(
@@ -746,6 +801,13 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
                     );
                   }
                 },
+              ),
+              SettingsTile(
+                label: context.tr('onboarding.title'),
+                position: LabelTilePosition.middle,
+                bottom: false,
+                trailing: const LabelTileContent(showArrow: true),
+                onTap: () => onboarding.showGettingStarted(context),
               ),
               SettingsTile(
                 label: context.tr('privacy.name'),

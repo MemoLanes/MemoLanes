@@ -40,7 +40,7 @@
 
 use anyhow::{Context, Ok, Result};
 use auto_context::auto_context;
-use chrono::{Datelike, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use flutter_rust_bridge::frb;
 use hex::ToHex;
 use integer_encoding::*;
@@ -471,9 +471,11 @@ pub fn export_all_journeys_as_mldx<T: Write + Seek>(
         |journey_id| txn.get_journey_raw_data(journey_id),
         writer,
         include_raw_data,
+        None,
     )
 }
 
+/// The archive and its ZIP entries use `created_at`, which defaults to the current UTC time.
 #[auto_context]
 pub fn export_single_journey_as_mldx<T: Write + Seek>(
     journey_header: JourneyHeader,
@@ -481,6 +483,7 @@ pub fn export_single_journey_as_mldx<T: Write + Seek>(
     raw_data: Option<SerializedJourneyRawData>,
     writer: &mut T,
     include_raw_data: bool,
+    created_at: Option<DateTime<Utc>>,
 ) -> Result<()> {
     let expected_journey_id = journey_header.id.clone();
     let expected_raw_data_journey_id = expected_journey_id.clone();
@@ -512,6 +515,7 @@ pub fn export_single_journey_as_mldx<T: Write + Seek>(
         },
         writer,
         include_raw_data,
+        created_at,
     )
 }
 
@@ -523,6 +527,7 @@ fn write_mldx<T, F, G>(
     mut load_raw_data: G,
     writer: &mut T,
     include_raw_data: bool,
+    created_at: Option<DateTime<Utc>>,
 ) -> Result<()>
 where
     T: Write + Seek,
@@ -574,13 +579,17 @@ where
 
     // start writing files
     let mut zip = zip::ZipWriter::new(writer);
-    // we already compress data inside the file, do no need to do it in zip.
-    let default_options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let created_at = created_at.unwrap_or_else(Utc::now);
+    let zip_time =
+        zip::DateTime::try_from(created_at.naive_utc()).unwrap_or(zip::DateTime::DEFAULT);
+    // Entry payloads are already compressed.
+    let default_options = zip::write::SimpleFileOptions::DEFAULT
+        .compression_method(zip::CompressionMethod::Stored)
+        .last_modified_time(zip_time);
 
     // writing metadata
     let mut metadata_proto = Metadata::new();
-    metadata_proto.created_at_timestamp_sec = Utc::now().timestamp();
+    metadata_proto.created_at_timestamp_sec = created_at.timestamp();
     metadata_proto.kind = Some(EnumOrUnknown::new(metadata::Kind::FULL_ARCHIVE));
     metadata_proto.note = None;
     for (_, section_id, journeys) in &to_process {
@@ -636,6 +645,10 @@ where
 #[doc(hidden)]
 pub mod for_testing {
     use super::*;
+
+    pub fn creation_timestamp_sec<R: Read + Seek>(reader: &MldxReader<R>) -> i64 {
+        reader.metadata.created_at_timestamp_sec
+    }
 
     #[auto_context]
     pub fn section_version_for_journey<R: Read + Seek>(

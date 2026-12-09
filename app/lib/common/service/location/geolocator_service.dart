@@ -43,13 +43,23 @@ class _PokeGeolocatorTask {
   }
 }
 
-class GeoLocatorService implements ILocationService {
+class GeoLocatorService extends ILocationService {
+  GeoLocatorService(this._recordLocation);
+
+  final Future<void> Function(LocationData, {DateTime? receivedAt})
+  _recordLocation;
+  Future<void> _writes = Future.value();
+  @override
+  bool isRecording = false;
+
   StreamSubscription<Position>? _positionStreamSub;
   _PokeGeolocatorTask? _pokeTask;
   Timer? _tooOldTimer;
   RestartableTimer? _bufferFlushTimer;
 
-  final _locationUpdateController = StreamController<LocationData>.broadcast();
+  final _locationUpdateController = StreamController<LocationData>.broadcast(
+    sync: true,
+  );
 
   LocationData? _latestLocation;
   final List<LocationData> _buffer = [];
@@ -70,6 +80,7 @@ class GeoLocatorService implements ILocationService {
           },
         );
 
+    isRecording = enableBackground;
     _pokeTask = _PokeGeolocatorTask.start(settings);
 
     _tooOldTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -95,8 +106,8 @@ class GeoLocatorService implements ILocationService {
     _bufferFlushTimer?.cancel();
     _bufferFlushTimer = null;
 
-    _buffer.clear();
-    _firstBufferReceiveTime = null;
+    await flushRecording();
+    isRecording = false;
   }
 
   void _onPositionReceived(Position pos) {
@@ -118,20 +129,32 @@ class GeoLocatorService implements ILocationService {
     if (_bufferFlushTimer == null) {
       _bufferFlushTimer = RestartableTimer(
         const Duration(milliseconds: 100),
-        _flushBuffer,
+        _deliverBatch,
       );
     } else {
       _bufferFlushTimer?.reset();
     }
   }
 
-  void _flushBuffer() {
+  @override
+  Future<void> flushRecording({bool initializeIfNeeded = false}) {
+    _deliverBatch();
+    return _writes;
+  }
+
+  void _deliverBatch() {
     if (_buffer.isEmpty) return;
 
     final sorted = List<LocationData>.from(_buffer)
       ..sort((a, b) => a.timestampMs.compareTo(b.timestampMs));
 
     for (final loc in sorted) {
+      if (isRecording) {
+        final receivedAt = DateTime.now();
+        _writes = _writes.then(
+          (_) => _recordLocation(loc, receivedAt: receivedAt),
+        );
+      }
       _locationUpdateController.add(loc);
     }
 
@@ -192,8 +215,8 @@ class GeoLocatorService implements ILocationService {
     }
   }
 
-  void dispose() {
-    stopLocationUpdates();
-    _locationUpdateController.close();
+  Future<void> dispose() async {
+    await stopLocationUpdates();
+    await _locationUpdateController.close();
   }
 }

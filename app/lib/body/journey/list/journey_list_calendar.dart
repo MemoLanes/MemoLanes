@@ -20,6 +20,7 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 class JourneyListCalendar extends StatefulWidget {
   final JourneyListController controller;
   final SimpleDate firstDate;
+  final Key? selectedDayKey;
 
   /// Let a scrolling header expand for localized text and large text sizes.
   final bool fitLabels;
@@ -28,6 +29,7 @@ class JourneyListCalendar extends StatefulWidget {
     super.key,
     required this.controller,
     required this.firstDate,
+    this.selectedDayKey,
     this.fitLabels = false,
   });
 
@@ -217,6 +219,7 @@ class _JourneyListCalendarState extends State<JourneyListCalendar> {
               return null;
             }
             return Container(
+              key: isSelected == true ? widget.selectedDayKey : null,
               decoration: isSelected == true
                   ? BoxDecoration(
                       color: context.appColors.primaryGreen,

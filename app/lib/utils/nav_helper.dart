@@ -4,6 +4,8 @@ import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/src/rust/api/api.dart' as api;
+import 'package:permission_handler/permission_handler.dart';
 
 /// Root [Navigator] key shared across the app (dialogs, permission flow, share handler).
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -32,44 +34,91 @@ Future<T?> navigatorPush<T>(
 
 // --- Permission sheet (needs [navigatorKey], kept out of [PermissionService]) ---
 
-/// First launch only: if any permission is still needed and the sheet was never shown,
-/// show it once and persist in MMKV.
+bool _startupPermissionSheetInProgress = false;
+
+/// Existing iOS users can complete the motion upgrade during an ongoing journey.
 Future<void> tryShowPermissionSheetIfFirstTime() async {
+  if (_startupPermissionSheetInProgress) return;
+  _startupPermissionSheetInProgress = true;
   try {
-    log.info('[PermissionFlow] first-launch permission sheet check started');
-    final sheetShown = MMKVUtil.getBool(
-      MMKVKey.permissionSheetShown,
-      defaultValue: false,
+    log.info(
+      '[PermissionFlow] startup permission sheet check started '
+      'lifecycle=${WidgetsBinding.instance.lifecycleState}',
     );
-    if (sheetShown) {
+    final permissions = PermissionService();
+    if (permissions.isStartupSheetCompleted) {
       log.info(
-        '[PermissionFlow] skip first-launch permission sheet: already shown',
+        '[PermissionFlow] skip startup permission sheet: already completed',
       );
       return;
     }
 
-    final needAny = await PermissionService().needAnyPermission();
-    if (!needAny) {
-      MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+    bool isInBackground() {
+      final state = WidgetsBinding.instance.lifecycleState;
+      // iOS cold launches and background shortcuts can both start inactive.
+      // A sheet created by a shortcut is visible when the user opens the app.
+      return permissions.supportsMotionPermission &&
+          state != AppLifecycleState.resumed &&
+          state != AppLifecycleState.inactive;
+    }
+
+    if (isInBackground()) return;
+
+    final isMotionUpgrade =
+        permissions.supportsMotionPermission &&
+        permissions.startupSheetCompletedVersion == 1;
+    if (!isMotionUpgrade &&
+        (MMKVUtil.getBool(MMKVKey.isRecording) ||
+            await api.hasOngoingJourney())) {
       log.info(
-        '[PermissionFlow] skip first-launch permission sheet: no permission needed',
+        '[PermissionFlow] defer startup permission sheet: ongoing journey',
       );
       return;
     }
 
-    final context = navigatorKey.currentState?.context;
-    if (context == null || !context.mounted) {
-      log.warning(
-        '[PermissionFlow] cannot show first-launch permission sheet: context unavailable',
-      );
-      return;
+    // TODO: Show Always location as a separate permission item in the sheet.
+    if (isMotionUpgrade &&
+        await Permission.location.isGranted &&
+        !await Permission.locationAlways.isGranted) {
+      final result = await Permission.locationAlways.request();
+      log.info('[PermissionFlow] v2 Always location request result=$result');
+      if (isInBackground()) return;
     }
 
-    log.info('[PermissionFlow] showing first-launch permission sheet');
-    await showPermissionRequestSheet(context);
-    MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+    final needAny =
+        (isMotionUpgrade && !await Permission.sensors.isGranted) ||
+        await permissions.needAnyPermission();
+    if (isInBackground()) return;
+    if (needAny) {
+      final context = navigatorKey.currentState?.context;
+      if (context == null || !context.mounted) {
+        log.warning(
+          '[PermissionFlow] cannot show startup permission sheet: context unavailable',
+        );
+        return;
+      }
+
+      log.info('[PermissionFlow] showing startup permission sheet');
+      await showPermissionRequestSheet(context);
+    } else {
+      log.info(
+        '[PermissionFlow] skip startup permission sheet: no permission needed',
+      );
+    }
+
+    if (permissions.supportsMotionPermission) {
+      final hasMotion = await Permission.sensors.isGranted;
+      if (isInBackground()) return;
+      if (!hasMotion &&
+          !MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false)) {
+        throw StateError('Could not save disabled smart power saving');
+      }
+    }
+    permissions.markStartupSheetCompleted();
   } catch (e, s) {
     log.error("[NavHelper] tryShowPermissionSheetIfFirstTime $e", s);
+  } finally {
+    _startupPermissionSheetInProgress = false;
   }
 }
 

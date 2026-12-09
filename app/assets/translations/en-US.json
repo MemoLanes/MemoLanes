@@ -1,4 +1,54 @@
 {
+  "onboarding": {
+    "title": "Getting started",
+    "skip": "Skip",
+    "previous": "Back",
+    "next": "Next",
+    "finish": "Done",
+    "progress": "{page} · {current} / {total}",
+    "waiting": "Loading this screen. You can continue or skip the tour.",
+    "tabs": {
+      "0": "Record",
+      "1": "Time Machine",
+      "2": "Journeys",
+      "3": "Achievements",
+      "4": "Settings"
+    },
+    "recording": {
+      "title": "Start a journey",
+      "body": "Tap “Start new journey” to start recording. The app continuously records your route and automatically saves it in segments. You can also pause or resume at any time, or tap the stop button to end your journey manually.",
+      "rec_hint": "REC appears in the upper left while recording. It disappears when you pause or finish."
+    },
+    "map_controls": {
+      "title": "Map tools",
+      "body": "Arrow: show your location and follow it on the map.\n\nACC: check GPS accuracy; smaller numbers are better.\n\nLayers: show your current journey, ground tracks, or flights, together or separately."
+    },
+    "map_screenshot": {
+      "title": "Map screenshots",
+      "body": "Tap the map once to enter screenshot mode, then tap the camera button to take a screenshot."
+    },
+    "time_range": {
+      "title": "Select a time to revisit your journeys",
+      "body": "Tap the button on the left to switch selection modes. On the right, drag along the timeline to select a time or choose a date range on the calendar."
+    },
+    "journeys": {
+      "title": "Select a journey date",
+      "body": "Select a date to see that day's journeys."
+    },
+    "journey_record": {
+      "title": "Select a journey",
+      "body": "Tap a journey to view its route and details, edit notes, or draw and erase tracks. Save your changes when finished.",
+      "example": "Example journey · For this tour only"
+    },
+    "achievements": {
+      "title": "Achievements",
+      "body": "The Achievements screen shows your explored area and visited countries and regions."
+    },
+    "settings": {
+      "title": "Settings",
+      "body": "In Settings, you can adjust recording settings, change maps and appearance, and manage journey data. We recommend backing up your data regularly using Data → Export All Data.\nYou can revisit this guide under About MemoLanes → Getting started."
+    }
+  },
   "screenshot": {
     "logo_topRight": "Top right",
     "logo_bottomRight": "Bottom right",
@@ -38,12 +88,17 @@
     }
   },
   "permission_sheet": {
+    "setting_title": "Permissions",
     "title": "Authorize for the full experience",
     "enable_all": "Enable All",
     "allow": "Allow",
     "skip": "Skip",
+    "close": "Close",
     "location_title": "Location",
     "location_desc": "For map display and journey recording",
+    "motion_title": "Motion & Fitness",
+    "motion_permission_reason": "Used to detect movement and stops while recording.",
+    "motion_denied_power_saving_off": "MemoLanes doesn’t have Motion & Fitness access, so Smart Power Saving is unavailable. You can still record journeys, but recording may use more battery. You can turn on Smart Power Saving later in Settings → Journey & Recording.",
     "battery_title": "Battery optimization",
     "battery_desc": "Reduces system background limits on the app for more stable journey recording",
     "notification_title": "Notifications",
@@ -60,7 +115,8 @@
     "android_foreground_notification_text": "MemoLanes will continue to record in the background",
     "location_backend": {
       "title": "Location Service",
-      "native": "Native"
+      "native": "Native",
+      "switch_failed": "Could not switch location services. Please try again."
     }
   },
   "common": {
@@ -370,7 +426,37 @@
       "rebuild_cache": "Rebuild Cache",
       "reset_local_prefs": "Reset Preferences",
       "reset_local_prefs_message": "This will reset all preferences and immediately shut down the app. Journey data will not be deleted.",
-      "render_diagnostics": "Render Diagnostics"
+      "render_diagnostics": "Render Diagnostics",
+      "debug": {
+        "title": "Debug",
+        "motion": {
+          "title": "Motion Detection Debugging",
+          "motion_state": "Tracelet Motion State",
+          "moving": "Moving",
+          "stationary": "Stationary",
+          "idle": "Not recording",
+          "idle_hint": "Start recording a journey with Tracelet to see its motion state.",
+          "latest_callback_details": "Location callback #{count}\nSource (Tracelet): {source}\nFix time {fixTime} · Fix interval {fixInterval}\nReceived {receivedTime} · Callback interval {callbackInterval}\nFix age {age} · Speed {speed} · Horizontal accuracy {accuracy}",
+          "source_gps": "Satellite (GPS)",
+          "source_wifi": "Wi-Fi",
+          "source_cell": "Cellular",
+          "source_network": "Network",
+          "source_unknown": "Unknown",
+          "ios_source_estimate": "On iOS, Tracelet infers the source from horizontal accuracy.",
+          "mock_fix": "Simulated location",
+          "reduced_accuracy_fix": "Approximate location",
+          "start_capture": "Start Capture",
+          "stop_capture": "Stop Capture",
+          "capturing": "Capture is active. You can leave this page while testing.",
+          "capture_hint": "Start capture before your test, then stop it to export the log. Logs exclude coordinates.",
+          "recent_events": "Recent Events",
+          "saved_logs": "Saved Logs",
+          "no_logs": "No saved logs yet.",
+          "logs_unavailable": "Could not read saved logs.",
+          "action_failed": "Could not complete the diagnostic action.",
+          "write_failed": "Writing the log failed. Stop capture to export the entries already saved."
+        }
+      }
     },
     "appearance": {
       "title": "Appearance",
@@ -438,7 +524,8 @@
     "title": "Settings",
     "categories": {
       "journey_recording": {
-        "title": "Journey & Recording"
+        "title": "Journey & Recording",
+        "smart_power_saving": "Smart Power Saving"
       },
       "map": {
         "title": "Map Settings"
@@ -457,7 +544,7 @@
       }
     },
     "groups": {
-      "recording_data": "Recording Data",
+      "recording_settings": "Recording Settings",
       "recording_protection": "Recording Protection",
       "usage_settings": "Usage Settings",
       "data_system": "Data & System",

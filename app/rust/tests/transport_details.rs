@@ -50,7 +50,7 @@ fn encode(header: JourneyHeader) -> Cursor<Vec<u8>> {
     let data = JourneyData::Vector(JourneyVector {
         track_segments: vec![],
     });
-    archive::export_single_journey_as_mldx(header, data, None, &mut output, false).unwrap();
+    archive::export_single_journey_as_mldx(header, data, None, &mut output, false, None).unwrap();
     output.set_position(0);
     output
 }
