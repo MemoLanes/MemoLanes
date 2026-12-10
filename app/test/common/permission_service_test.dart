@@ -95,14 +95,20 @@ void main() {
           return PermissionStatus.granted.index;
         case 'requestPermissions':
           final permissions = (call.arguments as List).cast<int>();
-          final motionPermission =
-              defaultTargetPlatform == TargetPlatform.android
-              ? Permission.activityRecognition
-              : Permission.sensors;
+          if (permissions.single == Permission.locationAlways.value) {
+            return {
+              Permission.locationAlways.value: PermissionStatus.granted.index,
+            };
+          }
+          final motionPermission = service.motionPermission;
           expectSync(permissions, [motionPermission.value]);
           requested.addAll(permissions);
-          motion = motionResult;
-          return {motionPermission.value: motion.index};
+          motion =
+              motionPermission == Permission.activityRecognition &&
+                  motionResult.isPermanentlyDenied
+              ? PermissionStatus.denied
+              : motionResult;
+          return {motionPermission.value: motionResult.index};
         default:
           throw UnsupportedError('Unexpected permission call: ${call.method}');
       }
@@ -139,21 +145,18 @@ void main() {
         messenger.setMockMethodCallHandler(permissionChannel, (call) async {
           switch (call.method) {
             case 'checkPermissionStatus':
-              if (call.arguments == Permission.location.value) {
-                return location.index;
-              }
-              expect(call.arguments, Permission.locationAlways.value);
-              return always.index;
+              expect(call.arguments, Permission.location.value);
+              return location.index;
             case 'requestPermissions':
               final permissions = (call.arguments as List).cast<int>();
-              final permission = expectedRequests[requested.length];
-              expect(permissions, [permission]);
+              final permission = permissions.single;
               requested.add(permission);
               if (permission == Permission.location.value) {
                 location = PermissionStatus.granted;
                 return {permission: location.index};
               }
-              return {permission: PermissionStatus.denied.index};
+              expect(permission, Permission.locationAlways.value);
+              return {permission: always.index};
             default:
               throw UnsupportedError(
                 'Unexpected permission call: ${call.method}',
@@ -169,7 +172,7 @@ void main() {
         always = PermissionStatus.granted;
         requested.clear();
         expect(await service.runLocationRequest(), isEmpty);
-        expect(requested, isEmpty);
+        expect(requested, [Permission.locationAlways.value]);
       },
     );
   }
@@ -311,6 +314,27 @@ void main() {
     },
   );
 
+  test('startup prompts preserve motion restrictions and provisional notifications', () async {
+    for (final status in [
+      PermissionStatus.granted,
+      PermissionStatus.denied,
+      PermissionStatus.permanentlyDenied,
+      PermissionStatus.restricted,
+    ]) {
+      motion = status;
+      MMKVUtil.putBool(MMKVKey.requestedMotion, false);
+      expect(await service.needAnyPermission(), status.isDenied);
+      MMKVUtil.putBool(MMKVKey.requestedMotion, true);
+      expect(await service.needAnyPermission(), isFalse);
+    }
+
+    motion = PermissionStatus.granted;
+    notification = PermissionStatus.provisional;
+    expect(await service.needAnyPermission(), isTrue);
+    MMKVUtil.putBool(MMKVKey.requestedNotification, true);
+    expect(await service.needAnyPermission(), isFalse);
+  });
+
   test(
     'Android activity recognition is optional and retries to settings',
     () async {
@@ -330,8 +354,6 @@ void main() {
       expect(await service.checkLocationPermission(), isTrue);
       expect(await service.needAnyPermission(), isFalse);
 
-      // On Android, checkPermissionStatus still reports denied after "Don't ask again".
-      motion = PermissionStatus.denied;
       final second = await service.runMotionRequest();
       expect(
         second.single.messageTrKey,

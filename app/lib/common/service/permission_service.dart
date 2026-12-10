@@ -84,13 +84,6 @@ class PermissionService {
     }
   }
 
-  bool _isPermanentlyDeniedFromStatus(PermissionStatus status) {
-    // Android status cannot distinguish permanent denial from "Ask every time".
-    // Only request() results can report permanent denial there.
-    return defaultTargetPlatform != TargetPlatform.android &&
-        status.isPermanentlyDenied;
-  }
-
   Future<void> logPermissionState(String event) async {
     try {
       final locationServiceEnabled =
@@ -165,13 +158,10 @@ class PermissionService {
     final notificationStatus = await Permission.notification.status;
     final motionStatus = await motionPermission.status;
     final notificationGranted = notificationStatus.isGranted;
-    final locationPermanentlyDenied = _isPermanentlyDeniedFromStatus(locStatus);
-    final notificationPermanentlyDenied = _isPermanentlyDeniedFromStatus(
-      notificationStatus,
-    );
-    final motionPermanentlyDenied = _isPermanentlyDeniedFromStatus(
-      motionStatus,
-    );
+    final locationPermanentlyDenied = locStatus.isPermanentlyDenied;
+    final notificationPermanentlyDenied =
+        notificationStatus.isPermanentlyDenied;
+    final motionPermanentlyDenied = motionStatus.isPermanentlyDenied;
     final locationRequested = MMKVUtil.getBool(
       MMKVKey.requestedLocation,
       defaultValue: false,
@@ -232,17 +222,11 @@ class PermissionService {
     final notificationStatus = await Permission.notification.status;
     if (!notificationStatus.isGranted &&
         !MMKVUtil.getBool(MMKVKey.requestedNotification, defaultValue: false) &&
-        !_isPermanentlyDeniedFromStatus(notificationStatus)) {
+        !notificationStatus.isPermanentlyDenied) {
       return true;
     }
     final motionStatus = await motionPermission.status;
-    if (!motionStatus.isGranted &&
-        !MMKVUtil.getBool(MMKVKey.requestedMotion) &&
-        !_isPermanentlyDeniedFromStatus(motionStatus) &&
-        !motionStatus.isRestricted) {
-      return true;
-    }
-    return false;
+    return motionStatus.isDenied && !MMKVUtil.getBool(MMKVKey.requestedMotion);
   }
 
   Future<bool> checkLocationPermission() async {
@@ -274,7 +258,7 @@ class PermissionService {
 
     var status = await Permission.location.status;
 
-    if (_isPermanentlyDeniedFromStatus(status)) {
+    if (status.isPermanentlyDenied) {
       MMKVUtil.putBool(MMKVKey.requestedLocation, true);
       log.info(
         '[PermissionService] runLocationRequest open app settings: '
@@ -312,8 +296,6 @@ class PermissionService {
         ];
       }
     }
-
-    if (await Permission.locationAlways.isGranted) return const [];
 
     // The permission library handles each platform's upgrade UI. Keep ordinary
     // location sufficient even if the user declines Always access.
@@ -358,7 +340,7 @@ class PermissionService {
       return const [];
     }
 
-    if (_isPermanentlyDeniedFromStatus(status)) {
+    if (status.isPermanentlyDenied) {
       MMKVUtil.putBool(MMKVKey.requestedNotification, true);
       log.info(
         '[PermissionService] runNotificationRequest open app settings: '
@@ -409,7 +391,7 @@ class PermissionService {
     if (!MMKVUtil.putBool(MMKVKey.requestedMotion, true)) {
       throw StateError('Could not save the motion permission request state');
     }
-    var openAppSettings = _isPermanentlyDeniedFromStatus(status);
+    var openAppSettings = status.isPermanentlyDenied;
     if (openAppSettings) {
       log.info(
         '[PermissionService] runMotionRequest open app settings: status=$status',
