@@ -229,10 +229,14 @@ export class FlutterBridgeEditor {
       )
         return;
 
-      const originalEvent = (e as any).originalEvent as any;
+      const originalEvent = e.originalEvent;
       if (this.isMultiTouch(originalEvent)) {
         this.clearSelectionOverlay();
         return;
+      }
+      if (e.type === "touchend") {
+        // Prevent a synthetic dblclick from zooming the map.
+        originalEvent.preventDefault();
       }
 
       const startLngLat = this.startLngLat;
