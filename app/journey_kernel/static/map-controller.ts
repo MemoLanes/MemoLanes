@@ -38,7 +38,6 @@ import type { JourneyLayer } from "./layers/journey-layer-interface";
 import { MAX_MAP_ZOOM } from "./layer-config";
 import { waitForRenderedFrame } from "./display-ready";
 import { captureMapScreenshot } from "./map-screenshot";
-import { configureMapTouchGestures } from "./map-touch-gestures";
 import {
   PLACEHOLDER_STYLE_METADATA_KEY,
   StyleLoadRetry,
@@ -72,6 +71,7 @@ export interface MapControllerConfig {
   /** Container element ID for the map */
   containerId: string;
   attributionLabel?: string;
+  zoomInOnTapDragUp?: boolean;
   /** ReactiveParams instance with validated parameters */
   params: ReactiveParams;
   /**
@@ -176,7 +176,19 @@ export class MapController {
     // Disable rotation controls
     this.map.dragRotate.disable();
     this.map.touchZoomRotate.disableRotation();
-    configureMapTouchGestures(this.map);
+
+    if (config.zoomInOnTapDragUp) {
+      // MapLibre's public zoom rate also affects pinch zoom.
+      const tapDragZoom = this.map.touchZoomRotate._tapDragZoom;
+      if (typeof tapDragZoom?.setZoomRate === "function") {
+        tapDragZoom.setZoomRate(-1);
+      } else {
+        console.warn(
+          "[MapController] MapLibre tap-and-drag zoom rate is unavailable",
+        );
+      }
+    }
+
     this.map.on("move", () => this.updatePolarProjectionMode());
     this.map.on("moveend", () => {
       this.polarCameraTargetLatitude = null;

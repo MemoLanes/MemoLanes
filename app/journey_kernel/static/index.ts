@@ -100,6 +100,7 @@ async function trySetup(): Promise<void> {
       params,
       DisableAutoRefresh: isEditor,
       attributionLabel: window.EXTERNAL_PARAMS.attribution_label,
+      zoomInOnTapDragUp: window.EXTERNAL_PARAMS.zoom_in_on_tap_drag_up === true,
     });
   } catch (error) {
     if (!(error instanceof GPUInitializationError)) throw error;
