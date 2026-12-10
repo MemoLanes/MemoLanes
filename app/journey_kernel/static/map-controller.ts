@@ -71,6 +71,7 @@ export interface MapControllerConfig {
   /** Container element ID for the map */
   containerId: string;
   attributionLabel?: string;
+  zoomInOnTapDragUp?: boolean;
   /** ReactiveParams instance with validated parameters */
   params: ReactiveParams;
   /**
@@ -175,6 +176,19 @@ export class MapController {
     // Disable rotation controls
     this.map.dragRotate.disable();
     this.map.touchZoomRotate.disableRotation();
+
+    if (config.zoomInOnTapDragUp) {
+      // MapLibre's public zoom rate also affects pinch zoom.
+      const tapDragZoom = this.map.touchZoomRotate._tapDragZoom;
+      if (typeof tapDragZoom?.setZoomRate === "function") {
+        tapDragZoom.setZoomRate(-1);
+      } else {
+        console.warn(
+          "[MapController] MapLibre tap-and-drag zoom rate is unavailable",
+        );
+      }
+    }
+
     this.map.on("move", () => this.updatePolarProjectionMode());
     this.map.on("moveend", () => {
       this.polarCameraTargetLatitude = null;

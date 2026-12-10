@@ -2,8 +2,9 @@ import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/settings/render_diagnostics.dart';
+import 'package:memolanes/body/settings/debug/debug_settings_page.dart';
 import 'package:memolanes/body/settings/settings_section.dart';
+import 'package:memolanes/body/settings/location_service_settings.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/capsule_style_app_bar.dart';
 import 'package:memolanes/common/component/common_export.dart';
@@ -48,22 +49,14 @@ class AdvancedSettingsPage extends StatelessWidget {
                   }
                 },
               ),
+              locationBackendSettingsTile(context, gpsManager),
               SettingsTile(
-                label: context.tr('location_service.location_backend.title'),
-                position: LabelTilePosition.middle,
-                trailing: LabelTileContent(
-                  content: gpsManager.locationBackend.displayName(context),
-                ),
-              ),
-              SettingsTile(
-                label: context.tr(
-                  'general.advanced_settings.render_diagnostics',
-                ),
+                label: context.tr('general.advanced_settings.debug.title'),
                 position: LabelTilePosition.bottom,
                 bottom: false,
                 trailing: const LabelTileContent(showArrow: true),
                 onTap: () =>
-                    navigatorPush(context, page: const RenderDiagnosticsPage()),
+                    navigatorPush(context, page: const DebugSettingsPage()),
               ),
             ],
           ),

@@ -43,21 +43,14 @@ fn recording_boundaries_follow_sample_time() {
     drop(db);
     api::init(folder.into(), folder.into(), folder.into(), folder.into()).unwrap();
     let finalizes_previous = |fix: ExtendedRawGPSPoint| {
-        let p = fix.raw_gps_point;
-        api::on_location_update(
-            p.point,
-            p.timestamp_ms.unwrap(),
-            fix.received_timestamp_ms,
-            p.accuracy,
-            p.altitude,
-            p.speed,
-        )
-        .unwrap()
-        .previous_journey_finalized
+        api::on_location_update(fix)
+            .unwrap()
+            .previous_journey_finalized
     };
 
     assert!(api::has_ongoing_journey().unwrap());
     assert!(!finalizes_previous(sample(-5, true)));
+    assert!(!finalizes_previous(sample(-1, true)));
     let (_, restored_tail) = MainDb::open(folder)
         .unwrap()
         .with_txn(|txn| txn.get_ongoing_journey_timestamp_range())
@@ -65,6 +58,17 @@ fn recording_boundaries_follow_sample_time() {
         .unwrap();
     assert_eq!(restored_tail, start - Duration::minutes(1));
     assert!(!finalizes_previous(sample(0, false)));
+    let track = MainDb::open(folder)
+        .unwrap()
+        .with_txn(|txn| txn.get_ongoing_journey(None))
+        .unwrap()
+        .unwrap();
+    let lengths: Vec<_> = track
+        .track_segments
+        .iter()
+        .map(|s| s.track_points.len())
+        .collect();
+    assert_eq!(lengths, [2, 1]);
     assert!(finalizes_previous(sample(2, false)));
     assert!(api::try_auto_finalize_journey().unwrap());
     assert!(!api::has_ongoing_journey().unwrap());
