@@ -547,6 +547,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       'fit_padding_bottom': boundsPadding.bottom,
       'fit_padding_left': boundsPadding.left,
       'editor': widget.isEditor,
+      'zoom_in_on_tap_drag_up': Platform.isIOS,
     };
     await controller.evaluateJavascript(
       source:
