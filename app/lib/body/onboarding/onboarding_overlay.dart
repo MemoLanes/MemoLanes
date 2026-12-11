@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/common/component/app_dialog_transition.dart';
 import 'package:memolanes/common/component/rec_indicator.dart';
 import 'package:memolanes/common/layout_geometry.dart' as geometry_helpers;
 import 'package:memolanes/body/onboarding/onboarding_controller.dart';
@@ -19,9 +20,14 @@ const _minCardHeight = 144.0;
 
 /// A transparent, input-blocking layer above the preview controls and map.
 class OnboardingOverlay extends StatefulWidget {
-  const OnboardingOverlay({super.key, required this.controller});
+  const OnboardingOverlay({
+    super.key,
+    required this.controller,
+    required this.animation,
+  });
 
   final OnboardingController controller;
+  final Animation<double> animation;
 
   @override
   State<OnboardingOverlay> createState() => _OnboardingOverlayState();
@@ -88,42 +94,57 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
             skipRegion: layout.regionFor(layout.safeBounds.topLeft),
           );
 
+          final disableAnimations = MediaQuery.disableAnimationsOf(context);
+          final card = _CoachCard(
+            key: ValueKey(controller.index),
+            controller: controller,
+            targetReady: target != null,
+          );
+          final content = CustomPaint(
+            painter: _SpotlightPainter(placement),
+            child: CustomMultiChildLayout(
+              delegate: _CoachLayout(
+                placement,
+                allowCompactPlacement:
+                    controller.step == OnboardingStep.journeys,
+              ),
+              children: [
+                LayoutId(
+                  id: 'skip',
+                  child: AppButton(
+                    key: const ValueKey('onboarding-skip'),
+                    label: context.tr('onboarding.skip'),
+                    variant: AppButtonVariant.secondary,
+                    borderRadius: 24,
+                    fontSize: 13,
+                    labelMaxLines: 2,
+                    onPressed: controller.finish,
+                  ),
+                ),
+                LayoutId(
+                  id: 'card',
+                  child: disableAnimations
+                      ? card
+                      : ScaleTransition(
+                          scale: AppDialogTransition.scaleFor(widget.animation),
+                          child: card,
+                        ),
+                ),
+              ],
+            ),
+          );
           return BlockSemantics(
             child: PointerInterceptor(
               child: Listener(
                 behavior: HitTestBehavior.opaque,
-                child: CustomPaint(
-                  painter: _SpotlightPainter(placement),
-                  child: CustomMultiChildLayout(
-                    delegate: _CoachLayout(
-                      placement,
-                      allowCompactPlacement:
-                          controller.step == OnboardingStep.journeys,
-                    ),
-                    children: [
-                      LayoutId(
-                        id: 'skip',
-                        child: AppButton(
-                          key: const ValueKey('onboarding-skip'),
-                          label: context.tr('onboarding.skip'),
-                          variant: AppButtonVariant.secondary,
-                          borderRadius: 24,
-                          fontSize: 13,
-                          labelMaxLines: 2,
-                          onPressed: controller.finish,
+                child: disableAnimations
+                    ? content
+                    : FadeTransition(
+                        opacity: AppDialogTransition.opacityFor(
+                          widget.animation,
                         ),
+                        child: content,
                       ),
-                      LayoutId(
-                        id: 'card',
-                        child: _CoachCard(
-                          key: ValueKey(controller.index),
-                          controller: controller,
-                          targetReady: target != null,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ),
           );

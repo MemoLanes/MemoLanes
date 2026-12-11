@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/liquid_glass_surface.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_modal_region.dart';
+import 'package:memolanes/common/component/app_dialog_transition.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
@@ -222,6 +223,7 @@ Future<T?> showAppDialog<T>(
             borderRadius: BorderRadius.all(Radius.circular(28)),
           ),
       surfaceBuilder,
+      disableAnimations: MediaQuery.disableAnimationsOf(context),
     ),
     pageListBuilder: (_) => [
       SliverWoltModalSheetPage(
@@ -248,10 +250,21 @@ Future<T?> showAppDialog<T>(
   );
 }
 
-/// Product dimensions; route, keyboard and transition behavior belong to Wolt.
+/// Wolt owns the route and keyboard constraints; animate only the card surface.
 class _AppDialogType extends WoltDialogType {
-  const _AppDialogType(ShapeBorder shape, this.surfaceBuilder)
-    : super(shapeBorder: shape);
+  const _AppDialogType(
+    ShapeBorder shape,
+    this.surfaceBuilder, {
+    required bool disableAnimations,
+  }) : super(
+         shapeBorder: shape,
+         transitionDuration: disableAnimations
+             ? Duration.zero
+             : AppDialogTransition.enterDuration,
+         reverseTransitionDuration: disableAnimations
+             ? Duration.zero
+             : AppDialogTransition.exitDuration,
+       );
 
   final Widget Function(Widget)? surfaceBuilder;
 
@@ -260,9 +273,20 @@ class _AppDialogType extends WoltDialogType {
       AppLayout.dialogConstraints(availableSize);
 
   @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
+
+  @override
   Widget decoratePageContent(
     BuildContext context,
     Widget child,
     bool useSafeArea,
-  ) => surfaceBuilder?.call(child) ?? AppDialogSurface(child: child);
+  ) => AppDialogTransition(
+    animation: ModalRoute.of(context)!.animation!,
+    child: surfaceBuilder?.call(child) ?? AppDialogSurface(child: child),
+  );
 }
