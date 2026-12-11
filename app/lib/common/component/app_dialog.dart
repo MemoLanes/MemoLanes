@@ -223,7 +223,7 @@ Future<T?> showAppDialog<T>(
             borderRadius: BorderRadius.all(Radius.circular(28)),
           ),
       surfaceBuilder,
-      disableAnimations: MediaQuery.disableAnimationsOf(context),
+      disableAnimations: AppDialogTransition.animationsDisabled(context),
     ),
     pageListBuilder: (_) => [
       SliverWoltModalSheetPage(

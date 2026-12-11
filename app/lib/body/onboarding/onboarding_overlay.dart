@@ -20,14 +20,9 @@ const _minCardHeight = 144.0;
 
 /// A transparent, input-blocking layer above the preview controls and map.
 class OnboardingOverlay extends StatefulWidget {
-  const OnboardingOverlay({
-    super.key,
-    required this.controller,
-    required this.animation,
-  });
+  const OnboardingOverlay({super.key, required this.controller});
 
   final OnboardingController controller;
-  final Animation<double> animation;
 
   @override
   State<OnboardingOverlay> createState() => _OnboardingOverlayState();
@@ -94,12 +89,6 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
             skipRegion: layout.regionFor(layout.safeBounds.topLeft),
           );
 
-          final disableAnimations = MediaQuery.disableAnimationsOf(context);
-          final card = _CoachCard(
-            key: ValueKey(controller.index),
-            controller: controller,
-            targetReady: target != null,
-          );
           final content = CustomPaint(
             painter: _SpotlightPainter(placement),
             child: CustomMultiChildLayout(
@@ -123,29 +112,25 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
                 ),
                 LayoutId(
                   id: 'card',
-                  child: disableAnimations
-                      ? card
-                      : ScaleTransition(
-                          scale: AppDialogTransition.scaleFor(widget.animation),
-                          child: card,
-                        ),
+                  child: ScaleTransition(
+                    scale: AppDialogTransition.animationsDisabled(context)
+                        ? kAlwaysCompleteAnimation
+                        : AppDialogTransition.scaleFor(
+                            ModalRoute.of(context)!.animation!,
+                          ),
+                    child: _CoachCard(
+                      key: ValueKey(controller.index),
+                      controller: controller,
+                      targetReady: target != null,
+                    ),
+                  ),
                 ),
               ],
             ),
           );
           return BlockSemantics(
             child: PointerInterceptor(
-              child: Listener(
-                behavior: HitTestBehavior.opaque,
-                child: disableAnimations
-                    ? content
-                    : FadeTransition(
-                        opacity: AppDialogTransition.opacityFor(
-                          widget.animation,
-                        ),
-                        child: content,
-                      ),
-              ),
+              child: Listener(behavior: HitTestBehavior.opaque, child: content),
             ),
           );
         },

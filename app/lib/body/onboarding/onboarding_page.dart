@@ -64,7 +64,7 @@ class OnboardingPage extends StatefulWidget {
       return false;
     }
     final navigator = Navigator.of(context, rootNavigator: true);
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final disableAnimations = AppDialogTransition.animationsDisabled(context);
     final route = PageRouteBuilder<bool>(
       fullscreenDialog: true,
       transitionDuration: disableAnimations
@@ -74,6 +74,12 @@ class OnboardingPage extends StatefulWidget {
           ? Duration.zero
           : AppDialogTransition.exitDuration,
       pageBuilder: (_, _, _) => this,
+      transitionsBuilder: (context, animation, _, child) => FadeTransition(
+        opacity: AppDialogTransition.animationsDisabled(context)
+            ? kAlwaysCompleteAnimation
+            : animation,
+        child: child,
+      ),
     );
     final result = navigator.push(route);
     void interrupt() {
@@ -92,8 +98,7 @@ class OnboardingPage extends StatefulWidget {
   State<OnboardingPage> createState() => _OnboardingPageState();
 }
 
-class _OnboardingPageState extends State<OnboardingPage>
-    with SingleTickerProviderStateMixin {
+class _OnboardingPageState extends State<OnboardingPage> {
   final _recordingKey = GlobalKey();
   final _mapControlsKey = GlobalKey();
   final _screenshotKey = GlobalKey();
@@ -103,45 +108,7 @@ class _OnboardingPageState extends State<OnboardingPage>
   final _journeyScroll = ScrollController();
   late final _guide = OnboardingController(finish: _finish);
   late final _sampleDate = widget.sampleDate ?? SimpleDate.today();
-  late final _overlayAnimation = AnimationController(
-    vsync: this,
-    duration: AppDialogTransition.enterDuration,
-    reverseDuration: AppDialogTransition.exitDuration,
-  );
-  Animation<double>? _routeAnimation;
   bool _scrollScheduled = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // Start the overlay after the page's first Flutter layout.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _routeAnimation!.status == AnimationStatus.reverse) {
-        return;
-      }
-      _overlayAnimation.forward();
-    });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final routeAnimation = ModalRoute.of(context)!.animation!;
-    if (_routeAnimation != routeAnimation) {
-      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
-      _routeAnimation = routeAnimation;
-      routeAnimation.addStatusListener(_onRouteAnimationStatus);
-    }
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _overlayAnimation.value = routeAnimation.status == AnimationStatus.reverse
-          ? 0
-          : 1;
-    }
-  }
-
-  void _onRouteAnimationStatus(AnimationStatus status) {
-    if (status == AnimationStatus.reverse) _overlayAnimation.reverse();
-  }
 
   void _finish() {
     if (ModalRoute.isCurrentOf(context) == true) {
@@ -151,8 +118,6 @@ class _OnboardingPageState extends State<OnboardingPage>
 
   @override
   void dispose() {
-    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
-    _overlayAnimation.dispose();
     _guide.dispose();
     _journeyScroll.dispose();
     super.dispose();
@@ -298,10 +263,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                   ),
                 ),
               ),
-          foregroundOverlay: OnboardingOverlay(
-            controller: _guide,
-            animation: _overlayAnimation,
-          ),
+          foregroundOverlay: OnboardingOverlay(controller: _guide),
         );
       },
     ),

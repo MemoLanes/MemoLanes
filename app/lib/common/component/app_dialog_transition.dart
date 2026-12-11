@@ -13,21 +13,24 @@ class AppDialogTransition extends StatelessWidget {
   static final _curve = CurveTween(curve: Curves.easeOutCubic);
   static final _scale = Tween<double>(begin: 0.95, end: 1);
 
-  static Animation<double> opacityFor(Animation<double> animation) =>
-      animation.drive(_curve);
+  static bool animationsDisabled(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context) ||
+      MediaQuery.reduceMotionOf(context);
 
   static Animation<double> scaleFor(Animation<double> animation) =>
-      opacityFor(animation).drive(_scale);
+      animation.drive(_curve).drive(_scale);
 
   final Animation<double> animation;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return child;
+    final motion = animationsDisabled(context)
+        ? kAlwaysCompleteAnimation
+        : animation;
     return FadeTransition(
-      opacity: opacityFor(animation),
-      child: ScaleTransition(scale: scaleFor(animation), child: child),
+      opacity: motion.drive(_curve),
+      child: ScaleTransition(scale: scaleFor(motion), child: child),
     );
   }
 }
