@@ -3,7 +3,7 @@ import type { Map, MapMovementEvent } from "maplibre-gl";
 /** Observe intentional single taps without interfering with map gestures. */
 export function observeSingleMapTap(
   map: Pick<Map, "getCanvas" | "on" | "off">,
-  onTap: () => void,
+  prepareTap: (event: PointerEvent) => () => void,
 ): () => void {
   const canvas = map.getCanvas();
   const pointers = new Set<number>();
@@ -43,9 +43,10 @@ export function observeSingleMapTap(
       event.timeStamp - press.timeStamp <= 300
     ) {
       // MapLibre's TapRecognizer gives the second tap 500 ms.
+      const notify = prepareTap(event);
       pending = setTimeout(() => {
         pending = undefined;
-        onTap();
+        notify();
       }, 500);
     }
     pointers.delete(event.pointerId);

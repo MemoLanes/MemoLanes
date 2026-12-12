@@ -9,6 +9,7 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:memolanes/app_bootstrap.dart';
 import 'package:memolanes/body/achievement/achievement_body.dart'
     deferred as achievement;
+import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/map/map_body.dart';
 import 'package:memolanes/body/map/journey_flow_controller.dart';
 import 'package:memolanes/body/map/screenshot/system_screenshot_listener.dart';
@@ -25,6 +26,7 @@ import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/loading_manager.dart';
@@ -179,21 +181,20 @@ class _MyHomePageState extends State<MyHomePage> {
   bool _recordMapOnly = false;
   bool _hasMapAttribution = false;
   final _journeys = JourneyFlowController();
+  AchievementRegionExplorerController? _regions;
   DateTime? _lastExitPopAt;
   late final StreamSubscription<void> _screenshotSubscription;
 
   Future<void>? _achievementLib;
   Future<void>? _settingsLib;
 
-  /// Keeps MapBody's State stable so that switching among tabs 0, 1 and 2 does
-  /// not trigger parent rebuild and thus avoids MapBody/WebView being
-  /// recreated and the web page reloading.
+  /// All four map tabs retain the same WebView and camera.
   final GlobalKey<MapBodyState> _mapBodyKey = GlobalKey<MapBodyState>();
 
   @override
   void initState() {
     super.initState();
-    _journeys.addListener(_onJourneysChanged);
+    _journeys.addListener(_onOverlayChanged);
     _screenshotSubscription = listenForSystemScreenshots(() {
       if (_selectedIndex <= 2) {
         unawaited(_mapBodyKey.currentState?.takeScreenshot());
@@ -204,10 +205,10 @@ class _MyHomePageState extends State<MyHomePage> {
     });
   }
 
-  void _onJourneysChanged() => setState(() {});
+  void _onOverlayChanged() => setState(() {});
 
   void _onMapAttributionChanged(bool available) {
-    if (!mounted || _selectedIndex > 2 || _hasMapAttribution == available) {
+    if (!mounted || _selectedIndex > 3 || _hasMapAttribution == available) {
       return;
     }
     setState(() => _hasMapAttribution = available);
@@ -219,10 +220,17 @@ class _MyHomePageState extends State<MyHomePage> {
       return;
     }
     if (_selectedIndex == 2 && !_journeys.leave()) return;
+    _regions?.dispose();
+    _regions = index == 3
+        ? (AchievementRegionExplorerController(
+            worldviewManager: WorldviewManager.instance,
+            loadRoot: context.read<AchievementStatsStore>().loadCountryRows,
+          )..addListener(_onOverlayChanged))
+        : null;
     setState(() {
       _selectedIndex = index;
       _recordMapOnly = false;
-      if (index > 2) _hasMapAttribution = false;
+      if (index > 3) _hasMapAttribution = false;
     });
   }
 
@@ -237,7 +245,8 @@ class _MyHomePageState extends State<MyHomePage> {
   @override
   void dispose() {
     unawaited(_screenshotSubscription.cancel());
-    _journeys.removeListener(_onJourneysChanged);
+    _regions?.dispose();
+    _journeys.removeListener(_onOverlayChanged);
     _journeys.dispose();
     super.dispose();
   }
@@ -271,6 +280,7 @@ class _MyHomePageState extends State<MyHomePage> {
       return;
     }
     if (_journeys.requestBack() != JourneyBackResult.unhandled) return;
+    if (_regions?.requestBack() == true) return;
 
     if (_selectedIndex != 0) {
       _selectTab(0);
@@ -288,35 +298,47 @@ class _MyHomePageState extends State<MyHomePage> {
     SystemNavigator.pop();
   }
 
-  /// Tabs 0, 1 and 2 share one MapBody and only switch its overlay. This keeps
-  /// the current map position while moving between Record, Timeline and
-  /// Journeys. Tabs 3 and 4 are separate pages.
+  /// Keep the map mounted while the deferred Achievements UI loads.
   Widget _buildPageContent({
     required double topSafeArea,
     required double bottomSafeArea,
   }) {
     Widget child;
-    if (_selectedIndex <= 2) {
+    if (_selectedIndex <= 3) {
       child = AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.mapSystemOverlayStyle(Theme.of(context)),
         child: MapBody(
           key: _mapBodyKey,
           journeys: _journeys,
+          achievement: _regions == null
+              ? null
+              : (
+                  controller: _regions!,
+                  overlay: _buildDeferredBody(
+                    _achievementLib ??= achievement.loadLibrary(),
+                    () => achievement.AchievementBody(
+                      controller: _regions!,
+                      attribution: _hasMapAttribution
+                          ? _mapCopyrightButton()
+                          : null,
+                    ),
+                  ),
+                ),
           onMapAttributionChanged: _onMapAttributionChanged,
           recordMapOnly: _recordMapOnly,
           onRecordMapTap: _toggleRecordMapOnly,
           mode: switch (_selectedIndex) {
             0 => MapMode.normal,
             1 => MapMode.timeMachine,
-            _ => MapMode.journeys,
+            2 => MapMode.journeys,
+            _ => MapMode.achievements,
           },
         ),
       );
     } else {
-      child = KeyedSubtree(
-        key: ValueKey(_selectedIndex),
-        child: _buildDeferredTabBody(
-          _selectedIndex,
+      child = _buildDeferredBody(
+        _settingsLib ??= settings.loadLibrary(),
+        () => settings.SettingsBody(
           topSafeArea: topSafeArea,
           bottomSafeArea: bottomSafeArea,
         ),
@@ -327,30 +349,6 @@ class _MyHomePageState extends State<MyHomePage> {
     // Re-entering a map tab before that animation ends would temporarily put
     // the same GlobalKey in two subtrees and can crash in debug builds.
     return child;
-  }
-
-  Widget _buildDeferredTabBody(
-    int index, {
-    required double topSafeArea,
-    required double bottomSafeArea,
-  }) {
-    return switch (index) {
-      3 => _buildDeferredBody(
-        _achievementLib ??= achievement.loadLibrary(),
-        () => achievement.AchievementBody(
-          topSafeArea: topSafeArea,
-          bottomSafeArea: bottomSafeArea,
-        ),
-      ),
-      4 => _buildDeferredBody(
-        _settingsLib ??= settings.loadLibrary(),
-        () => settings.SettingsBody(
-          topSafeArea: topSafeArea,
-          bottomSafeArea: bottomSafeArea,
-        ),
-      ),
-      _ => throw RangeError('Invalid tab index: $index'),
-    };
   }
 
   @override
@@ -365,7 +363,7 @@ class _MyHomePageState extends State<MyHomePage> {
         bodyBuilder: _buildPageContent,
         navigationVisible: _journeys.appChromeVisible && !_recordMapOnly,
         animateNavigationVisibility: _selectedIndex == 0,
-        contentMode: _selectedIndex > 2
+        contentMode: _selectedIndex > 3
             ? AppNavigationContentMode.inset
             : AppNavigationContentMode.fullBleed,
         navigationBuilder: (context, {required axis}) => BottomNavBar(
@@ -377,12 +375,14 @@ class _MyHomePageState extends State<MyHomePage> {
               .hasUpdateNotification,
         ),
         bottomTrailingOverlay: _selectedIndex <= 2 && _hasMapAttribution
-            ? MapCopyrightButton(
-                readAttribution: () async =>
-                    await _mapBodyKey.currentState?.getMapAttribution(),
-              )
+            ? _mapCopyrightButton()
             : null,
       ),
     );
   }
+
+  Widget _mapCopyrightButton() => MapCopyrightButton(
+    readAttribution: () async =>
+        await _mapBodyKey.currentState?.getMapAttribution(),
+  );
 }

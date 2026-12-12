@@ -22,10 +22,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    final root = await Directory.systemTemp.createTemp(
-      'region_geometry_bridge',
-    );
-    addTearDown(() => root.delete(recursive: true));
+    // Rust's process-wide storage holds the SQLite handles until test host
+    // exit. Windows cannot unlink those files in tearDown, so give them the
+    // same lifetime as the other generated Flutter test artifacts.
+    final root =
+        await (Platform.isWindows ? Directory('build') : Directory.systemTemp)
+            .createTemp('region_geometry_bridge');
+    if (!Platform.isWindows) addTearDown(() => root.delete(recursive: true));
     Future<String> createDir(String name) async =>
         (await Directory('${root.path}/$name').create()).path;
 
@@ -70,5 +73,8 @@ void main() {
     final geometry = await achievement.regionGeometry(entityId: indonesia);
     expect(geometry?.entityId, indonesia);
     expect(geometry?.worldview, achievement.Worldview.iso);
+    // A tap in Jakarta must resolve to the same country as its outline.
+    final path = await achievement.regionPathAt(lng: 106.83, lat: -6.18);
+    expect(path, contains(indonesia));
   });
 }

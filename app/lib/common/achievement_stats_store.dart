@@ -109,6 +109,16 @@ class AchievementStatsStore extends ChangeNotifier {
     await Future.wait<void>([_refreshAreaStats(), _refreshCountryStats()]);
   }
 
+  /// The flag grid and region list share a single admin-0 snapshot.
+  Future<Map<achievement_api.GeoEntityId, RegionEntity>>
+  loadCountryRows() async {
+    await _refreshCountryStats();
+    if (!_hasCountryStats && _countryStatsError != null) {
+      throw _countryStatsError!;
+    }
+    return {for (final country in _countries) country.entityId: country.entity};
+  }
+
   Future<void> _refreshAreaStats() {
     final inFlight = _areaInFlight;
     if (inFlight != null) return inFlight;

@@ -1,6 +1,7 @@
 import 'package:country_flags/country_flags.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/achievement_region_sort.dart';
 import 'package:memolanes/common/component/app_menu.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
@@ -33,6 +34,35 @@ extension RegionEntityDisplay on RegionEntity {
     // ISO code, then the raw key — never blank.
     return at('$worldviewId.$key') ?? at(key) ?? isoA3Eh ?? key;
   }
+}
+
+class RegionAreaSummary {
+  RegionAreaSummary.fromEntity(
+    RegionEntity entity,
+    String worldviewId, {
+    required bool showFlag,
+  }) : name = entity.displayName(worldviewId),
+       visitedKm2 = entity.visitedAreaM2.toDouble() / 1000000,
+       totalKm2 = entity.totalAreaM2.toDouble() / 1000000,
+       flagCountryCode = showFlag ? entity.isoA3Eh : null;
+
+  final String name;
+  final double visitedKm2;
+  final double totalKm2;
+  final String? flagCountryCode;
+
+  FormattedArea formattedArea(BuildContext context) =>
+      formatArea(context, visitedKm2, fractionDigits: 2);
+
+  String areaComparison(BuildContext context) {
+    final visited = formattedArea(context);
+    final total = formatArea(context, totalKm2, fractionDigits: 2);
+    return '${visited.value} ${visited.unit} / ${total.value} ${total.unit}';
+  }
+
+  String get coverageText => formatPercent(progress, fractionDigits: 3);
+
+  double get progress => regionUnlockFraction(visitedKm2, totalKm2);
 }
 
 class FormattedArea {

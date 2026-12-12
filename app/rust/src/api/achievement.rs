@@ -24,6 +24,41 @@ pub fn region_geometry(entity_id: GeoEntityId) -> Result<Option<RegionGeometry>>
     crate::api::api::get().storage.region_geometry(entity_id)
 }
 
+/// Resolve a map tap with the same worldview and grid used for visited area.
+/// The client intersects this path with the unlocked siblings on its current card.
+pub fn region_path_at(lng: f64, lat: f64) -> Result<Vec<GeoEntityId>> {
+    use crate::journey_bitmap::{BlockKey, TileKey};
+    use bitmap_geometry::{
+        plane_for_latitude, project_mercator, project_polar_laea, BitmapPlane, BITMAP_WIDTH,
+        TILE_WIDTH,
+    };
+    anyhow::ensure!(
+        lng.is_finite() && (-90.0..=90.0).contains(&lat),
+        "invalid map coordinate"
+    );
+    let lng = (lng + 180.0).rem_euclid(360.0) - 180.0;
+    let plane = plane_for_latitude(lat);
+    let (x, y) = match plane {
+        BitmapPlane::Mercator => project_mercator(lng, lat),
+        _ => project_polar_laea(lng, lat, plane),
+    };
+    let block_axis = |pixel: f64| {
+        ((pixel.floor() as i64) / BITMAP_WIDTH).clamp(0, plane.grid_width() * TILE_WIDTH - 1)
+    };
+    let (x, y) = (block_axis(x), block_axis(y));
+    let tile = TileKey::new(plane, (x / TILE_WIDTH) as u16, (y / TILE_WIDTH) as u16);
+    let block = BlockKey::from_x_y((x % TILE_WIDTH) as u8, (y % TILE_WIDTH) as u8);
+    crate::api::api::get()
+        .storage
+        .with_achievement_read(|store| {
+            let geo = store.geo()?;
+            let Some(id) = geo.entity_of_block(tile, block)? else {
+                return Ok(Vec::new());
+            };
+            Ok(std::iter::once(id).chain(geo.ancestors(id)).collect())
+        })
+}
+
 // `GeoEntityId` (external `geo_data_format`) keys `RegionLevelView.entries` /
 // `RegionDetail.children`. Mirror its field so Dart gets a value class with
 // `==`/`hashCode` (usable as a `Map` key, buildable from an int), not an opaque box.

@@ -1,0 +1,257 @@
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/achievement_body.dart';
+import 'package:memolanes/body/achievement/achievement_panel_layout.dart';
+import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
+import 'package:memolanes/common/achievement_stats_store.dart';
+import 'package:memolanes/common/app_layout.dart';
+import 'package:memolanes/common/app_translation_loader.dart';
+import 'package:memolanes/common/component/app_navigation_shell.dart';
+import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/src/rust/api/achievement.dart';
+import 'package:memolanes/src/rust/frb_generated.dart';
+import 'package:memolanes/theme/app_theme.dart';
+import 'package:provider/provider.dart';
+
+import 'support/achievement_region_fixtures.dart';
+import 'support/no_location_gps.dart';
+
+const _country = GeoEntityId(field0: 1);
+const _province = GeoEntityId(field0: 2);
+const _locked = GeoEntityId(field0: 3);
+const _header = ValueKey('achievement-panel-header');
+const _toggle = ValueKey('achievement-panel-toggle');
+const _subdivisions = ValueKey('achievement-subdivisions');
+
+class _Api implements RustLibApi {
+  @override
+  String crateApiAchievementWorldviewId({required Worldview that}) => that.name;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Stats extends AchievementStatsStore {
+  _Stats(this.empty);
+
+  final bool empty;
+
+  @override
+  List<AchievementCountryStats> get countries => [
+    if (!empty)
+      AchievementCountryStats(
+        entityId: _country,
+        entity: regionRow('country.CAN', children: true, iso: 'CAN'),
+        visitedKm2: 1,
+        totalKm2: 2,
+      ),
+  ];
+
+  @override
+  Future<void> refresh() async {}
+}
+
+class _Gps extends NoLocationGps {
+  @override
+  Stream<void> get journeyFinalized => const Stream.empty();
+}
+
+Future<AchievementRegionExplorerController> _pumpPanel(
+  WidgetTester tester, {
+  Size size = const Size(390, 780),
+  VoidCallback? onMapTap,
+  bool empty = false,
+}) async {
+  await tester.binding.setSurfaceSize(size);
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final manager = regionWorldviewManager();
+  await manager.initialize();
+  final controller = AchievementRegionExplorerController(
+    worldviewManager: manager,
+    loadRoot: () async => {
+      if (!empty) _country: regionRow('Canada', children: true),
+    },
+    loadChildren: (id) async => {
+      _province: regionRow('Ontario'),
+      _locked: regionRow('Quebec', area: 0),
+    },
+    loadGeometry: (id) async => regionGeometryFixture(id),
+  );
+  addTearDown(controller.dispose);
+  final shell = MultiProvider(
+    providers: [
+      ChangeNotifierProvider<GpsManager>(create: (_) => _Gps()),
+      ChangeNotifierProvider<AchievementStatsStore>(
+        create: (_) => _Stats(empty),
+      ),
+    ],
+    child: AppNavigationShell(
+      navigationBuilder: (_, {required axis}) => const SizedBox(),
+      bodyBuilder: ({required topSafeArea, required bottomSafeArea}) => Stack(
+        fit: StackFit.expand,
+        children: [
+          GestureDetector(behavior: HitTestBehavior.opaque, onTap: onMapTap),
+          ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => AchievementBody(controller: controller),
+          ),
+        ],
+      ),
+    ),
+  );
+  const locale = Locale('en', 'US');
+  const loader = AppTranslationLoader();
+  await tester.runAsync(() async {
+    await loader.load('assets/translations', locale);
+    await tester.pumpWidget(
+      EasyLocalization(
+        supportedLocales: const [locale],
+        startLocale: locale,
+        path: 'assets/translations',
+        assetLoader: loader,
+        saveLocale: false,
+        child: Builder(
+          builder: (context) => MaterialApp(
+            theme: AppTheme.light,
+            localizationsDelegates: context.localizationDelegates,
+            supportedLocales: context.supportedLocales,
+            locale: context.locale,
+            home: shell,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+  });
+  await tester.pumpAndSettle();
+  return controller;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/shared_preferences'),
+          (call) async => call.method == 'getAll' ? <String, Object>{} : null,
+        );
+    await EasyLocalization.ensureInitialized();
+    RustLib.initMock(api: _Api());
+  });
+  tearDownAll(RustLib.dispose);
+
+  testWidgets('the panel opens without moving the map and drags both ways', (
+    tester,
+  ) async {
+    var mapTaps = 0;
+    final controller = await _pumpPanel(tester, onMapTap: () => mapTaps++);
+    expect(controller.collapsed, isFalse);
+    expect(controller.selectedId, isNull);
+    expect(controller.cameraRevision, 0);
+    final header = find.byKey(_header);
+    final expandedCenter = tester.getCenter(header);
+    await tester.drag(header, const Offset(0, 120));
+    await tester.pumpAndSettle();
+    expect(controller.collapsed, isTrue);
+    expect(tester.getCenter(header).dy, greaterThan(expandedCenter.dy));
+    await tester.tapAt(expandedCenter);
+    expect(mapTaps, 1);
+    await tester.drag(header, const Offset(0, -120));
+    await tester.pumpAndSettle();
+    expect(controller.collapsed, isFalse);
+    expect(tester.getCenter(header), expandedCenter);
+    expect(controller.cameraRevision, 0);
+  });
+
+  testWidgets('only tapping a region changes the highlighted boundary', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(tester);
+    await tester.tap(find.text('View all'));
+    await tester.pumpAndSettle();
+    expect(controller.outline, isNull);
+    await tester.tap(find.text('Canada'));
+    await tester.pumpAndSettle();
+    expect(controller.outline?.entityId, _country);
+    final countryRevision = controller.cameraRevision;
+    await tester.tap(find.byKey(_subdivisions));
+    await tester.pumpAndSettle();
+    expect(controller.parent, _country);
+    expect(controller.outline?.entityId, _country);
+    expect(controller.cameraRevision, countryRevision);
+    expect(find.text('Quebec'), findsNothing);
+    await tester.tap(find.text('Ontario'));
+    await tester.pumpAndSettle();
+    final province = controller.outline;
+    expect(province?.entityId, _province);
+    expect(controller.cameraRevision, greaterThan(countryRevision));
+
+    final header = find.byKey(_header);
+    final layout = AppLayoutScope.of(tester.element(header));
+    final expandedPadding = layout.achievementFitPadding(false);
+    final collapsedPadding = layout.achievementFitPadding(true);
+    expect(collapsedPadding.bottom, lessThan(expandedPadding.bottom));
+    for (final collapsed in [true, false]) {
+      final revision = controller.cameraRevision;
+      await tester.tap(find.byKey(_toggle));
+      await tester.pumpAndSettle();
+      expect(controller.collapsed, collapsed);
+      expect(controller.outline, same(province));
+      expect(controller.cameraRevision, greaterThan(revision));
+      final padding = collapsed ? collapsedPadding : expandedPadding;
+      expect(
+        layout.size.height - padding.bottom,
+        lessThanOrEqualTo(tester.getTopLeft(header).dy),
+      );
+    }
+    expect(find.text('Ontario').hitTestable(), findsWidgets);
+    expect(controller.requestBack(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.outline?.entityId, _country);
+  });
+
+  testWidgets('empty achievements can still collapse on a small screen', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(
+      tester,
+      size: const Size(320, 480),
+      empty: true,
+    );
+    expect(find.text('No countries unlocked yet.'), findsOneWidget);
+    await tester.tap(find.byKey(_toggle));
+    await tester.pumpAndSettle();
+    expect(controller.collapsed, isTrue);
+    expect(find.byKey(_toggle).hitTestable(), findsOneWidget);
+    expect(controller.outline, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('landscape flag tap focuses above the navigation bar', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(tester, size: const Size(640, 360));
+    await tester.ensureVisible(find.text('Canada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Canada'));
+    await tester.pumpAndSettle();
+    expect(controller.outline?.entityId, _country);
+    final layout = AppLayoutScope.of(tester.element(find.byKey(_header)));
+    final padding = layout.achievementFitPadding(false);
+    expect(
+      layout.size.height - padding.bottom,
+      lessThan(layout.navigationBounds.top),
+    );
+    await tester.tap(find.byKey(_toggle));
+    await tester.pumpAndSettle();
+    expect(controller.collapsed, isTrue);
+    expect(layout.achievementFitPadding(true).bottom, lessThan(padding.bottom));
+    expect(controller.requestBack(), isTrue);
+    expect(controller.requestBack(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.outline, isNull);
+    expect(controller.showingRegions, isFalse);
+  });
+}

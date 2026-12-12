@@ -16,6 +16,8 @@ class AchievementSourceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard.builder(
+      embedded: true,
+      useSafeArea: false,
       contentBuilder: (context, constraints) {
         final compact = constraints.maxWidth < 470;
         return [

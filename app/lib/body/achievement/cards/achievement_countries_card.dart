@@ -3,13 +3,11 @@ import 'dart:math' as math;
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/achievement/achievement_region_list_page.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
-import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/constants/app_typography.dart';
-import 'package:memolanes/utils/nav_helper.dart';
+import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
 import 'package:provider/provider.dart';
 
 // Preserve a readable flag/name item in the space supplied by OptionCard.
@@ -26,7 +24,16 @@ const _countryNameSlotHeight = 30.0;
 const _countryNameWidthFactor = 0.9;
 
 class AchievementCountriesCard extends StatelessWidget {
-  const AchievementCountriesCard({super.key});
+  const AchievementCountriesCard({
+    super.key,
+    required this.onOpenExplorer,
+    required this.onOpenCountry,
+    required this.worldviewId,
+  });
+
+  final String worldviewId;
+  final VoidCallback onOpenExplorer;
+  final ValueChanged<GeoEntityId> onOpenCountry;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +50,8 @@ class AchievementCountriesCard extends StatelessWidget {
 
     final countries = store.countries;
     return OptionCard.builder(
+      embedded: true,
+      useSafeArea: false,
       contentBuilder: (context, constraints) {
         return [
           Padding(
@@ -50,9 +59,10 @@ class AchievementCountriesCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _CountriesHeader(
+                AchievementCountriesHeader(
                   count: countries.length,
                   hasCountries: countries.isNotEmpty,
+                  onOpenExplorer: onOpenExplorer,
                 ),
                 const SizedBox(height: 18),
                 if (countries.isEmpty)
@@ -60,6 +70,8 @@ class AchievementCountriesCard extends StatelessWidget {
                 else
                   _CountriesGrid(
                     countries: countries,
+                    worldviewId: worldviewId,
+                    onOpenCountry: onOpenCountry,
                     columnCount: _countryColumns(constraints),
                   ),
               ],
@@ -77,6 +89,8 @@ class _CountriesErrorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard(
+      embedded: true,
+      useSafeArea: false,
       children: [
         Padding(
           padding: achievementCardPadding,
@@ -103,9 +117,15 @@ class _CountriesErrorCard extends StatelessWidget {
   }
 }
 
-class _CountriesHeader extends StatelessWidget {
-  const _CountriesHeader({required this.count, required this.hasCountries});
+class AchievementCountriesHeader extends StatelessWidget {
+  const AchievementCountriesHeader({
+    super.key,
+    required this.count,
+    required this.hasCountries,
+    required this.onOpenExplorer,
+  });
 
+  final VoidCallback onOpenExplorer;
   final int count;
   final bool hasCountries;
 
@@ -126,17 +146,7 @@ class _CountriesHeader extends StatelessWidget {
             if (hasCountries) ...[
               const SizedBox(width: 8),
               TextButton.icon(
-                onPressed: () {
-                  navigatorPush(
-                    context,
-                    page: AchievementRegionListPage.countries(
-                      title: context.tr(
-                        'achievement.region_list.country_title',
-                      ),
-                      emptyText: context.tr('achievement.countries.empty'),
-                    ),
-                  );
-                },
+                onPressed: onOpenExplorer,
                 icon: const Icon(Icons.arrow_forward_rounded, size: 16),
                 label: Text(context.tr('achievement.region_list.view_all')),
                 style: TextButton.styleFrom(
@@ -172,11 +182,18 @@ class _CountriesHeader extends StatelessWidget {
 }
 
 class _CountriesGrid extends StatelessWidget {
-  const _CountriesGrid({required this.countries, required this.columnCount});
+  const _CountriesGrid({
+    required this.countries,
+    required this.worldviewId,
+    required this.columnCount,
+    required this.onOpenCountry,
+  });
 
   final int columnCount;
+  final String worldviewId;
 
   final List<AchievementCountryStats> countries;
+  final ValueChanged<GeoEntityId> onOpenCountry;
 
   @override
   Widget build(BuildContext context) {
@@ -195,7 +212,11 @@ class _CountriesGrid extends StatelessWidget {
                   constraints: const BoxConstraints(
                     minHeight: _countryItemHeight,
                   ),
-                  child: _CountryFlagItem(country: country),
+                  child: _CountryFlagItem(
+                    country: country,
+                    name: country.entity.displayName(worldviewId),
+                    onTap: () => onOpenCountry(country.entityId),
+                  ),
                 ),
               ),
             for (var i = rowCountries.length; i < columnCount; i++)
@@ -216,30 +237,23 @@ class _CountriesGrid extends StatelessWidget {
 }
 
 class _CountryFlagItem extends StatelessWidget {
-  const _CountryFlagItem({required this.country});
+  const _CountryFlagItem({
+    required this.country,
+    required this.name,
+    required this.onTap,
+  });
 
   final AchievementCountryStats country;
+  final String name;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final countryName = country.entity.displayName(
-      WorldviewManager.instance.currentWorldview.id,
-    );
-
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: country.entity.hasChildren
-            ? () => navigatorPush(
-                context,
-                page: AchievementRegionListPage.childrenOf(
-                  title: countryName,
-                  parent: country.entityId,
-                  emptyText: context.tr('achievement.region_list.region_empty'),
-                ),
-              )
-            : null,
+        onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(
             vertical: _countryItemVerticalPadding,
@@ -258,7 +272,7 @@ class _CountryFlagItem extends StatelessWidget {
                 ),
                 child: FractionallySizedBox(
                   widthFactor: _countryNameWidthFactor,
-                  child: _CountryNameText(countryName),
+                  child: _CountryNameText(name),
                 ),
               ),
             ],
@@ -311,6 +325,8 @@ class _CountriesSkeletonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard.builder(
+      embedded: true,
+      useSafeArea: false,
       contentBuilder: (context, constraints) {
         return [
           Padding(

@@ -326,6 +326,8 @@
   },
   "achievement": {
     "title": "Achievements",
+    "collapse": "Collapse card",
+    "expand": "Expand card",
     "area_units": {
       "square_meters": "m²",
       "square_kilometers": "km²",
@@ -348,6 +350,12 @@
       "empty": "No countries unlocked yet.",
       "error": "Could not load explored countries."
     },
+    "region_explorer": {
+      "select": "Show {} on the map",
+      "children": "Subdivisions",
+      "unavailable": "No boundary available for this region.",
+      "error": "Could not load this region’s boundary."
+    },
     "region_list": {
       "country_title": "Countries & Regions",
       "region_empty": "No subdivisions unlocked yet.",
@@ -355,7 +363,7 @@
       "error": "Could not load region data.",
       "retry": "Retry",
       "view_all": "View all",
-      "sort_area": "Area",
+      "sort_area": "Explored area",
       "sort_coverage": "Unlock rate"
     },
     "coming_soon_card": {

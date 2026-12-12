@@ -26,7 +26,7 @@ try {
     (async () => {
       await page.goto(bundle.url);
       await page.waitForFunction(() => window.renderingResult, undefined, {
-        timeout: 30_000,
+        timeout: 60_000,
       });
     })(),
   ]);

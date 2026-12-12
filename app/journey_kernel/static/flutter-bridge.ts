@@ -13,6 +13,7 @@ import { MapController } from "./map-controller";
 import { LocationFollowController } from "./location-follow-controller";
 import { MAX_MAP_ZOOM } from "./layer-config";
 import { observeSingleMapTap } from "./single-map-tap";
+import { createAchievementRegionOverlay } from "./achievement-region-overlay";
 
 interface MapBounds {
   west: number;
@@ -34,6 +35,15 @@ interface MapView {
   zoom: number;
 }
 
+interface AchievementRegionCommand {
+  document: number;
+  generation: number;
+  revision: number;
+  featureGeoJson: string | null;
+  bounds: MapBounds | null;
+  padding: MapPadding;
+}
+
 // Type definitions for Flutter message channels
 interface FlutterMessageChannel {
   postMessage: (message: string) => void;
@@ -45,7 +55,14 @@ declare global {
     readyForDisplay?: FlutterMessageChannel;
     onMapMoved?: FlutterMessageChannel;
     onMapTap?: FlutterMessageChannel;
-    setMapTapEnabled?: (enabled: boolean) => void;
+    setMapTapEnabled?: (
+      document: number,
+      lease: number,
+      enabled: boolean,
+    ) => void;
+    applyAchievementRegionCommand?: (
+      command: AchievementRegionCommand,
+    ) => false | { document: number; generation: number };
     onMapViewChanged?: FlutterMessageChannel;
     onMapZoomChanged?: FlutterMessageChannel;
     onMapAttributionChanged?: FlutterMessageChannel;
@@ -232,22 +249,122 @@ export class FlutterBridge {
     });
   }
 
+  private setupAchievementRegions(documentId: number): void {
+    let setRegion:
+      ReturnType<typeof createAchievementRegionOverlay> | undefined;
+    let latestGeneration = 0;
+    let selection: AchievementRegionCommand | undefined;
+    let drawnFeature: string | null = null;
+    let waitingForSize = false;
+
+    const reveal = () => {
+      if (
+        !selection?.featureGeoJson ||
+        drawnFeature === selection.featureGeoJson
+      )
+        return;
+      setRegion ??= createAchievementRegionOverlay(this.map);
+      setRegion(JSON.parse(selection.featureGeoJson));
+      drawnFeature = selection.featureGeoJson;
+    };
+    const fit = () => {
+      if (!selection?.bounds) return;
+      const { bounds, padding } = selection;
+      const canvas = this.map.getCanvas();
+      // Flutter can report its new padding before the native WebView resizes.
+      waitingForSize =
+        canvas.clientWidth <= padding.left + padding.right ||
+        canvas.clientHeight <= padding.top + padding.bottom;
+      if (waitingForSize) return;
+      window.flyToBounds!(bounds, padding);
+      if (this.map.isMoving()) this.map.once("moveend", reveal);
+      else reveal();
+    };
+    const retryAfterResize = () => {
+      // The resize's own moveend must finish before we start a polar flight.
+      if (waitingForSize)
+        queueMicrotask(() => {
+          if (waitingForSize) fit();
+        });
+    };
+    this.map.on("resize", retryAfterResize);
+    this.map.once("remove", () => {
+      waitingForSize = false;
+      this.map.off("resize", retryAfterResize);
+      this.map.off("moveend", reveal);
+    });
+    window.applyAchievementRegionCommand = (command) => {
+      const { document, generation, revision, featureGeoJson } = command;
+      if (document !== documentId || generation <= latestGeneration) {
+        return false;
+      }
+      latestGeneration = generation;
+      // An acknowledgement can be lost. A retry must leave subsequent
+      // manual pans and camera moves from other tabs alone.
+      if (!selection && featureGeoJson === null)
+        return { document, generation };
+      if (
+        !waitingForSize &&
+        selection?.revision === revision &&
+        selection.featureGeoJson === featureGeoJson
+      ) {
+        return { document, generation };
+      }
+
+      // stop() emits moveend synchronously. Retire the previous reveal first.
+      this.map.off("moveend", reveal);
+      waitingForSize = false;
+      this.locationFollowController.cancel();
+      this.mapController.cancelCamera();
+      // Refitting the same region as the card collapses keeps its mask live.
+      if (drawnFeature !== null && drawnFeature !== featureGeoJson) {
+        setRegion?.(null);
+        drawnFeature = null;
+      }
+      selection = featureGeoJson === null ? undefined : command;
+      if (selection?.bounds) fit();
+      else if (selection) reveal(); // Restore the drawing after a document reload.
+      return { document, generation };
+    };
+  }
+
   /**
    * Setup all window methods that Flutter can call
    */
   setupFlutterCallableMethods(): void {
+    const documentId = window.EXTERNAL_PARAMS?.achievement_map_document;
     let stopObservingTaps: (() => void) | undefined;
-    window.setMapTapEnabled = (enabled) => {
-      if (enabled) {
-        stopObservingTaps ??= observeSingleMapTap(this.map, () => {
-          window.onMapTap?.postMessage("");
-        });
-      } else {
-        stopObservingTaps?.();
-        stopObservingTaps = undefined;
-      }
+    let tapLease = -1;
+    window.setMapTapEnabled = (document, lease, enabled) => {
+      if (document !== documentId || lease <= tapLease) return;
+      tapLease = lease;
+      stopObservingTaps?.();
+      stopObservingTaps = enabled
+        ? observeSingleMapTap(this.map, (event) => {
+            const rect = this.map.getCanvas().getBoundingClientRect();
+            const point = new maplibregl.Point(
+              event.clientX - rect.left,
+              event.clientY - rect.top,
+            );
+            const coordinate = this.map.unproject(point);
+            // Outside a globe, unproject returns the nearest horizon point.
+            const onSurface = point.dist(this.map.project(coordinate)) < 2;
+            return () =>
+              window.onMapTap?.postMessage(
+                JSON.stringify({
+                  document,
+                  lease,
+                  ...(onSurface
+                    ? { lng: coordinate.lng, lat: coordinate.lat }
+                    : {}),
+                }),
+              );
+          })
+        : undefined;
     };
     this.map.once("remove", () => stopObservingTaps?.());
+    if (typeof documentId === "number")
+      this.setupAchievementRegions(documentId);
 
     // Update location marker
     window.updateLocationMarker = (

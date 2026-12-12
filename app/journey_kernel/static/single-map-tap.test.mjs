@@ -15,7 +15,7 @@ function fixture(t) {
       on: mapEvents.addEventListener.bind(mapEvents),
       off: mapEvents.removeEventListener.bind(mapEvents),
     },
-    () => taps++,
+    () => () => taps++,
   );
   t.after(() => {
     stop();
