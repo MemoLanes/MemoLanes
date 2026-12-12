@@ -223,61 +223,55 @@ void main() {
 
     for (final platformTarget in [TargetPlatform.iOS, TargetPlatform.android]) {
       for (final preference in [null, true, false]) {
-        test(
-          '${platformTarget.name} applies power saving ($preference) '
-          'on restart after motion access is granted',
-          () async {
-            debugDefaultTargetPlatformOverride = platformTarget;
-            if (preference != null) {
-              MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
-            }
-            MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
-            motionPermission = PermissionStatus.denied;
-            await service.startLocationUpdates(true);
-            expect(platform.motionActivityDisabledOnReady, isTrue);
-            expect(
-              platform.config!.motion.disableMotionActivityUpdates,
-              isTrue,
-            );
-            expect(platform.config!.motion.disableStopDetection, isTrue);
-            expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
-            expect(platform.motionRequests, 0);
-            expect(
-              preferences.values[MMKVKey.smartPowerSavingEnabled],
-              preference,
-            );
-            expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
-            expect(platform.enabled, isTrue);
+        test('${platformTarget.name} applies power saving ($preference) '
+            'on restart after motion access is granted', () async {
+          debugDefaultTargetPlatformOverride = platformTarget;
+          if (preference != null) {
+            MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
+          }
+          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+          motionPermission = PermissionStatus.denied;
+          await service.startLocationUpdates(true);
+          expect(platform.motionActivityDisabledOnReady, isTrue);
+          expect(platform.config!.motion.disableMotionActivityUpdates, isTrue);
+          expect(platform.config!.motion.disableStopDetection, isTrue);
+          expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
+          expect(platform.motionRequests, 0);
+          expect(
+            preferences.values[MMKVKey.smartPowerSavingEnabled],
+            preference,
+          );
+          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
+          expect(platform.enabled, isTrue);
 
-            motionPermission = PermissionStatus.granted;
-            await service.startLocationUpdates(true);
-            // Granting motion does not reconfigure or interrupt this session.
-            expect(platform.config!.motion.disableStopDetection, isTrue);
-            expect(platform.motionActivityDisabledOnReady, isTrue);
-            await service.stopLocationUpdates();
-            await service.flushRecording();
+          motionPermission = PermissionStatus.granted;
+          await service.startLocationUpdates(true);
+          // Granting motion does not reconfigure or interrupt this session.
+          expect(platform.config!.motion.disableStopDetection, isTrue);
+          expect(platform.motionActivityDisabledOnReady, isTrue);
+          await service.stopLocationUpdates();
+          await service.flushRecording();
 
-            await service.startLocationUpdates(true);
-            expect(platform.motionActivityDisabledOnReady, isFalse);
-            if (platformTarget == TargetPlatform.android) {
-              expect(
-                platform.config!.android.releaseWakelockWhenStationary,
-                isFalse,
-              );
-            }
+          await service.startLocationUpdates(true);
+          expect(platform.motionActivityDisabledOnReady, isFalse);
+          if (platformTarget == TargetPlatform.android) {
             expect(
-              platform.config!.motion.disableStopDetection,
-              preference == false,
+              platform.config!.android.releaseWakelockWhenStationary,
+              isFalse,
             );
-            expect(
-              preferences.values[MMKVKey.smartPowerSavingEnabled],
-              preference,
-            );
-            expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
-            await service.stopLocationUpdates();
-            await service.flushRecording();
-          },
-        );
+          }
+          expect(
+            platform.config!.motion.disableStopDetection,
+            preference == false,
+          );
+          expect(
+            preferences.values[MMKVKey.smartPowerSavingEnabled],
+            preference,
+          );
+          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
+          await service.stopLocationUpdates();
+          await service.flushRecording();
+        });
       }
     }
 
