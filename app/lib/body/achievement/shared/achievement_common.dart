@@ -231,6 +231,70 @@ class _FallbackCountryFlag extends StatelessWidget {
   }
 }
 
+/// Softens the top of a scrolling list beneath the fixed achievement header.
+class AchievementScrollFade extends StatefulWidget {
+  const AchievementScrollFade({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<AchievementScrollFade> createState() => _AchievementScrollFadeState();
+}
+
+class _AchievementScrollFadeState extends State<AchievementScrollFade> {
+  static const _height = 16.0;
+  double _opacity = 0;
+
+  bool _update(ScrollMetrics metrics, int depth) {
+    if (depth != 0 || metrics.axis != Axis.vertical) return false;
+    final opacity = (metrics.extentBefore / _height).clamp(0.0, 1.0);
+    if (opacity != _opacity) setState(() => _opacity = opacity);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final background = context.appColors.canvasColor;
+    // Restored scroll positions and viewport resizes can change the visible
+    // offset without a scroll gesture.
+    final content = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) => _update(n.metrics, n.depth),
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) => _update(n.metrics, n.depth),
+        child: widget.child,
+      ),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        content,
+        if (_opacity > 0)
+          Positioned(
+            top: 0,
+            left: 1,
+            right: 1,
+            height: _height,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const ValueKey('achievement-top-fade'),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      background.withValues(alpha: _opacity),
+                      background.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class AchievementCardTitleRow extends StatelessWidget {
   const AchievementCardTitleRow({
     super.key,

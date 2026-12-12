@@ -37,20 +37,22 @@ class AchievementRegionList extends StatelessWidget {
               ),
             ),
           Expanded(
-            child: PageContentLayout(
+            child: AchievementScrollFade(
               key: PageStorageKey((controller.parent, controller.sortMode)),
-              children: [
-                if (controller.rows.isEmpty)
-                  _listPlaceholder(context)
-                else ...[
-                  AchievementRegionSortControl(
-                    value: controller.sortMode,
-                    onChanged: controller.changeSort,
-                  ),
-                  const SizedBox(height: 12),
-                  _regionCard(worldview),
+              child: PageContentLayout(
+                children: [
+                  if (controller.rows.isEmpty)
+                    _listPlaceholder(context)
+                  else ...[
+                    AchievementRegionSortControl(
+                      value: controller.sortMode,
+                      onChanged: controller.changeSort,
+                    ),
+                    const SizedBox(height: 12),
+                    _regionCard(worldview),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ],

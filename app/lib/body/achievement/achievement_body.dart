@@ -319,7 +319,7 @@ class _AchievementBodyState extends State<AchievementBody> {
           radius: const Radius.circular(4),
           trackRadius: const Radius.circular(4),
           padding: const EdgeInsets.only(top: 2, right: 6, bottom: 18),
-          child: child,
+          child: AchievementScrollFade(child: child),
         ),
       ),
     );

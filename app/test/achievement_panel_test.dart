@@ -31,6 +31,7 @@ const _province = GeoEntityId(field0: 2);
 const _locked = GeoEntityId(field0: 3);
 const _header = ValueKey('achievement-panel-header');
 const _toggle = ValueKey('achievement-panel-toggle');
+const _fade = ValueKey('achievement-top-fade');
 
 class _Api implements RustLibApi {
   @override
@@ -75,6 +76,7 @@ Future<AchievementRegionExplorerController> _pumpPanel(
   Locale locale = const Locale('en', 'US'),
   VoidCallback? onMapTap,
   Future<RegionRows> Function()? loadRoot,
+  RegionRows? subdivisions,
   bool empty = false,
 }) async {
   await tester.binding.setSurfaceSize(size);
@@ -86,10 +88,12 @@ Future<AchievementRegionExplorerController> _pumpPanel(
     loadRoot:
         loadRoot ??
         () async => {if (!empty) _country: regionRow('Canada', children: true)},
-    loadChildren: (id) async => {
-      _province: regionRow('Ontario'),
-      _locked: regionRow('Quebec', area: 0),
-    },
+    loadChildren: (id) async =>
+        subdivisions ??
+        {
+          _province: regionRow('Ontario'),
+          _locked: regionRow('Quebec', area: 0),
+        },
     loadGeometry: (id) async => regionGeometryFixture(id),
   );
   addTearDown(controller.dispose);
@@ -269,6 +273,81 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getCenter(flag), position);
   });
+
+  testWidgets(
+    'the top fade follows the first 16 pixels and restores with the overview',
+    (tester) async {
+      final controller = await _pumpPanel(tester);
+      final fade = find.byKey(_fade);
+      final area = find.text('Explored Area');
+      ScrollPosition position() => Scrollable.of(tester.element(area)).position;
+      LinearGradient gradient() {
+        final box = tester.widget<DecoratedBox>(fade);
+        return (box.decoration as BoxDecoration).gradient! as LinearGradient;
+      }
+
+      expect(fade, findsNothing);
+      position().jumpTo(8);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(fade).height, 16);
+      expect(
+        tester.getTopLeft(fade).dy,
+        tester.getBottomLeft(find.byKey(_header)).dy,
+      );
+      expect(gradient().colors.first.a, .5);
+      expect(gradient().colors.last.a, 0);
+      position().jumpTo(48);
+      await tester.pumpAndSettle();
+      expect(gradient().colors.first.a, 1);
+
+      controller.toggleCollapsed();
+      await tester.pumpAndSettle();
+      controller.toggleCollapsed();
+      await tester.pumpAndSettle();
+      expect(position().pixels, 48);
+      expect(gradient().colors.first.a, 1);
+      await tester.dragFrom(tester.getCenter(fade), const Offset(0, 110));
+      await tester.pumpAndSettle();
+      expect(position().pixels, 0);
+      expect(fade, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'region lists fade below the fixed summary and reset on navigation',
+    (tester) async {
+      final controller = await _pumpPanel(
+        tester,
+        subdivisions: {
+          for (var i = 1; i <= 10; i++)
+            GeoEntityId(field0: i + 10): regionRow('Province $i'),
+        },
+      );
+      controller.showCountryRanking();
+      await tester.pumpAndSettle();
+      controller.select(_country);
+      await tester.pumpAndSettle();
+      final fade = find.byKey(_fade);
+      final sort = find.byType(AchievementRegionSortControl);
+      final listTop = tester.getTopLeft(find.byType(AchievementScrollFade)).dy;
+      expect(fade, findsNothing);
+      expect(
+        listTop,
+        greaterThan(tester.getBottomLeft(find.byKey(_header)).dy),
+      );
+      Scrollable.of(tester.element(sort)).position.jumpTo(40);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(fade).dy, listTop);
+
+      controller.requestBack();
+      await tester.pumpAndSettle();
+      expect(fade, findsNothing);
+      controller.select(_country);
+      await tester.pumpAndSettle();
+      expect(Scrollable.of(tester.element(sort)).position.pixels, 40);
+      expect(tester.getTopLeft(fade).dy, listTop);
+    },
+  );
 
   testWidgets('the right scrollbar scrolls the overview below its header', (
     tester,
