@@ -25,6 +25,7 @@ class AppNavigationShell extends StatelessWidget {
     super.key,
     required this.bodyBuilder,
     required this.navigationBuilder,
+    this.backgroundColor,
     this.navigationVisible = true,
     this.animateNavigationVisibility = false,
     this.contentMode = AppNavigationContentMode.fullBleed,
@@ -35,6 +36,7 @@ class AppNavigationShell extends StatelessWidget {
   /// Scroll-content offsets resolved by the shared layout on every device.
   final AppNavigationBodyBuilder bodyBuilder;
   final AppNavigationBuilder navigationBuilder;
+  final Color? backgroundColor;
   final bool navigationVisible;
   final bool animateNavigationVisibility;
   final AppNavigationContentMode contentMode;
@@ -53,6 +55,7 @@ class AppNavigationShell extends StatelessWidget {
     final insetContent = contentMode == AppNavigationContentMode.inset;
 
     return Scaffold(
+      backgroundColor: backgroundColor,
       // Keep the native map viewport stable while its overlay clears the
       // keyboard. Scrolling menu pages retain Scaffold's normal resizing.
       resizeToAvoidBottomInset: insetContent,

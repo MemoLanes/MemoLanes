@@ -8,22 +8,20 @@ import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
-import 'package:memolanes/common/service/location/location_service_factory.dart';
 import 'package:memolanes/common/utils.dart';
 
 Widget locationBackendSettingsTile(
   BuildContext context,
   GpsManager gpsManager,
 ) {
-  final canChooseBackend = supportedLocationBackends.length > 1;
   return SettingsTile(
     label: context.tr('location_service.location_backend.title'),
     position: LabelTilePosition.middle,
     trailing: LabelTileContent(
       content: gpsManager.locationBackend.displayName(context),
-      showArrow: canChooseBackend,
+      showArrow: true,
     ),
-    onTap: canChooseBackend ? () => _chooseBackend(context, gpsManager) : null,
+    onTap: () => _chooseBackend(context, gpsManager),
   );
 }
 
@@ -36,7 +34,7 @@ Future<void> _chooseBackend(BuildContext context, GpsManager gpsManager) async {
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          for (final backend in supportedLocationBackends)
+          for (final backend in LocationBackend.values)
             AppOptionTile(
               title: backend.displayName(dialogContext),
               selected: gpsManager.locationBackend == backend,

@@ -36,7 +36,7 @@ Future<T?> navigatorPush<T>(
 
 bool _startupPermissionSheetInProgress = false;
 
-/// Existing iOS users can complete the motion upgrade during an ongoing journey.
+/// Existing users can complete the motion upgrade during an ongoing journey.
 Future<void> tryShowPermissionSheetIfFirstTime() async {
   if (_startupPermissionSheetInProgress) return;
   _startupPermissionSheetInProgress = true;
@@ -55,18 +55,14 @@ Future<void> tryShowPermissionSheetIfFirstTime() async {
 
     bool isInBackground() {
       final state = WidgetsBinding.instance.lifecycleState;
-      // iOS cold launches and background shortcuts can both start inactive.
-      // A sheet created by a shortcut is visible when the user opens the app.
-      return permissions.supportsMotionPermission &&
-          state != AppLifecycleState.resumed &&
+      // A foreground launch can start inactive.
+      return state != AppLifecycleState.resumed &&
           state != AppLifecycleState.inactive;
     }
 
     if (isInBackground()) return;
 
-    final isMotionUpgrade =
-        permissions.supportsMotionPermission &&
-        permissions.startupSheetCompletedVersion == 1;
+    final isMotionUpgrade = permissions.startupSheetCompletedVersion == 1;
     if (!isMotionUpgrade &&
         (MMKVUtil.getBool(MMKVKey.isRecording) ||
             await api.hasOngoingJourney())) {
@@ -77,16 +73,14 @@ Future<void> tryShowPermissionSheetIfFirstTime() async {
     }
 
     // TODO: Show Always location as a separate permission item in the sheet.
-    if (isMotionUpgrade &&
-        await Permission.location.isGranted &&
-        !await Permission.locationAlways.isGranted) {
+    if (isMotionUpgrade && await Permission.location.isGranted) {
       final result = await Permission.locationAlways.request();
       log.info('[PermissionFlow] v2 Always location request result=$result');
       if (isInBackground()) return;
     }
 
     final needAny =
-        (isMotionUpgrade && !await Permission.sensors.isGranted) ||
+        (isMotionUpgrade && !await permissions.motionPermission.isGranted) ||
         await permissions.needAnyPermission();
     if (isInBackground()) return;
     if (needAny) {
@@ -106,13 +100,11 @@ Future<void> tryShowPermissionSheetIfFirstTime() async {
       );
     }
 
-    if (permissions.supportsMotionPermission) {
-      final hasMotion = await Permission.sensors.isGranted;
-      if (isInBackground()) return;
-      if (!hasMotion &&
-          !MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false)) {
-        throw StateError('Could not save disabled smart power saving');
-      }
+    final hasMotion = await permissions.motionPermission.isGranted;
+    if (isInBackground()) return;
+    if (!hasMotion &&
+        !MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, false)) {
+      throw StateError('Could not save disabled smart power saving');
     }
     permissions.markStartupSheetCompleted();
   } catch (e, s) {

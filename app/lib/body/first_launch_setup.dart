@@ -28,19 +28,6 @@ Future<void> _showPrivacyAndRegionSheet(
   BuildContext context, {
   required bool privacyAlreadyAccepted,
 }) async {
-  if (!privacyAlreadyAccepted) {
-    // NOTE: we also use the same mechanism to show public beta testing notice.
-    await showCommonDialog(
-      context,
-      context.tr("beta_testing_notice.content_md"),
-      title: context.tr("beta_testing_notice.title"),
-      markdown: true,
-    );
-  }
-
-  // A little weird, but shouldn't happen.
-  if (!context.mounted) return;
-
   final accepted = await showAppDialog<_FirstLaunchAccepted>(
     context,
     barrierDismissible: false,
@@ -64,7 +51,7 @@ Future<void> _showPrivacyAndRegionSheet(
   );
 }
 
-/// Shows the privacy / welcome UI when needed.
+/// Shows the privacy and region settings when either needs confirmation.
 Future<void> showFirstLaunchSetupIfNeeded(BuildContext context) async {
   var acceptedVersion = MMKVUtil.getInt(
     MMKVKey.privacyAgreementAccepted,

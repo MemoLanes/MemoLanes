@@ -7,6 +7,7 @@ import 'package:memolanes/body/map/overlay/normal_map_overlay.dart';
 import 'package:memolanes/body/onboarding/onboarding_controller.dart';
 import 'package:memolanes/body/onboarding/onboarding_overlay.dart';
 import 'package:memolanes/body/time_machine/time_range_picker.dart';
+import 'package:memolanes/common/component/app_dialog_transition.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/bottom_nav_bar.dart';
@@ -47,15 +48,17 @@ class Onboarding {
   }
 }
 
-/// Owns the tour and previews independently of the live home tab and map.
+/// The tour owns its sample data and controls even when using the home map.
 class OnboardingPage extends StatefulWidget {
   const OnboardingPage({
     super.key,
-    this.map = const _PreviewMap(),
+    Widget this.map = const _PreviewMap(),
     this.sampleDate,
   });
 
-  final Widget map;
+  const OnboardingPage.overHomeMap({super.key, this.sampleDate}) : map = null;
+
+  final Widget? map;
   final SimpleDate? sampleDate;
 
   Future<bool> show(BuildContext context, {Listenable? interruptOn}) async {
@@ -63,9 +66,16 @@ class OnboardingPage extends StatefulWidget {
       return false;
     }
     final navigator = Navigator.of(context, rootNavigator: true);
-    final route = MaterialPageRoute<bool>(
+    final route = PageRouteBuilder<bool>(
       fullscreenDialog: true,
-      builder: (_) => this,
+      opaque: map != null,
+      transitionDuration: AppDialogTransition.enterDuration(context),
+      reverseTransitionDuration: AppDialogTransition.exitDuration(context),
+      pageBuilder: (_, _, _) => this,
+      transitionsBuilder: (_, animation, _, child) => FadeTransition(
+        opacity: AppDialogTransition.opacityFor(animation),
+        child: IgnorePointer(ignoring: animation.isAnimating, child: child),
+      ),
     );
     final result = navigator.push(route);
     void interrupt() {
@@ -228,6 +238,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           _ => null,
         };
         return AppNavigationShell(
+          backgroundColor: Colors.transparent,
           navigationVisible: step != OnboardingStep.mapScreenshot,
           navigationBuilder: (_, {required axis}) => ExcludeFocus(
             child: BottomNavBar(
@@ -245,7 +256,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   geometryChanges: _journeyScroll,
                   child: Stack(
                     fit: StackFit.expand,
-                    children: [widget.map, _buildControls(context, step)],
+                    children: [?widget.map, _buildControls(context, step)],
                   ),
                 ),
               ),

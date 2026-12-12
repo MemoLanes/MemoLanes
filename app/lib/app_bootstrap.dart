@@ -8,6 +8,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:memolanes/body/first_launch_setup.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_lifecycle_service.dart';
+import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/common/shortcut_handler_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
@@ -101,23 +102,8 @@ class AppBootstrap {
   );
   static bool _didApplyInitialLocale = false;
 
-  // TODO: This naive version is good enough for now, as we only have two locales.
-  // The one provided by the lib is kinda weird. e.g. It will map `zh-Hans-HK` to
-  // `en-US` (I guess `Hans` + `HK` is a weird case).
-  // Maybe related to: https://github.com/aissat/easy_localization/issues/372
-  static Locale selectInitialLocale(Locale deviceLocale) {
-    return deviceLocale.languageCode == 'zh'
-        ? const Locale('zh', 'CN')
-        : const Locale('en', 'US');
-  }
-
   static Future<Locale> applyInitialLocale(BuildContext context) async {
-    final saved = MMKVUtil.getStringOpt(MMKVKey.localePreference);
-    final locale = saved == 'zh-CN'
-        ? const Locale('zh', 'CN')
-        : saved == 'en-US'
-        ? const Locale('en', 'US')
-        : selectInitialLocale(context.deviceLocale);
+    final locale = preferredAppLocale;
     await context.setLocale(locale);
     return locale;
   }
@@ -202,7 +188,10 @@ class AppBootstrap {
 
   /// Runs the home page's startup UI in order, then releases pending shares.
   /// Call after the home page's first frame, when its Navigator is mounted.
-  static Future<void> completeUiStartup(BuildContext context) async {
+  static Future<void> completeUiStartup(
+    BuildContext context, {
+    required Future<void> Function(Listenable) showOnboarding,
+  }) async {
     if (!context.mounted) return;
     await showFirstLaunchSetupIfNeeded(context);
     if (!context.mounted) return;
@@ -222,14 +211,11 @@ class AppBootstrap {
       );
     }
     if (!context.mounted) return;
-    if (onboarding.isCurrentVersionPending()) {
-      await _shareImport.runBeforeStartupShare(
-        (shareArrivals) =>
-            onboarding.showGettingStarted(context, interruptOn: shareArrivals),
-      );
-    }
-    if (!context.mounted) return;
     await tryShowPermissionSheetIfFirstTime();
+    if (!context.mounted) return;
+    if (onboarding.isCurrentVersionPending()) {
+      await _shareImport.runBeforeStartupShare(showOnboarding);
+    }
     if (!context.mounted) return;
 
     if (!_uiReady.isCompleted) _uiReady.complete();

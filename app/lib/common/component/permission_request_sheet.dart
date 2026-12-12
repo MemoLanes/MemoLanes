@@ -129,7 +129,7 @@ class _PermissionRequestSheetContentState
       _location.granted &&
       (!Platform.isAndroid || _battery.granted) &&
       _notification.granted &&
-      (!_permissions.supportsMotionPermission || _motion.granted);
+      _motion.granted;
 
   void _closeSheet() {
     if (!mounted || _isClosing) return;
@@ -185,7 +185,7 @@ class _PermissionRequestSheetContentState
   }
 
   Future<void> _requestMotion({bool closeIfComplete = true}) async {
-    if (!_permissions.supportsMotionPermission || _motion.granted || !mounted) {
+    if (_motion.granted || !mounted) {
       return;
     }
     final effects = await _permissions.runMotionRequest();
@@ -260,17 +260,16 @@ class _PermissionRequestSheetContentState
             onTap: _requestLocation,
             onRationaleTap: _showLocationRationaleDialog,
           ),
-          if (_permissions.supportsMotionPermission)
-            _PermissionTile(
-              icon: Icons.directions_walk,
-              title: context.tr('permission_sheet.motion_title'),
-              description: context.tr(
-                'permission_sheet.motion_permission_reason',
-              ),
-              status: _motion,
-              onTap: _requestMotion,
-              onRationaleTap: _showMotionRationaleDialog,
+          _PermissionTile(
+            icon: Icons.directions_walk,
+            title: context.tr('permission_sheet.motion_title'),
+            description: context.tr(
+              'permission_sheet.motion_permission_reason',
             ),
+            status: _motion,
+            onTap: _requestMotion,
+            onRationaleTap: _showMotionRationaleDialog,
+          ),
           if (Platform.isAndroid)
             _PermissionTile(
               icon: Icons.battery_charging_full,

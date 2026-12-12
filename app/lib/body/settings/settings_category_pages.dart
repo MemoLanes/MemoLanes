@@ -1,6 +1,7 @@
 import 'package:memolanes/body/settings/appearance_picker.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_theme_controller.dart';
+import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:badges/badges.dart' as badges;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
@@ -24,6 +25,7 @@ import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/recording_health_service.dart';
+import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/utils.dart';
@@ -171,10 +173,11 @@ class _JourneyRecordingSettingsPageState
   }
 
   Future<void> _setSmartPowerSaving(bool enabled, GpsManager gpsManager) async {
-    if (enabled && !await Permission.sensors.isGranted) {
+    final motionPermission = PermissionService().motionPermission;
+    if (enabled && !await motionPermission.isGranted) {
       if (!mounted) return;
       await showPermissionRequestSheet(context);
-      if (!await Permission.sensors.isGranted) return;
+      if (!await motionPermission.isGranted) return;
     }
     if (!mounted || gpsManager.recordingStatus != GpsRecordingStatus.none) {
       return;
@@ -235,12 +238,16 @@ class AppearanceSettingsPage extends StatefulWidget {
 }
 
 class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
+  // Keep each language recognizable regardless of the current UI language.
+  static const _simplifiedChineseLabel = '简体中文';
+  static const _englishLabel = 'English';
+
   String _languageLabel(BuildContext context) {
     final localePreference = MMKVUtil.getStringOpt(MMKVKey.localePreference);
     if (localePreference == null) return context.tr('settings.language.system');
     return localePreference.startsWith('zh')
-        ? context.tr('settings.language.chinese')
-        : context.tr('settings.language.english');
+        ? _simplifiedChineseLabel
+        : _englishLabel;
   }
 
   Future<void> _selectLanguage() async {
@@ -258,27 +265,15 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
               context.tr('settings.language.system'),
             ),
             const SizedBox(height: 8),
-            _languageOption(
-              dialogContext,
-              'zh-CN',
-              context.tr('settings.language.chinese'),
-            ),
+            _languageOption(dialogContext, 'zh-CN', _simplifiedChineseLabel),
             const SizedBox(height: 8),
-            _languageOption(
-              dialogContext,
-              'en-US',
-              context.tr('settings.language.english'),
-            ),
+            _languageOption(dialogContext, 'en-US', _englishLabel),
           ],
         ),
       ),
     );
     if (!mounted || selected == null) return;
-    final locale = switch (selected) {
-      'zh-CN' => const Locale('zh', 'CN'),
-      'en-US' => const Locale('en', 'US'),
-      _ => _systemLocale(),
-    };
+    final locale = resolveAppLocale(selected);
     if (selected == 'system') {
       MMKVUtil.removeAppKey(MMKVKey.localePreference);
     } else {
@@ -286,13 +281,6 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
     }
     await context.setLocale(locale);
     if (mounted) setState(() {});
-  }
-
-  Locale _systemLocale() {
-    return WidgetsBinding.instance.platformDispatcher.locale.languageCode ==
-            'zh'
-        ? const Locale('zh', 'CN')
-        : const Locale('en', 'US');
   }
 
   Widget _languageOption(BuildContext context, String value, String title) {
