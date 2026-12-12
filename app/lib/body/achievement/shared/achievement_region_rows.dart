@@ -4,14 +4,7 @@ import 'package:memolanes/src/rust/api/achievement.dart';
 
 typedef RegionRows = Map<GeoEntityId, RegionEntity>;
 
-Future<RegionRows> loadAchievementRegionRows([GeoEntityId? parent]) async {
-  if (parent == null) {
-    final view = await regionLevelView(
-      layer: AchievementLayer.default_,
-      level: RegionKind.admin0,
-    );
-    return view.entries;
-  }
+Future<RegionRows> loadAchievementRegionChildren(GeoEntityId parent) async {
   final detail = await regionDetail(
     entityId: parent,
     layer: AchievementLayer.default_,

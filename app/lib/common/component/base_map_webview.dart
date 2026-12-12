@@ -50,8 +50,7 @@ class BaseMapWebview extends StatefulWidget {
   final MapBounds? flyToBounds;
   final MapView? flyToView;
 
-  /// A selected achievement owns its fit until cleared. Only a new revision
-  /// should refocus the region after a user has panned or zoomed the map.
+  /// A selected achievement owns its fit until cleared or the viewport changes.
   final int? cameraRevision;
   final String? achievementRegionGeoJson;
   final bool achievementRegionLoading;
@@ -60,6 +59,9 @@ class BaseMapWebview extends StatefulWidget {
   final void Function()? onMapMoved;
   final VoidCallback? onMapTap;
   final ValueChanged<MapCoordinate>? onCoordinateTap;
+
+  /// Invalidate delayed single taps even when navigation keeps the same camera.
+  final int? mapTapRevision;
   final void Function(MapView)? onRoughMapViewUpdate;
   final void Function(int)? onMapZoomChanged;
   final List<BaseMapJavaScriptChannel> extraJavaScriptChannels;
@@ -82,6 +84,7 @@ class BaseMapWebview extends StatefulWidget {
     this.onMapMoved,
     this.onMapTap,
     this.onCoordinateTap,
+    this.mapTapRevision,
     this.onRoughMapViewUpdate,
     this.onMapZoomChanged,
     this.extraJavaScriptChannels = const [],
@@ -105,7 +108,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   int _mapDocument = 0;
   int _mapTapLease = 0;
   int _regionGeneration = 0;
-  int? _confirmedCameraRevision;
+  bool _userMovedRegion = false;
 
   EdgeInsets get _boundsPadding =>
       widget.overlayPanel?.currentState?.mapFitPadding ??
@@ -228,8 +231,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     super.didUpdateWidget(oldWidget);
     if ((oldWidget.onMapTap != null) != (widget.onMapTap != null) ||
         oldWidget.onCoordinateTap != widget.onCoordinateTap ||
-        (widget.onCoordinateTap != null &&
-            oldWidget.cameraRevision != widget.cameraRevision)) {
+        oldWidget.mapTapRevision != widget.mapTapRevision) {
       _mapTapLease++;
       unawaited(_syncMapTapListener());
     }
@@ -238,9 +240,11 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if (!widget.achievementRegionLoading &&
         (oldWidget.achievementRegionLoading ||
             oldWidget.cameraRevision != widget.cameraRevision ||
+            (widget.cameraRevision != null &&
+                oldWidget.boundsPadding != widget.boundsPadding) ||
             oldWidget.achievementRegionGeoJson !=
                 widget.achievementRegionGeoJson)) {
-      _confirmedCameraRevision = null;
+      _userMovedRegion = false;
       unawaited(_syncAchievementRegion());
     }
     if (oldWidget.trackingMode != widget.trackingMode) {
@@ -328,7 +332,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     final generation = ++_regionGeneration;
     final revision = widget.cameraRevision;
     final feature = revision == null ? null : widget.achievementRegionGeoJson;
-    final bounds = feature != null && revision != _confirmedCameraRevision
+    // An acknowledgement only means JS accepted the command. A reload can
+    // interrupt its animation, so refit unless the user moved the camera.
+    final bounds = feature != null && !_userMovedRegion
         ? widget.flyToBounds
         : null;
     final command = jsonEncode({
@@ -353,7 +359,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           reply['generation'] != generation) {
         throw StateError('Achievement region command not acknowledged');
       }
-      if (bounds != null) _confirmedCameraRevision = revision;
     } catch (error, stackTrace) {
       if (!isCurrent()) return;
       log.error('[base_map_webview] Region sync failed: $error', stackTrace);
@@ -508,7 +513,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           jsObjectName: 'onMapMoved',
           allowedOriginRules: {'*'},
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted) return;
+            if (!mounted || !isMainFrame || !_readyForDisplay) return;
+            if (widget.cameraRevision != null) _userMovedRegion = true;
             widget.onMapMoved?.call();
           },
         ),
@@ -519,6 +525,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           allowedOriginRules: {'*'},
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
             if (!mounted || !isMainFrame || _readyForDisplay) return;
+            final document = int.tryParse(message?.data?.toString() ?? '');
+            if (document != null && document != _mapDocument) return;
             final recoveredAfterReload = _webGlRecoveryReloadInProgress;
             _webGlRecoveryReloadInProgress = false;
             _updateLocationMarker();

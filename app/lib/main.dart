@@ -50,7 +50,6 @@ void main() async {
 
       final gpsManager = GpsManager();
       final updateNotifier = UpdateNotifier();
-      final achievementStatsStore = AchievementStatsStore();
 
       runApp(
         _appRoot(
@@ -59,7 +58,7 @@ void main() async {
               // Do NOT use `create: (_) => gpsManager` here
               ChangeNotifierProvider.value(value: gpsManager),
               ChangeNotifierProvider.value(value: updateNotifier),
-              ChangeNotifierProvider.value(value: achievementStatsStore),
+              ChangeNotifierProvider(create: (_) => AchievementStatsStore()),
               ChangeNotifierProvider(create: (_) => AppThemeController()),
             ],
             child: const MyApp(),

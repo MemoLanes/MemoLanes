@@ -1,5 +1,6 @@
 import { LngLat, Map as MapLibreMap } from "maplibre-gl";
-import { CanvasMeshLayer } from "../../static/layers/canvas-mesh-layer";
+import { achievementFogMask } from "../../static/layers/achievement-region-mask";
+import { JourneyCanvasLayer } from "../../static/layers/journey-canvas-layer";
 import { JOURNEY_LAYER_ID } from "../../static/layers/journey-layer-interface";
 import { createAchievementRegionOverlay } from "../../static/achievement-region-overlay";
 import { FlutterBridge } from "../../static/flutter-bridge";
@@ -32,7 +33,7 @@ function feature(id, west, south, east, north) {
   };
 }
 
-const highlight = (map) =>
+const regionMask = (map) =>
   map
     .getLayersOrder()
     .map((id) => map.getLayer(id))
@@ -114,17 +115,24 @@ export async function checkAchievementRevealPixels(check) {
     window.EXTERNAL_PARAMS = { ...params, cgi_endpoint: "." };
     try {
       await waitForIdle(map);
-      const layer = new CanvasMeshLayer(
+      const refreshes = new Set();
+      const layer = new JourneyCanvasLayer(
         map,
+        {
+          registerTileBufferCallback() {},
+          unregisterTileBufferCallback() {},
+          registerRefreshCallback(callback) {
+            refreshes.add(callback);
+          },
+          unregisterRefreshCallback(callback) {
+            refreshes.delete(callback);
+          },
+        },
         JOURNEY_LAYER_ID,
         fog,
         [0, 0, 0, 0],
-        {
-          registerRefreshCallback() {},
-          unregisterRefreshCallback() {},
-        },
       );
-      map.addLayer(layer);
+      layer.initialize();
       const set = createAchievementRegionOverlay(map);
       const box = feature("box", -18, -15, 18, 15);
       box.geometry.coordinates.push(
@@ -254,6 +262,16 @@ export async function checkAchievementRevealPixels(check) {
           outside,
           "other polar meridians have two layers",
         );
+        map.setProjection({ type: "vertical-perspective" });
+        map.jumpTo({ center: [0, 81], zoom: 11 });
+        set(feature("polar-detail", -1, 80, 0, 82));
+        const [west, east] = await readPixelsAt(map, [
+          { x: 140, y: 120 },
+          { x: 220, y: 120 },
+        ]);
+        assertPixel(west, core, "the enlarged globe keeps the selected tile");
+        assertPixel(east, outside, "the enlarged globe aligns the region edge");
+        map.setProjection({ type });
         map.setTransformConstrain(null);
         map.jumpTo({ center: [0, 0], zoom: 2 });
       }
@@ -266,7 +284,7 @@ export async function checkAchievementRevealPixels(check) {
       ctx.fillStyle = `rgba(${rgb.join(",")}, ${fog[3]})`;
       ctx.fillRect(0, 0, 512, 512);
       ctx.clearRect(0, 254, 512, 4);
-      layer.setMercator(canvas, [0, 0, 1, 1, 0]);
+      layer.meshLayer.setMercator(canvas, [0, 0, 1, 1, 0]);
       set(box);
       const [inTrack, inHole, outTrack, nearby] = await readPixelsAt(map, [
         ...probes,
@@ -288,11 +306,34 @@ export async function checkAchievementRevealPixels(check) {
       assertPixel(restored, baseline, "clearing restores the original fog");
       assertPixel(originalTrack, base, "clearing preserves the track");
 
+      set(box);
+      await waitForRender(map);
+      const gl = map.getCanvas().getContext("webgl2");
+      const oldMask = achievementFogMask(map, gl);
+      check(
+        gl.isTexture(oldMask) && refreshes.size === 1,
+        "the old style owns a mask and a refresh listener",
+      );
       map.setStyle(
-        { version: 8, projection: { type }, sources: {}, layers: [] },
+        {
+          version: 8,
+          projection: { type },
+          sources: {},
+          layers: [{ id: JOURNEY_LAYER_ID, type: "background" }],
+        },
         { diff: false },
       );
       await waitForIdle(map);
+      layer.remove();
+      check(
+        !gl.isTexture(oldMask) && refreshes.size === 0,
+        "replacing a style releases its mask and refresh listener",
+      );
+      check(
+        map.getLayer(JOURNEY_LAYER_ID)?.type === "background",
+        "cleanup preserves the replacement style's layer of the same name",
+      );
+      map.removeLayer(JOURNEY_LAYER_ID);
       set(feature("empty", -18, -15, 18, 15));
       map.jumpTo({ center: [0, 0] });
       const [transparent] = await readPixelsAt(map, project([0, 0]));
@@ -321,6 +362,7 @@ export async function checkAchievementRegionCommands(check) {
   };
   const previous = window.EXTERNAL_PARAMS;
   const previousTap = window.onMapTap;
+  const previousView = window.onMapViewChanged;
   const { controller, map, container, dispose } = createMapControllerFixture({
     projection: "mercator",
     custom_basemap: true,
@@ -364,7 +406,7 @@ export async function checkAchievementRegionCommands(check) {
       "only the new tab receives a tap at its map coordinates",
     );
     check(
-      window.getCurrentMapView() === start && !highlight(map),
+      window.getCurrentMapView() === start && !regionMask(map),
       "opening Achievements does not select a region or move the camera",
     );
 
@@ -389,7 +431,7 @@ export async function checkAchievementRegionCommands(check) {
       ack.document === 21 &&
         ack.generation === 2 &&
         map.isMoving() &&
-        !highlight(map),
+        !regionMask(map),
       "the replacement flies to its bounds before showing the mask",
     );
     check(
@@ -398,8 +440,8 @@ export async function checkAchievementRegionCommands(check) {
     );
     await waitForIdle(map);
     check(
-      !!highlight(map) && Math.abs(map.getCenter().lng - 33) < 0.01,
-      "the latest selection is highlighted at its destination",
+      !!regionMask(map) && Math.abs(map.getCenter().lng - 33) < 0.01,
+      "the mask appears at the latest destination",
     );
     for (const corner of [
       [29, 20],
@@ -411,26 +453,37 @@ export async function checkAchievementRegionCommands(check) {
         "the entire region is visible above the card",
       );
     }
+    const views = [];
+    window.onMapViewChanged = {
+      postMessage: (value) => views.push(JSON.parse(value)),
+    };
+    map.fire("idle");
     map.jumpTo({ center: [1, 2], zoom: 4 });
+    map.fire("idle");
+    map.fire("idle");
+    check(
+      views.length === 2 && views[1].lng === 1 && views[1].lat === 2,
+      "a quick manual pan saves its final position once for WebView recovery",
+    );
     const manual = window.getCurrentMapView();
     request(3, 2, 33);
     map.setStyle(style, { diff: false });
     await waitForIdle(map);
     check(
-      window.getCurrentMapView() === manual && !!highlight(map),
+      window.getCurrentMapView() === manual && !!regionMask(map),
       "retry and style restoration preserve the manual camera and polygon",
     );
     request(4, 3, -60);
     request(5, 3, null);
     await waitForIdle(map);
     check(
-      !highlight(map) && map.getLayersOrder().join() === baseline,
+      !regionMask(map) && map.getLayersOrder().join() === baseline,
       "leaving the tab cancels an in-flight reveal and keeps the basemap",
     );
     const cleared = window.getCurrentMapView();
     request(6, 3, -60, 21, false);
     check(
-      !!highlight(map) &&
+      !!regionMask(map) &&
         map.getPadding().bottom === 72 &&
         window.getCurrentMapView() === cleared,
       "a recovered document restores the drawing and padding without refitting",
@@ -440,14 +493,14 @@ export async function checkAchievementRegionCommands(check) {
     map.resize();
     request(8, 3, -60);
     check(
-      !map.isMoving() && !highlight(map),
+      !map.isMoving() && !regionMask(map),
       "the WebView is too small to fit",
     );
     container.style.height = "380px";
     map.resize();
     await waitForIdle(map);
     check(
-      Math.abs(map.getCenter().lng + 60) < 0.01 && !!highlight(map),
+      Math.abs(map.getCenter().lng + 60) < 0.01 && !!regionMask(map),
       "a previously cleared revision can fit after a pending resize",
     );
     request(9, 3, null);
@@ -455,12 +508,12 @@ export async function checkAchievementRegionCommands(check) {
     request(10, 3, null);
     await waitForIdle(map);
     check(
-      Math.abs(map.getCenter().lng - 55) < 0.01 && !highlight(map),
+      Math.abs(map.getCenter().lng - 55) < 0.01 && !regionMask(map),
       "retrying a clear does not stop a new journey animation",
     );
     request(11, 4, 33);
     await waitForIdle(map);
-    const mask = highlight(map);
+    const mask = regionMask(map);
     window.applyAchievementRegionCommand({
       document: 21,
       generation: 12,
@@ -470,15 +523,43 @@ export async function checkAchievementRegionCommands(check) {
       padding: { top: 24, right: 24, bottom: 24, left: 24 },
     });
     check(
-      !!mask && highlight(map) === mask && map.isMoving(),
-      "collapsing the card keeps the highlight visible while refitting",
+      !!mask && regionMask(map) === mask && map.isMoving(),
+      "collapsing the card keeps the mask visible while refitting",
     );
     await waitForIdle(map);
-    check(highlight(map) === mask, "a refit reuses the same region mask");
+    check(regionMask(map) === mask, "a refit reuses the same region mask");
+    // Resizing a split-screen map can leave the card's padding unchanged.
+    container.style.width = "160px";
+    map.resize();
+    await waitForIdle(map);
+    for (const corner of [
+      [29, 20],
+      [37, 28],
+    ]) {
+      const { x } = map.project(corner);
+      check(
+        x >= 23 && x <= 137,
+        "the narrowed map must still fit both sides of the region",
+      );
+    }
+    check(
+      regionMask(map) === mask,
+      "a viewport resize keeps the selected mask",
+    );
+    // MapLibre also signals context loss before a worker restart, while
+    // the previous style is still attached.
+    map.fire("webglcontextlost", {
+      originalEvent: new Event("webglcontextlost"),
+    });
+    check(
+      !map.getLayer(JOURNEY_LAYER_ID),
+      "loss retires the old journey layer",
+    );
     return "Achievement map taps, camera fitting, reveal, replacement and cleanup";
   } finally {
     dispose();
     window.onMapTap = previousTap;
+    window.onMapViewChanged = previousView;
     window.EXTERNAL_PARAMS = previous;
   }
 }
@@ -553,7 +634,7 @@ export async function checkAchievementGlobeTransition(check) {
         samples.length > 2 && Math.min(...samples) >= floor - 0.05,
         `Region ${box} zoomed out to ${Math.min(...samples)} between ${samples[0]} and ${globeZoom()}`,
       );
-      check(!!highlight(map), `Region ${box} was not revealed after fitting`);
+      check(!!regionMask(map), `Region ${box} was not revealed after fitting`);
 
       // On a globe, parallels and meridians curve between the corners.
       const edge = [];
@@ -600,7 +681,7 @@ export async function checkAchievementGlobeTransition(check) {
     });
     await waitForIdle(map);
     check(
-      !highlight(map) &&
+      !regionMask(map) &&
         Object.values(map.getPadding()).every((value) => value === 0),
       "clearing the region restores normal navigation",
     );
@@ -641,7 +722,7 @@ export async function checkPolarAchievementRegion(check) {
     };
     window.applyAchievementRegionCommand(request);
     check(
-      !map.isMoving() && !highlight(map),
+      !map.isMoving() && !regionMask(map),
       "a polar fit also waits for space",
     );
     container.style.height = "440px";
@@ -650,7 +731,7 @@ export async function checkPolarAchievementRegion(check) {
     check(
       map.getCenter().lat > 80 &&
         map.getProjection().type === "vertical-perspective" &&
-        !!highlight(map),
+        !!regionMask(map),
       "the deferred polar flight keeps its globe projection until reveal",
     );
     window.applyAchievementRegionCommand({
@@ -660,7 +741,7 @@ export async function checkPolarAchievementRegion(check) {
       bounds: null,
     });
     check(
-      !highlight(map) && map.getPadding().bottom === 0,
+      !regionMask(map) && map.getPadding().bottom === 0,
       "leaving a polar region removes its special padding",
     );
     return "Achievement polar region fit and camera cleanup";

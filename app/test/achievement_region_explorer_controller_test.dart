@@ -97,6 +97,149 @@ class _PendingGeometryApi implements RustLibApi {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('refresh keeps the selection and updates both levels on back', () async {
+    final f = Fixture();
+    await f.initialize();
+    final c = f.controller();
+    addTearDown(c.dispose);
+    c.refresh();
+    f.rootPending.last.complete(f.root);
+    await flush();
+    c.changeSort(AchievementRegionSort.coverage);
+    c.select(b);
+    c.select(b);
+    c.openSelectedChildren();
+    f.geometryPending[b]!.complete(geometry(b));
+    f.childPending.last.complete(f.child);
+    await flush();
+    c.select(leaf);
+    f.geometryPending[leaf]!.complete(geometry(leaf));
+    await flush();
+    final revision = c.cameraRevision;
+    final outline = c.outline;
+
+    c.refresh();
+    final oldRoot = f.rootPending.last;
+    final oldChild = f.childPending.last;
+    c.refresh();
+    final updatedCountry = row('B', children: true, area: 20);
+    final updatedChild = row('Leaf', area: 15);
+    f.childPending.last.complete({leaf: updatedChild});
+    await flush();
+    expect(c.selectedEntity, same(updatedChild));
+    expect(c.outline, same(outline));
+    expect(c.cameraRevision, revision);
+
+    c.back();
+    expect(c.isLoading, isTrue);
+    f.rootPending.last.complete({...f.root, b: updatedCountry});
+    await flush();
+    oldRoot.complete(f.root);
+    oldChild.completeError(StateError('stale child error'));
+    await flush();
+    expect(c.rows.keys, [b, a]);
+    expect(c.selectedEntity, same(updatedCountry));
+    expect(c.sortMode, AchievementRegionSort.coverage);
+    expect(c.listError, isNull);
+    expect(c.outline?.entityId, b);
+    expect(f.geometryRequests, [b, leaf]);
+  });
+
+  test(
+    'a refreshed root discards a removed country and late replies',
+    () async {
+      final f = Fixture();
+      await f.initialize();
+      final c = f.controller();
+      addTearDown(c.dispose);
+      c.refresh();
+      f.rootPending.last.complete(f.root);
+      await flush();
+      c.select(b);
+      c.openSelectedChildren();
+      c.refresh();
+      f.rootPending.last.complete({a: f.root[a]!});
+      await flush();
+      f.geometryPending[b]!.complete(geometry(b));
+      for (final pending in f.childPending) {
+        pending.complete(f.child);
+      }
+      await flush();
+      expect(c.depth, 0);
+      expect(c.rows.keys, [a]);
+      expect(c.selectedId, isNull);
+      expect(c.outline, isNull);
+      expect(c.cameraRevision, 0);
+    },
+  );
+
+  test('a cached flag tap waits for the list unless superseded', () async {
+    final f = Fixture();
+    await f.initialize();
+    final c = f.controller();
+    addTearDown(c.dispose);
+    c.refresh();
+    var publishedTap = c.tapRevision;
+    c.addListener(() => publishedTap = c.tapRevision);
+    c.select(b);
+    expect(publishedTap, c.tapRevision);
+    c.showCountryRanking();
+    f.rootPending.last.complete(f.root);
+    await flush();
+    expect(f.geometryRequests, isEmpty);
+
+    c.openRoot();
+    c.select(b);
+    c.select(a);
+    expect(f.geometryRequests, isEmpty);
+    f.rootPending.last.complete(f.root);
+    await flush();
+    expect(c.selectedId, a);
+    expect(f.geometryRequests, [a]);
+  });
+
+  test(
+    'card navigation cancels delayed map picks and picks awaiting rows',
+    () async {
+      final f = Fixture();
+      await f.initialize();
+      final pending = Completer<List<GeoEntityId>>();
+      final c = f.controller(
+        locate: ({required lng, required lat}) => pending.future,
+      );
+      addTearDown(c.dispose);
+      c.refresh();
+      f.rootPending.last.complete(f.root);
+      await flush();
+      final beforeCollapse = c.tapRevision;
+      c.toggleCollapsed();
+      expect(c.tapRevision, greaterThan(beforeCollapse));
+      final lookup = c.selectAt(lng: 1, lat: 1);
+      final tap = c.tapRevision;
+      expect(c.requestBack(), isTrue);
+      expect(c.tapRevision, greaterThan(tap));
+      pending.complete([leaf, b]);
+      await lookup;
+      expect(c.selectedId, isNull);
+
+      c.select(b);
+      c.openSelectedChildren();
+      await c.selectAt(lng: 1, lat: 1);
+      expect(c.requestBack(), isTrue);
+      f.childPending.last.complete(f.child);
+      await flush();
+      expect(c.selectedId, b);
+      expect(f.geometryRequests, [b]);
+
+      c.openSelectedChildren();
+      await c.selectAt(lng: 1, lat: 1);
+      f.childPending.last.complete(f.child);
+      await flush();
+      expect(c.selectedId, leaf);
+      expect(f.geometryRequests, [b, leaf]);
+    },
+  );
+
   test('foreign map picks survive a loading child and replace the root selection in one fit', () async {
     final f = Fixture();
     await f.initialize();

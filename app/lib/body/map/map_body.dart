@@ -329,10 +329,9 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
           : outline?.bounds,
       achievementRegionGeoJson: outline?.featureGeojson,
       achievementRegionLoading: regions?.isGeometryLoading ?? false,
-      cameraRevision: outline == null
-          ? null
-          : Object.hash(regions!.cameraRevision, padding),
+      cameraRevision: outline == null ? null : regions!.cameraRevision,
       boundsPadding: padding,
+      mapTapRevision: regions?.tapRevision,
       onCoordinateTap: regions == null ? null : _handleRegionTap,
       flyToView: widget.mode == MapMode.journeys
           ? widget.journeys.returnToView

@@ -75,7 +75,7 @@ class _Controller extends PlatformInAppWebViewController {
 
   @override
   Future<void> loadFile({required String assetFilePath}) async {
-    push('readyForDisplay');
+    push('readyForDisplay', 0);
   }
 
   @override
@@ -116,6 +116,7 @@ class _Fixture {
 
   Future<void> show({
     int? revision,
+    int? tapRevision,
     bool loading = false,
     double bottom = 300,
     VoidCallback? recordTap,
@@ -129,6 +130,7 @@ class _Fixture {
           home: BaseMapWebview(
             mapRendererProxy: renderer,
             cameraRevision: revision,
+            mapTapRevision: tapRevision,
             achievementRegionGeoJson: revision == null ? null : _feature,
             achievementRegionLoading: loading,
             flyToBounds: revision == null ? journey : _bounds,
@@ -147,9 +149,9 @@ class _Fixture {
     await tester.pumpAndSettle();
   }
 
-  Future<void> reload() async {
+  Future<void> reload(int document) async {
     webView.platform.params.onLoadStart!(native, WebUri('about:blank'));
-    controller.push('readyForDisplay');
+    controller.push('readyForDisplay', document);
     await tester.pumpAndSettle();
   }
 }
@@ -180,7 +182,24 @@ void main() {
     expect(taps, 1);
   });
 
-  testWidgets('selection and card changes fit once per requested revision', (
+  testWidgets(
+    'changing list levels retires a delayed tap without moving the camera',
+    (tester) async {
+      final map = _Fixture(tester);
+      final points = <MapCoordinate>[];
+      await map.show(revision: 1, tapRevision: 1, coordinateTap: points.add);
+      await map.connect();
+      await map.show(revision: 1, tapRevision: 2, coordinateTap: points.add);
+      const point = {'document': 0, 'lng': 121, 'lat': 31};
+      map.controller.push('onMapTap', {...point, 'lease': 0});
+      expect(points, isEmpty);
+      map.controller.push('onMapTap', {...point, 'lease': 1});
+      expect(points, [(lng: 121.0, lat: 31.0)]);
+      expect(map.controller.commands, hasLength(1));
+    },
+  );
+
+  testWidgets('selection, padding changes and reloads respect manual panning', (
     tester,
   ) async {
     final map = _Fixture(tester);
@@ -196,13 +215,25 @@ void main() {
     });
     expect(commands.single['padding']['bottom'], 300);
     await map.show(revision: 1, bottom: 200);
-    expect(commands, hasLength(1));
-    await map.show(revision: 2, bottom: 60);
     expect(commands, hasLength(2));
+    expect(commands.last['padding']['bottom'], 200);
+    await map.show(revision: 2, bottom: 60);
+    expect(commands, hasLength(3));
     expect(commands.last['padding']['bottom'], 60);
     expect(commands.last['bounds'], isNotNull);
-    await map.reload();
+    await map.reload(0); // A delayed ready message from the old page.
+    expect(commands, hasLength(3));
+    map.controller.push('readyForDisplay', 1);
+    await tester.pumpAndSettle();
     expect(commands.last['document'], 1);
+    expect(
+      commands.last['bounds'],
+      isNotNull,
+      reason: 'resume an interrupted fit',
+    );
+    map.controller.push('onMapMoved');
+    await map.reload(2);
+    expect(commands.last['document'], 2);
     expect(commands.last['featureGeoJson'], _feature);
     expect(commands.last['bounds'], isNull, reason: 'preserve manual panning');
     expect(

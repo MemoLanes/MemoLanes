@@ -6,7 +6,6 @@ import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
 import 'package:memolanes/constants/app_typography.dart';
-import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
 import 'package:memolanes/theme/app_colors.dart';
 
 class AchievementRegionList extends StatelessWidget {
@@ -38,18 +37,49 @@ class AchievementRegionList extends StatelessWidget {
               ),
             ),
           Expanded(
-            child: controller.rows.isEmpty
-                ? PageContentLayout(children: [_listPlaceholder(context)])
-                : AchievementRegionRanking(
-                    stage: controller.currentLevel,
-                    worldview: worldview,
-                    sort: controller.sortMode,
-                    onSort: controller.changeSort,
-                    onSelected: controller.select,
+            child: PageContentLayout(
+              key: PageStorageKey((controller.parent, controller.sortMode)),
+              children: [
+                if (controller.rows.isEmpty)
+                  _listPlaceholder(context)
+                else ...[
+                  AchievementRegionSortControl(
+                    value: controller.sortMode,
+                    onChanged: controller.changeSort,
                   ),
+                  const SizedBox(height: 12),
+                  _regionCard(worldview),
+                ],
+              ],
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _regionCard(String worldview) {
+    final countries = controller.parent == null;
+    final reserveChevronSpace = controller.rows.values.any(
+      (row) => row.hasChildren,
+    );
+    return OptionCard(
+      useSafeArea: false,
+      children: [
+        for (final row in controller.rows.entries)
+          _RegionAreaListTile(
+            item: RegionAreaSummary.fromEntity(
+              row.value,
+              worldview,
+              showFlag: countries,
+            ),
+            showIcon: countries,
+            reserveChevronSpace: reserveChevronSpace,
+            hasChildren: row.value.hasChildren,
+            selected: row.key == controller.selectedId,
+            onTap: () => controller.select(row.key),
+          ),
+      ],
     );
   }
 
@@ -144,54 +174,6 @@ class _SelectedArea extends StatelessWidget {
             ),
         ],
       ),
-    );
-  }
-}
-
-class AchievementRegionRanking extends StatelessWidget {
-  const AchievementRegionRanking({
-    super.key,
-    required this.stage,
-    required this.worldview,
-    required this.sort,
-    required this.onSort,
-    required this.onSelected,
-  });
-
-  final RegionCardLevel stage;
-  final String worldview;
-  final AchievementRegionSort sort;
-  final ValueChanged<AchievementRegionSort> onSort;
-  final ValueChanged<GeoEntityId> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final showFlags = stage.parent == null;
-    final reserveChevronSpace = stage.rows.values.any((row) => row.hasChildren);
-    return PageContentLayout(
-      key: PageStorageKey((stage.parent, sort)),
-      children: [
-        AchievementRegionSortControl(value: sort, onChanged: onSort),
-        const SizedBox(height: 12),
-        OptionCard(
-          useSafeArea: false,
-          children: [
-            for (final row in stage.rows.entries)
-              _RegionAreaListTile(
-                item: RegionAreaSummary.fromEntity(
-                  row.value,
-                  worldview,
-                  showFlag: showFlags,
-                ),
-                showIcon: showFlags,
-                reserveChevronSpace: reserveChevronSpace,
-                hasChildren: row.value.hasChildren,
-                selected: row.key == stage.selected,
-                onTap: () => onSelected(row.key),
-              ),
-          ],
-        ),
-      ],
     );
   }
 }

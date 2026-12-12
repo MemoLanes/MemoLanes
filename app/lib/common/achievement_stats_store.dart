@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/log.dart';
+import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/achievement/layer.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart' as achievement_api;
@@ -87,6 +88,13 @@ class AchievementCountryStats {
 }
 
 class AchievementStatsStore extends ChangeNotifier {
+  AchievementStatsStore({WorldviewManager? worldviewManager})
+    : _worldview = worldviewManager ?? WorldviewManager.instance {
+    _worldview.activating.addListener(_onActivation);
+  }
+
+  final WorldviewManager _worldview;
+  int _countryGeneration = 0;
   AchievementAreaStats? _stats;
   List<AchievementCountryStats> _countries = const [];
   bool _hasCountryStats = false;
@@ -104,6 +112,26 @@ class AchievementStatsStore extends ChangeNotifier {
   bool get isCountryStatsLoading => _countryStatsInFlight != null;
   bool get hasStats => _stats != null;
   bool get hasCountryStats => _hasCountryStats;
+
+  // Country IDs, names and totals belong to the active geo data. An old
+  // response must neither populate the new grid nor finish its request.
+  void _onActivation() {
+    if (!_worldview.activating.value) return;
+    _countryGeneration++;
+    _countryStatsInFlight = null;
+    _countries = const [];
+    _hasCountryStats = false;
+    _countryStatsError = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _worldview.activating.removeListener(_onActivation);
+    _countryGeneration++;
+    _areaInFlight = null;
+    super.dispose();
+  }
 
   Future<void> refresh() async {
     await Future.wait<void>([_refreshAreaStats(), _refreshCountryStats()]);
@@ -131,11 +159,12 @@ class AchievementStatsStore extends ChangeNotifier {
   }
 
   Future<void> _refreshCountryStats() {
+    if (_worldview.activating.value) return Future.value();
     final inFlight = _countryStatsInFlight;
     if (inFlight != null) return inFlight;
 
     _countryStatsError = null;
-    final future = _loadAndUpdateCountryStats();
+    final future = _loadAndUpdateCountryStats(_countryGeneration);
     _countryStatsInFlight = future;
     notifyListeners();
     return future;
@@ -158,15 +187,17 @@ class AchievementStatsStore extends ChangeNotifier {
       didChange = true;
     }
 
+    if (_areaInFlight == null) return; // Disposed during the read.
     _areaInFlight = null;
     if (didChange) notifyListeners();
   }
 
-  Future<void> _loadAndUpdateCountryStats() async {
+  Future<void> _loadAndUpdateCountryStats(int generation) async {
     var didChange = false;
 
     try {
       final nextCountries = await _fetchCountryStats();
+      if (generation != _countryGeneration) return;
       if (!_countryListsApproximatelyEqual(_countries, nextCountries)) {
         _countries = List.unmodifiable(nextCountries);
         _hasCountryStats = true;
@@ -176,6 +207,7 @@ class AchievementStatsStore extends ChangeNotifier {
         didChange = true;
       }
     } catch (error, stackTrace) {
+      if (generation != _countryGeneration) return;
       log.error('load achievement countries failed: $error', stackTrace);
       _countryStatsError = error;
       didChange = true;

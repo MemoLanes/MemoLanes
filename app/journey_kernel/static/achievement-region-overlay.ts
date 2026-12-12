@@ -22,32 +22,33 @@ export function prepareAchievementRegionStyle(
 export function createAchievementRegionOverlay(map: MapLibreMap) {
   let current: AchievementRegionFeature | null = null;
   let installed: {
-    id: string;
+    mask: AchievementRegionMask;
     layer: NonNullable<ReturnType<MapLibreMap["getLayer"]>>;
   } | null = null;
 
-  const ownsLiveLayer = () =>
-    installed !== null && map.getLayer(installed.id) === installed.layer;
-
   const retire = () => {
-    if (ownsLiveLayer()) map.removeLayer(installed!.id);
+    if (!installed) return;
+    const { mask, layer } = installed;
     installed = null;
+    if (map.getLayer(mask.id) === layer) map.removeLayer(mask.id);
+    // A full style replacement drops custom layers without calling onRemove.
+    else mask.onRemove();
   };
 
   const sync = (reserved?: ReadonlySet<string>) => {
-    const style = map.getStyle();
-    if (!style || !current) return;
+    if (!current || !map.getStyle()) return;
     const before = map.getLayer(JOURNEY_LAYER_ID)
       ? JOURNEY_LAYER_ID
       : undefined;
-    if (installed && ownsLiveLayer()) {
-      if (!reserved?.has(installed.id)) {
+    if (installed) {
+      const { id } = installed.mask;
+      if (map.getLayer(id) === installed.layer && !reserved?.has(id)) {
         const layers = map.getLayersOrder();
         if (
-          layers.indexOf(installed.id) !==
+          layers.indexOf(id) !==
           (before ? layers.indexOf(before) : layers.length) - 1
         ) {
-          map.moveLayer(installed.id, before);
+          map.moveLayer(id, before);
         }
         return;
       }
@@ -57,17 +58,16 @@ export function createAchievementRegionOverlay(map: MapLibreMap) {
     for (let i = 1; reserved?.has(id) || map.getLayer(id); i++) {
       id = `${preferredId}-${i}`;
     }
-    map.addLayer(new AchievementRegionMask(id, current), before);
+    const mask = new AchievementRegionMask(id, current);
+    map.addLayer(mask, before);
     const layer = map.getLayer(id);
-    if (layer) installed = { id, layer };
+    if (layer) installed = { mask, layer };
   };
   const restore = () => sync();
 
   reassignOnCollision.set(map, (nextStyle) => {
-    if (
-      installed &&
-      nextStyle.layers.some((layer) => layer.id === installed!.id)
-    ) {
+    const id = installed?.mask.id;
+    if (id && nextStyle.layers.some((layer) => layer.id === id)) {
       // Custom layers aren't serialized for a style diff, so release the incoming
       // name before MapLibre tries to add a basemap layer with that name.
       sync(new Set(nextStyle.layers.map((layer) => layer.id)));
@@ -75,6 +75,8 @@ export function createAchievementRegionOverlay(map: MapLibreMap) {
   });
   map.on("style.load", restore);
   map.once("remove", () => {
+    installed?.mask.onRemove();
+    installed = current = null;
     map.off("style.load", restore);
     reassignOnCollision.delete(map);
   });

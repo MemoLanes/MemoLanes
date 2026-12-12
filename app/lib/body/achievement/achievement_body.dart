@@ -76,9 +76,7 @@ class _AchievementBodyState extends State<AchievementBody> {
 
   void _refreshStats() {
     context.read<AchievementStatsStore>().refresh();
-    if (!widget.controller.showingRegions) {
-      widget.controller.openRoot();
-    }
+    widget.controller.refresh();
   }
 
   @override

@@ -9,7 +9,10 @@ import {
 import type { AchievementRegionFeature } from "../achievement-region-overlay";
 import { JOURNEY_LAYER_ID } from "./journey-layer-interface";
 import { tileXYZToKey } from "./utils";
-import { createLinearClampedTexture2D } from "./webgl-texture";
+import {
+  createLinearClampedTexture2D,
+  createShaderProgram,
+} from "./webgl-resources";
 
 const extent = 8192;
 const tileSize = 512;
@@ -28,45 +31,6 @@ export function achievementFogMask(
   gl: WebGLRenderingContext,
 ) {
   return masks.get(map)?.textureFor(gl) ?? null;
-}
-
-function createProgram(
-  gl: WebGL2RenderingContext,
-  vertex: string,
-  fragment: string,
-) {
-  const program = gl.createProgram();
-  try {
-    for (const [type, source] of [
-      [gl.VERTEX_SHADER, vertex],
-      [gl.FRAGMENT_SHADER, fragment],
-    ] as const) {
-      const shader = gl.createShader(type)!;
-      try {
-        gl.shaderSource(shader, source);
-        gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-          throw new Error(
-            gl.getShaderInfoLog(shader) ??
-              "Cannot compile achievement mask shader",
-          );
-        }
-        gl.attachShader(program, shader);
-      } finally {
-        gl.deleteShader(shader);
-      }
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(
-        gl.getProgramInfoLog(program) ?? "Cannot link achievement mask shader",
-      );
-    }
-    return program;
-  } catch (error) {
-    gl.deleteProgram(program);
-    throw error;
-  }
 }
 
 const maskFragment = `#version 300 es
@@ -169,6 +133,11 @@ function createMaskTarget(
     mask,
     0,
   );
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(framebuffer);
+    gl.deleteTexture(mask);
+    return;
+  }
   return { texture: mask, framebuffer, width, height };
 }
 
@@ -181,8 +150,10 @@ function deleteMaskTarget(
   gl.deleteTexture(target.texture);
 }
 
+type ScreenProgram = NonNullable<ReturnType<typeof screenProgram>>;
 function screenProgram(gl: WebGL2RenderingContext, fragment: string) {
-  const program = createProgram(gl, screenVertex, fragment);
+  const program = createShaderProgram(gl, screenVertex, fragment);
+  if (!program) return;
   return {
     program,
     source: gl.getUniformLocation(program, "u_source"),
@@ -190,12 +161,12 @@ function screenProgram(gl: WebGL2RenderingContext, fragment: string) {
   };
 }
 
-type ProjectionProgram = ReturnType<typeof projectionProgram>;
+type ProjectionProgram = NonNullable<ReturnType<typeof projectionProgram>>;
 function projectionProgram(
   gl: WebGL2RenderingContext,
   args: CustomRenderMethodInput,
 ) {
-  const program = createProgram(
+  const program = createShaderProgram(
     gl,
     `#version 300 es
 ${args.shaderData.vertexShaderPrelude}
@@ -208,6 +179,7 @@ void main() {
 }`,
     maskFragment,
   );
+  if (!program) return;
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   return {
     program,
@@ -217,6 +189,8 @@ void main() {
     transition: uniform("u_projection_transition"),
     clippingPlane: uniform("u_projection_clipping_plane"),
     tileMercatorCoords: uniform("u_projection_tile_mercator_coords"),
+    tileOrigin: uniform("u_projection_tile_origin"),
+    tileOriginPosition: uniform("u_projection_tile_origin_position"),
   };
 }
 
@@ -260,9 +234,10 @@ export class AchievementRegionMask implements CustomLayerInterface {
   private target?: MaskTarget;
   private feathered?: MaskTarget;
   private scratch?: MaskTarget;
-  private filter?: ReturnType<typeof screenProgram>;
-  private distance?: ReturnType<typeof screenProgram>;
+  private filter?: ScreenProgram;
+  private distance?: ScreenProgram;
   private regionTexture: WebGLTexture | null = null;
+  private renderedView?: string;
 
   constructor(id: string, feature: AchievementRegionFeature) {
     this.id = id;
@@ -323,8 +298,8 @@ export class AchievementRegionMask implements CustomLayerInterface {
     { x, y, z }: UnwrappedTileIDLiteral["canonical"],
   ) {
     const key = tileXYZToKey(x, y, z);
-    if (this.tileTextures.has(key)) {
-      const cached = this.tileTextures.get(key)!;
+    const cached = this.tileTextures.get(key);
+    if (cached !== undefined) {
       this.tileTextures.delete(key);
       this.tileTextures.set(key, cached);
       return cached;
@@ -413,12 +388,13 @@ export class AchievementRegionMask implements CustomLayerInterface {
     if (!this.feathered || !this.scratch) return null;
     const filter = (this.filter ??= screenProgram(gl, filterFragment));
     const distance = (this.distance ??= screenProgram(gl, distanceFragment));
+    if (!filter || !distance) return null;
     gl.bindVertexArray(null);
     gl.viewport(0, 0, width, height);
     const pass = (
       from: MaskTarget,
       to: MaskTarget,
-      shader: ReturnType<typeof screenProgram>,
+      shader: ScreenProgram,
       dx: number,
       dy: number,
     ) => {
@@ -439,13 +415,36 @@ export class AchievementRegionMask implements CustomLayerInterface {
   }
 
   prerender(gl: WebGL2RenderingContext, args: CustomRenderMethodInput): void {
-    this.regionTexture = null;
-    if (!this.map || !this.map.getLayer(JOURNEY_LAYER_ID) || gl.isContextLost())
+    if (
+      this.map?.getLayer(JOURNEY_LAYER_ID)?.type !== "custom" ||
+      gl.isContextLost()
+    ) {
+      this.regionTexture = null;
       return;
+    }
     if (this.gl !== gl) {
       this.release();
       this.gl = gl;
     }
+    // Journey updates repaint the map even when the region's screen projection
+    // is unchanged. Reuse the distance field until the camera or viewport moves.
+    const canvas = this.map.getCanvas();
+    const variant = args.shaderData.variantName;
+    const view = args.defaultProjectionData;
+    const viewKey = [
+      variant,
+      view.mainMatrix,
+      view.fallbackMatrix,
+      view.clippingPlane,
+      view.projectionTransition,
+      this.map.getRenderWorldCopies(),
+      gl.drawingBufferWidth,
+      gl.drawingBufferHeight,
+      canvas.clientWidth,
+      canvas.clientHeight,
+    ].join("/");
+    if (this.regionTexture && this.renderedView === viewKey) return;
+    this.regionTexture = null;
     const viewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
     const framebuffer = gl.getParameter(
       gl.FRAMEBUFFER_BINDING,
@@ -465,8 +464,8 @@ export class AchievementRegionMask implements CustomLayerInterface {
       gl.disable(gl.BLEND);
       gl.colorMask(true, true, true, true);
       gl.clearBufferfv(gl.COLOR, 0, zero);
-      const variant = args.shaderData.variantName;
       const shader = this.programs.get(variant) ?? projectionProgram(gl, args);
+      if (!shader) return;
       this.programs.set(variant, shader);
       gl.useProgram(shader.program);
       gl.uniform1i(shader.tile, 0);
@@ -487,6 +486,9 @@ export class AchievementRegionMask implements CustomLayerInterface {
         gl.uniformMatrix4fv(shader.fallback, false, projection.fallbackMatrix);
         gl.uniform4fv(shader.clippingPlane, projection.clippingPlane);
         gl.uniform4fv(shader.tileMercatorCoords, projection.tileMercatorCoords);
+        // Detailed vertical-perspective views use a tile-relative matrix.
+        gl.uniform4fv(shader.tileOrigin, projection.tileOrigin);
+        gl.uniform2fv(shader.tileOriginPosition, projection.tileOriginPosition);
         gl.uniform1f(shader.transition, projection.projectionTransition);
         const granularity = globe ? Math.max(1, 128 >> canonical.z) : 1;
         const count = 2 ** canonical.z;
@@ -506,8 +508,9 @@ export class AchievementRegionMask implements CustomLayerInterface {
       // When the selection is offscreen the entire viewport is outside.
       // The cleared texture already has the correct coverage in that case.
       this.regionTexture = hasCoverage
-        ? this.featherMask(gl, raw, this.map.getCanvas())
+        ? this.featherMask(gl, raw, canvas)
         : raw.texture;
+      this.renderedView = viewKey;
     } finally {
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);

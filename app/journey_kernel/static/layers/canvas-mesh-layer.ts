@@ -17,7 +17,10 @@ import {
   maskDistanceRangePx,
   maskFeatherRadiusPx,
 } from "./achievement-region-mask";
-import { createLinearClampedTexture2D } from "./webgl-texture";
+import {
+  createLinearClampedTexture2D,
+  createShaderProgram,
+} from "./webgl-resources";
 
 interface CanvasImage {
   canvas: HTMLCanvasElement;
@@ -74,6 +77,7 @@ function createChart(
 export class CanvasMeshLayer implements CustomLayerInterface {
   readonly type = "custom" as const;
   readonly renderingMode = "2d" as const;
+  private gl?: WebGL2RenderingContext;
   private readonly programs = new Map<string, MeshProgram>();
   private buffer: WebGLBuffer | null = null;
   private data: PolarCanvasProvider | null = null;
@@ -122,7 +126,8 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       : (this.data?.get(plane) ?? null);
   }
 
-  onAdd(): void {
+  onAdd(_map: MaplibreMap, gl: WebGL2RenderingContext): void {
+    this.gl = gl;
     this.data = new PolarCanvasProvider(
       this.map,
       this.tracks,
@@ -386,67 +391,66 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     gl: WebGLRenderingContext | WebGL2RenderingContext,
     args: CustomRenderMethodInput,
   ): MeshProgram | null {
-    const program = gl.createProgram();
-    if (!program) return null;
-    const sources = [
-      [
-        gl.VERTEX_SHADER,
-        `#version 300 es
+    const program = createShaderProgram(
+      gl,
+      `#version 300 es
       ${args.shaderData.define}
       ${args.shaderData.vertexShaderPrelude}
-      in vec3 a_position; in vec2 a_uv; in float a_horizon; in vec2 a_mercator;
+      in vec3 a_position;
+      in vec2 a_uv;
+      in float a_horizon;
+      in vec2 a_mercator;
       uniform float u_useMapProjection;
-      out highp vec2 v_uv; out highp float v_horizon;
-      void main(){
-        gl_Position=u_useMapProjection>0.5 ? projectTile(a_mercator) : vec4(a_position.xy,0.0,a_position.z);
-        v_uv=a_uv;v_horizon=a_horizon;
+      out highp vec2 v_uv;
+      out highp float v_horizon;
+      void main() {
+        gl_Position = u_useMapProjection > 0.5
+          ? projectTile(a_mercator)
+          : vec4(a_position.xy, 0.0, a_position.z);
+        v_uv = a_uv;
+        v_horizon = a_horizon;
       }`,
-      ],
-      [
-        gl.FRAGMENT_SHADER,
-        `#version 300 es
+      `#version 300 es
       precision highp float;
-      in vec2 v_uv; in float v_horizon;
-      uniform sampler2D u_texture; uniform vec4 u_bg; uniform float u_hasImage; uniform float u_wrap;
+      in vec2 v_uv;
+      in float v_horizon;
+      uniform sampler2D u_texture;
+      uniform vec4 u_bg;
+      uniform float u_hasImage;
+      uniform float u_wrap;
       uniform bool u_hasAchievementMask;
       uniform vec2 u_maskBufferPixel;
       uniform sampler2D u_achievementMask;
       out vec4 color;
+
       // Signed CSS pixels, positive outside. The boundary is at half strength.
       float overlayStrength(float mask) {
         const float radius = ${maskFeatherRadiusPx}.0;
         float d = (1.0 - 2.0 * mask) * ${maskDistanceRangePx}.0;
         return smoothstep(-radius, radius, d);
       }
-      void main(){if(v_horizon<0.0)discard;color=u_bg;
-      vec2 uv=v_uv;
-      if(u_wrap>0.0) uv.x+=floor((0.5-uv.x)/u_wrap+0.5)*u_wrap;
-      if(u_hasImage>0.5 && all(greaterThanEqual(uv,vec2(0.0))) && all(lessThanEqual(uv,vec2(1.0))))color=texture(u_texture,uv);
-      if (u_hasAchievementMask) {
-        float mask = texture(u_achievementMask, gl_FragCoord.xy * u_maskBufferPixel).r;
-        // Composite the premultiplied overlay over the entire exterior, tracks included.
-        vec4 overlay = overlayStrength(mask) * u_bg;
-        color = overlay + (1.0 - overlay.a) * color;
-      }}`,
-      ],
-    ] as const;
-    for (const [type, source] of sources) {
-      const shader = gl.createShader(type);
-      if (!shader) {
-        gl.deleteProgram(program);
-        return null;
-      }
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.error("Canvas mesh shader:", gl.getProgramInfoLog(program));
-      gl.deleteProgram(program);
-      return null;
-    }
+
+      void main() {
+        if (v_horizon < 0.0) discard;
+        color = u_bg;
+        vec2 uv = v_uv;
+        if (u_wrap > 0.0) {
+          uv.x += floor((0.5 - uv.x) / u_wrap + 0.5) * u_wrap;
+        }
+        if (u_hasImage > 0.5 &&
+            all(greaterThanEqual(uv, vec2(0.0))) &&
+            all(lessThanEqual(uv, vec2(1.0)))) {
+          color = texture(u_texture, uv);
+        }
+        if (u_hasAchievementMask) {
+          float mask = texture(u_achievementMask, gl_FragCoord.xy * u_maskBufferPixel).r;
+          // Composite over the entire exterior, tracks included.
+          vec4 overlay = overlayStrength(mask) * u_bg;
+          color = overlay + (1.0 - overlay.a) * color;
+        }
+      }`,
+    );
+    if (!program) return null;
     const attributes = ["a_position", "a_uv", "a_horizon", "a_mercator"].map(
       (name) => gl.getAttribLocation(program, name),
     );
@@ -494,10 +498,10 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     }
   }
 
-  onRemove(
-    _map: MaplibreMap,
-    gl: WebGLRenderingContext | WebGL2RenderingContext,
-  ): void {
+  onRemove(): void {
+    const gl = this.gl;
+    if (!gl) return;
+    this.gl = undefined;
     this.data?.dispose();
     this.data = null;
     for (const chart of this.charts) {

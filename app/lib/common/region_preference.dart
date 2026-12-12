@@ -1,6 +1,7 @@
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:memolanes/common/component/app_option_tile.dart';
 import 'package:memolanes/common/log.dart';
@@ -43,25 +44,11 @@ class WorldviewManager {
   final Future<void> Function(achievement.Worldview) _activate;
   final void Function(achievement.Worldview) _persist;
   achievement.Worldview? _currentWorldview;
-  final Set<void Function(bool activating)> _activationListeners = {};
+  final _activating = ValueNotifier(false);
 
-  bool _activating = false;
-
-  /// Subscribe to switch boundaries and return the state at subscription.
-  bool addActivationListener(void Function(bool activating) listener) {
-    _activationListeners.add(listener);
-    return _activating;
-  }
-
-  void removeActivationListener(void Function(bool activating) listener) =>
-      _activationListeners.remove(listener);
-
-  void _notifyActivation(bool activating) {
-    _activating = activating;
-    for (final listener in _activationListeners.toList()) {
-      listener(activating);
-    }
-  }
+  /// Invalidate region data before a switch, then reload the active worldview
+  /// once the switch settles, including when activation fails.
+  ValueListenable<bool> get activating => _activating;
 
   achievement.Worldview get currentWorldview =>
       _currentWorldview ??
@@ -87,12 +74,12 @@ class WorldviewManager {
         throw StateError('WorldviewManager has not been initialized');
       }
       if (_currentWorldview != worldview) {
-        _notifyActivation(true);
+        _activating.value = true;
         try {
           await _activate(worldview);
           _currentWorldview = worldview;
         } finally {
-          _notifyActivation(false);
+          _activating.value = false;
         }
       }
       // Accepting the recommendation is still an explicit confirmation, even

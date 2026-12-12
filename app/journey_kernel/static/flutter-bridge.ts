@@ -106,15 +106,6 @@ export class FlutterBridge {
   }
 
   /**
-   * Notify Flutter that WebView is ready for display
-   */
-  notifyReady(): void {
-    if (window.readyForDisplay) {
-      window.readyForDisplay.postMessage("");
-    }
-  }
-
-  /**
    * Notify Flutter that the map has been moved by user
    */
   notifyMapMoved(): void {
@@ -192,18 +183,12 @@ export class FlutterBridge {
    */
   notifyMapViewChanged = (() => {
     let lastPushedMapView: string | undefined;
-    let lastPushTime = 0;
-
-    const THROTTLE_MS = 1_000;
 
     return () => {
       if (!window.onMapViewChanged) return;
 
-      const now = Date.now();
-      if (now - lastPushTime < THROTTLE_MS) {
-        return;
-      }
-
+      // The idle event is already coalesced. Two quick moves can have
+      // separate final positions, and a reload needs the latest one.
       const center = this.map.getCenter();
       const payload = {
         lng: Number(center.lng.toFixed(6)),
@@ -219,7 +204,6 @@ export class FlutterBridge {
 
       window.onMapViewChanged.postMessage(json);
       lastPushedMapView = json;
-      lastPushTime = now;
     };
   })();
 
@@ -275,7 +259,9 @@ export class FlutterBridge {
     let latestGeneration = 0;
     let selection: AchievementRegionCommand | undefined;
     let drawnFeature: string | null = null;
-    let waitingForSize = false;
+    const canvas = this.map.getCanvas();
+    let fittedWidth = 0;
+    let fittedHeight = 0;
 
     const reveal = () => {
       if (
@@ -290,12 +276,14 @@ export class FlutterBridge {
     const fit = () => {
       if (!selection) return;
       const { bounds, padding } = selection;
-      const canvas = this.map.getCanvas();
       // Flutter can report its new padding before the native WebView resizes.
-      waitingForSize =
-        canvas.clientWidth <= padding.left + padding.right ||
-        canvas.clientHeight <= padding.top + padding.bottom;
-      if (waitingForSize) return;
+      fittedWidth = canvas.clientWidth;
+      fittedHeight = canvas.clientHeight;
+      if (
+        fittedWidth <= padding.left + padding.right ||
+        fittedHeight <= padding.top + padding.bottom
+      )
+        return;
       if (!bounds) {
         // A reloaded document already has the user's center and zoom.
         this.mapController.setTemporaryBoundsPadding(padding);
@@ -309,17 +297,26 @@ export class FlutterBridge {
       if (this.map.isMoving()) this.map.once("moveend", reveal);
       else reveal();
     };
-    const retryAfterResize = () => {
-      // The resize's own moveend must finish before we start a polar flight.
-      if (waitingForSize)
-        queueMicrotask(() => {
-          if (waitingForSize) fit();
-        });
+    const refitAfterResize = () => {
+      if (!selection) return;
+      // Wait for resize's own moveend. A newer command may already have
+      // fitted this size, even if the previous padding also fit on screen.
+      queueMicrotask(() => {
+        if (
+          !selection ||
+          (canvas.clientWidth === fittedWidth &&
+            canvas.clientHeight === fittedHeight)
+        )
+          return;
+        this.map.off("moveend", reveal);
+        this.mapController.cancelCamera({ keepPadding: true });
+        fit();
+      });
     };
-    this.map.on("resize", retryAfterResize);
+    this.map.on("resize", refitAfterResize);
     this.map.once("remove", () => {
-      waitingForSize = false;
-      this.map.off("resize", retryAfterResize);
+      selection = undefined;
+      this.map.off("resize", refitAfterResize);
       this.map.off("moveend", reveal);
     });
     window.applyAchievementRegionCommand = (command) => {
@@ -332,17 +329,20 @@ export class FlutterBridge {
       // manual pans and camera moves from other tabs alone.
       if (!selection && featureGeoJson === null)
         return { document, generation };
+      const padding = command.padding;
       if (
-        !waitingForSize &&
         selection?.revision === revision &&
-        selection.featureGeoJson === featureGeoJson
+        selection.featureGeoJson === featureGeoJson &&
+        selection.padding.top === padding.top &&
+        selection.padding.right === padding.right &&
+        selection.padding.bottom === padding.bottom &&
+        selection.padding.left === padding.left
       ) {
         return { document, generation };
       }
 
       // stop() emits moveend synchronously. Retire the previous reveal first.
       this.map.off("moveend", reveal);
-      waitingForSize = false;
       this.locationFollowController.cancel();
       this.mapController.cancelCamera({ keepPadding: featureGeoJson !== null });
       // Refitting the same region as the card collapses keeps its mask live.
@@ -455,7 +455,7 @@ export class FlutterBridge {
  * Can be called before FlutterBridge is initialized
  */
 export function notifyFlutterReady(): void {
-  if (window.readyForDisplay) {
-    window.readyForDisplay.postMessage("");
-  }
+  window.readyForDisplay?.postMessage(
+    String(window.EXTERNAL_PARAMS?.achievement_map_document ?? ""),
+  );
 }

@@ -371,6 +371,15 @@ async fn api_achievement_explored_area_and_region_contract() {
     assert_ne!(province(&hangzhou), province(&jinan));
     assert_eq!(hangzhou, region_path_at(480.155, 30.274).unwrap());
     assert!(region_path_at(-30.0, 0.0).unwrap().is_empty());
+    for lat in [-90.0, 90.0] {
+        // All meridians meet in the same block at a pole.
+        assert_eq!(
+            region_path_at(0.0, lat).unwrap(),
+            region_path_at(90.0, lat).unwrap()
+        );
+    }
+    assert!(region_path_at(f64::NAN, 0.0).is_err());
+    assert!(region_path_at(0.0, 91.0).is_err());
 
     // --- Unknown-entity contract: with geo installed, an id the asset doesn't
     // know (not "geo absent") must answer empty rather than error. ---

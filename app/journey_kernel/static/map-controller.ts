@@ -225,8 +225,9 @@ export class MapController {
     this.webGLContextLossCount++;
     this.webGLContextLostAt = Date.now();
     this.webGLContextLost = true;
-    // MapLibre destroys the old style (and invokes custom-layer onRemove)
-    // before emitting this event. Do not call remove() on that dead context.
+    // MapLibre can already have detached the mesh. The layer still owns
+    // the tile provider callback, which survives a context restoration.
+    this.currentJourneyLayer?.remove();
     this.currentJourneyLayer = null;
     this.reportWebGLContextEvent("lost", event.originalEvent.statusMessage);
   };

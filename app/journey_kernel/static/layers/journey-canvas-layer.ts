@@ -35,6 +35,7 @@ export class JourneyCanvasLayer implements JourneyLayer {
   private journeyTileProvider: JourneyTileProvider;
   private layerId: string;
   private meshLayer: CanvasMeshLayer;
+  private installedLayer?: ReturnType<maplibregl.Map["getLayer"]>;
   private readonly trackColors: Uint32Array;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -71,7 +72,9 @@ export class JourneyCanvasLayer implements JourneyLayer {
   }
 
   initialize(): void {
+    if (this.map.getLayer(this.layerId)) return;
     this.map.addLayer(this.meshLayer);
+    this.installedLayer = this.map.getLayer(this.layerId);
 
     this._repaintCallback = (
       x: number,
@@ -87,9 +90,16 @@ export class JourneyCanvasLayer implements JourneyLayer {
     this.journeyTileProvider.registerTileBufferCallback(this._repaintCallback);
   }
 
+  private ownsLayer(): boolean {
+    return (
+      !!this.installedLayer &&
+      this.map.getLayer(this.layerId) === this.installedLayer
+    );
+  }
+
   isReadyForDisplay(): boolean {
     return (
-      !!this.map.getLayer(this.layerId) &&
+      this.ownsLayer() &&
       this.meshLayer.isReadyForDisplay() &&
       (this.journeyTileProvider.getViewRange() === null || this.canvasPrepared)
     );
@@ -137,14 +147,19 @@ export class JourneyCanvasLayer implements JourneyLayer {
 
   remove(): void {
     this.canvasPrepared = false;
-    if (this.map.getLayer(this.layerId)) {
+    if (this.ownsLayer()) {
       this.map.removeLayer(this.layerId);
+    } else {
+      // A full style replacement can detach our mesh without calling onRemove.
+      this.meshLayer.onRemove();
     }
+    this.installedLayer = undefined;
 
-    if (this.journeyTileProvider && this._repaintCallback) {
+    if (this._repaintCallback) {
       this.journeyTileProvider.unregisterTileBufferCallback(
         this._repaintCallback,
       );
+      this._repaintCallback = undefined;
     }
     this.raster = undefined;
   }
