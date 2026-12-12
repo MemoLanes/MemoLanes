@@ -37,6 +37,8 @@ enum MapMode {
   journeys,
 }
 
+enum RecordOverlay { normal, screenshot, hidden }
+
 // TODO: `dart run build_runner build` is needed for generating `map.g.dart`,
 // we should automate this.
 @JsonSerializable()
@@ -61,7 +63,7 @@ class MapBody extends StatefulWidget {
     this.mode = MapMode.normal,
     required this.journeys,
     required this.onMapAttributionChanged,
-    this.recordMapOnly = false,
+    this.recordOverlay = RecordOverlay.normal,
     this.onRecordMapTap,
   });
 
@@ -69,7 +71,7 @@ class MapBody extends StatefulWidget {
 
   final JourneyFlowController journeys;
   final ValueChanged<bool> onMapAttributionChanged;
-  final bool recordMapOnly;
+  final RecordOverlay recordOverlay;
   final VoidCallback? onRecordMapTap;
 
   @override
@@ -365,9 +367,13 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     final children = <Widget>[
       _buildMapLayer(),
       if (mode == MapMode.normal) ...[
-        FadingOverlay(child: widget.recordMapOnly ? null : _buildOverlay(mode)),
         FadingOverlay(
-          child: widget.recordMapOnly
+          child: widget.recordOverlay == RecordOverlay.normal
+              ? _buildOverlay(mode)
+              : null,
+        ),
+        FadingOverlay(
+          child: widget.recordOverlay == RecordOverlay.screenshot
               ? MapOverlayActions(actions: [_screenshotButton()])
               : null,
         ),

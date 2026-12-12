@@ -188,7 +188,10 @@ class AppBootstrap {
 
   /// Runs the home page's startup UI in order, then releases pending shares.
   /// Call after the home page's first frame, when its Navigator is mounted.
-  static Future<void> completeUiStartup(BuildContext context) async {
+  static Future<void> completeUiStartup(
+    BuildContext context, {
+    required Future<void> Function(Listenable) showOnboarding,
+  }) async {
     if (!context.mounted) return;
     await showFirstLaunchSetupIfNeeded(context);
     if (!context.mounted) return;
@@ -208,14 +211,11 @@ class AppBootstrap {
       );
     }
     if (!context.mounted) return;
-    if (onboarding.isCurrentVersionPending()) {
-      await _shareImport.runBeforeStartupShare(
-        (shareArrivals) =>
-            onboarding.showGettingStarted(context, interruptOn: shareArrivals),
-      );
-    }
-    if (!context.mounted) return;
     await tryShowPermissionSheetIfFirstTime();
+    if (!context.mounted) return;
+    if (onboarding.isCurrentVersionPending()) {
+      await _shareImport.runBeforeStartupShare(showOnboarding);
+    }
     if (!context.mounted) return;
 
     if (!_uiReady.isCompleted) _uiReady.complete();

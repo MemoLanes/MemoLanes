@@ -238,12 +238,16 @@ class AppearanceSettingsPage extends StatefulWidget {
 }
 
 class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
+  // Keep each language recognizable regardless of the current UI language.
+  static const _simplifiedChineseLabel = '简体中文';
+  static const _englishLabel = 'English';
+
   String _languageLabel(BuildContext context) {
     final localePreference = MMKVUtil.getStringOpt(MMKVKey.localePreference);
     if (localePreference == null) return context.tr('settings.language.system');
     return localePreference.startsWith('zh')
-        ? context.tr('settings.language.chinese')
-        : context.tr('settings.language.english');
+        ? _simplifiedChineseLabel
+        : _englishLabel;
   }
 
   Future<void> _selectLanguage() async {
@@ -261,17 +265,9 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
               context.tr('settings.language.system'),
             ),
             const SizedBox(height: 8),
-            _languageOption(
-              dialogContext,
-              'zh-CN',
-              context.tr('settings.language.chinese'),
-            ),
+            _languageOption(dialogContext, 'zh-CN', _simplifiedChineseLabel),
             const SizedBox(height: 8),
-            _languageOption(
-              dialogContext,
-              'en-US',
-              context.tr('settings.language.english'),
-            ),
+            _languageOption(dialogContext, 'en-US', _englishLabel),
           ],
         ),
       ),
