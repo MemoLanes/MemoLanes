@@ -130,9 +130,11 @@ export async function checkPolarDisplay(check) {
         );
         visible.release();
         await display.promise;
-        // The hidden hemisphere is still downloading when first display completes.
         invisible.release();
-        await controller.refreshMapData();
+        check(
+          await controller.refreshMapData(),
+          "a polar-only refresh reports new data",
+        );
 
         const refreshGate = hold(hemisphere);
         let refreshed = false;
@@ -155,8 +157,20 @@ export async function checkPolarDisplay(check) {
 
         // Leaving and re-entering a polar-only view reactivates Mercator demand.
         controller.jumpTo({ center: [0, sign * 70], zoom: 14 });
-        await controller.getTileProvider().waitForTileBufferUpdate();
+        const provider = controller.getTileProvider();
+        await provider.waitForTileBufferUpdate();
         await controller.waitForDisplay();
+        const next = hold("mercator");
+        controller.jumpTo({ center: [6, sign * 70], zoom: 14 });
+        await next.started;
+        const moved = watchDisplay(controller);
+        await waitForIdle(map);
+        check(
+          !moved.isReady(),
+          "a previous Canvas image cannot cover a new viewport",
+        );
+        next.release();
+        await moved.promise;
         check(
           controller.getTileProvider().getViewRange() !== null,
           "ordinary navigation restores Mercator demand",
@@ -195,7 +209,7 @@ export async function checkPolarDisplay(check) {
       async ({ controller, map, hold }) => {
         const mercator = hold("mercator"),
           polar = hold(hemisphere);
-        const initialized = controller.initialize();
+        await controller.initialize();
         await Promise.all([mercator.started, polar.started]);
         const display = watchDisplay(controller);
         polar.release();
@@ -205,7 +219,6 @@ export async function checkPolarDisplay(check) {
           "a seam viewport also waits for Mercator data",
         );
         mercator.release();
-        await initialized;
         await display.promise;
       },
     );

@@ -42,10 +42,15 @@ function fixture(t, bg, fg) {
     },
     triggerRepaint() {},
   };
-  const provider = { getViewRange: () => [0, 0, 1, 1, 4] };
+  const provider = {
+    getViewRange: () => [0, 0, 1, 1, 4],
+    hasVisibleData: () => true,
+    unregisterTileBufferCallback() {},
+  };
   const layer = new JourneyCanvasLayer(map, provider, "canvas-test", bg, fg);
   return {
     layer,
+    provider,
     allocations: () => allocations,
     detachLayer() {
       layerAttached = false;
@@ -76,12 +81,15 @@ function fixture(t, bg, fg) {
   };
 }
 
-test("display readiness requires an attached layer and a prepared canvas", (t) => {
+test("display requires an attached canvas covering the viewport", (t) => {
   const f = fixture(t);
   assert.equal(f.layer.isReadyForDisplay(), false);
   f.draw([]);
   assert.equal(f.layer.isReadyForDisplay(), true);
 
+  f.provider.hasVisibleData = () => false;
+  assert.equal(f.layer.isReadyForDisplay(), false);
+  f.provider.hasVisibleData = () => true;
   f.detachLayer();
   assert.equal(f.layer.isReadyForDisplay(), false);
 });

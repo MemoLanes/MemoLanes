@@ -886,10 +886,10 @@ fn insert_tile_discards_out_of_bounds_tile() {
 
 #[test]
 #[should_panic(expected = "out-of-bounds bitmap tile")]
-fn get_tile_mut_or_insert_empty_panics_for_out_of_bounds_tile() {
+fn modify_tile_or_insert_empty_panics_for_out_of_bounds_tile() {
     JourneyBitmap::new()
         .edit()
-        .get_tile_mut_or_insert_empty(&TileKey::mercator(0, MAP_WIDTH as u16));
+        .modify_tile_or_insert_empty(&TileKey::mercator(0, MAP_WIDTH as u16), |_| ());
 }
 
 #[test]

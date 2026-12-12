@@ -96,8 +96,7 @@ pub fn insert_border_journey(storage: &Storage, day: u32, bits: u32) -> anyhow::
     let mut bitmap = JourneyBitmap::new();
     bitmap
         .edit()
-        .get_tile_mut_or_insert_empty(&BORDER_TILE)
-        .set(&fr_block(), block);
+        .modify_tile_or_insert_empty(&BORDER_TILE, |tile| tile.set(&fr_block(), block));
     storage.with_db_txn(|txn| {
         txn.create_and_insert_journey(NewJourney {
             journey_date: NaiveDate::from_ymd_opt(2025, 1, day).unwrap(),

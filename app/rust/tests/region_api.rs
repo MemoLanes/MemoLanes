@@ -56,7 +56,8 @@ fn one_block(tile: TileKey, block: BlockKey) -> JourneyBitmap {
     for x in 0..20u8 {
         b.set_point(x, 0, true);
     }
-    bm.edit().get_tile_mut_or_insert_empty(&tile).set(&block, b);
+    bm.edit()
+        .modify_tile_or_insert_empty(&tile, |tile| tile.set(&block, b));
     bm
 }
 

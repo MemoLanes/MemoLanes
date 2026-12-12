@@ -5,13 +5,14 @@ import 'package:memolanes/body/time_machine/time_range_picker.dart';
 import 'package:memolanes/common/async_load_token.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/log.dart';
+import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/journey_header.dart';
+import 'package:provider/provider.dart';
 
 /// Initial layer selection for time machine: ensure at least default kind (from main map filter).
-Set<JourneyKind> _initialJourneyKindsFromMainMap() {
-  final f = api.getCurrentMainMapLayerFilter();
+Set<JourneyKind> _initialJourneyKindsFromMainMap(api.LayerFilter f) {
   final defaultOn = f.defaultKind;
   final flightOn = f.flightKind;
   if (!defaultOn && !flightOn) return {JourneyKind.defaultKind};
@@ -49,7 +50,9 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
   @override
   void initState() {
     super.initState();
-    _selectedJourneyKinds = _initialJourneyKindsFromMainMap();
+    _selectedJourneyKinds = _initialJourneyKindsFromMainMap(
+      context.read<MainMapLayers>().selection,
+    );
     unawaited(_loadEarliestJourneyDate());
   }
 

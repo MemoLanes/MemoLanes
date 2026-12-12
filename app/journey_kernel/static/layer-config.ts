@@ -1,29 +1,20 @@
-import { JourneyCanvasLayer } from "./layers/journey-canvas-layer";
-import type { JourneyLayerConstructor } from "./layers/journey-layer-interface";
-import type { TileRequestPolicy } from "./layers/tile-request-policy";
-import type { TileBufferBackend } from "./tile-buffer-backend";
+import { canvasLayerConfig } from "./layers/journey-canvas-layer";
+import type { LayerConfig } from "./layers/journey-layer-interface";
 
-/** Map limits and renderer registration are kept together. */
-export const MAX_MAP_ZOOM = 14;
-
-export interface LayerConfig {
-  name: string;
-  layerClass: JourneyLayerConstructor;
-  bufferSizePower: number;
-  tileRequestPolicy: TileRequestPolicy;
-  description: string;
-  /** The callback requests fresh data after a backend loses its decoded source. */
-  createTileBufferBackend?: (onInvalidated: () => void) => TileBufferBackend;
-}
+export type { LayerConfig } from "./layers/journey-layer-interface";
 
 export const AVAILABLE_LAYERS: Record<string, LayerConfig> = {
-  canvas: {
-    name: "Canvas",
-    layerClass: JourneyCanvasLayer,
-    // 512px tiles add one level of detail without multiplying tile requests.
-    // z13 + bitmap exponent 9 already contains all native world detail (22).
-    bufferSizePower: 9,
-    tileRequestPolicy: { maxSourceZoom: 13 },
-    description: "Uses Canvas API for rendering",
-  },
+  canvas: canvasLayerConfig,
 };
+
+export const DEFAULT_RENDER_MODE = "canvas";
+export const APP_RENDER_MODE = DEFAULT_RENDER_MODE;
+// MapLibre creates one map and graphics context for all layer switches.
+export const MAX_MAP_ZOOM = 14;
+export const MAP_ANTIALIAS = true;
+
+export function resolveRenderMode(mode: string): string {
+  return Object.prototype.hasOwnProperty.call(AVAILABLE_LAYERS, mode)
+    ? mode
+    : DEFAULT_RENDER_MODE;
+}

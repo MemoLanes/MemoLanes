@@ -18,7 +18,7 @@ use crate::journey_header::{JourneyHeader, JourneyInfo, JourneyKind};
 use crate::legacy_raw_data::LegacyRawDataFile;
 use crate::logs;
 use crate::recording::RecordingState;
-use crate::renderer::internal_server::{dispatch_request, WebviewResponse};
+use crate::renderer::internal_server::{prepare_request, WebviewResponse};
 use crate::renderer::MapRenderer;
 use crate::storage::Storage;
 use crate::{archive, build_info, export_data};
@@ -55,28 +55,6 @@ pub fn get() -> &'static MainState {
 #[frb(sync)]
 pub fn short_commit_hash() -> String {
     build_info::SHORT_COMMIT_HASH.to_string()
-}
-
-#[auto_context]
-fn reload_main_map_bitmap(storage: &Storage, main_map_state: &mut MainMapState) -> Result<()> {
-    if main_map_state.dropped_for_power_saving {
-        return Ok(());
-    }
-
-    let layer_filter = main_map_state.layer_filter;
-
-    // TODO: merge layer filter with layer kind
-    let layer_kind = match (layer_filter.default_kind, layer_filter.flight_kind) {
-        (true, true) => Some(LayerKind::All),
-        (true, false) => Some(LayerKind::JourneyKind(JourneyKind::DefaultKind)),
-        (false, true) => Some(LayerKind::JourneyKind(JourneyKind::Flight)),
-        (false, false) => None,
-    };
-
-    let journey_bitmap = storage
-        .get_latest_bitmap_for_main_map_renderer(&layer_kind, layer_filter.current_journey)?;
-    main_map_state.map_renderer.replace(journey_bitmap);
-    Ok(())
 }
 
 pub fn init(
@@ -128,6 +106,7 @@ pub fn init(
         // TODO: represent an absent renderer explicitly, including the power-saving state.
         let main_map_state = Arc::new(Mutex::new(MainMapState {
             map_renderer: MapRenderer::new(JourneyBitmap::new()),
+            updates: None,
             dropped_for_power_saving: false,
             layer_filter: default_layer_filter,
         }));
@@ -135,7 +114,7 @@ pub fn init(
         // TODO: redesign the callback to better handle locks and avoid deadlocks
         storage.set_finalized_journey_changed_callback(Box::new(move |storage| {
             let mut main_map_state = main_map_state_copy.lock().unwrap();
-            if let Err(e) = reload_main_map_bitmap(storage, &mut main_map_state) {
+            if let Err(e) = main_map_state.reload(storage) {
                 error!("Failed to get latest bitmap for main map renderer: {e:?}");
             }
         }));
@@ -257,7 +236,16 @@ fn prepare_real_cache_dir(
 pub fn init_main_map() -> Result<()> {
     let state = get();
     let mut main_map_state = state.main_map_state.lock().unwrap();
-    reload_main_map_bitmap(&state.storage, &mut main_map_state)
+    main_map_state.reload(&state.storage)
+}
+
+/// The home WebView is shared across tabs. Its single listener checks the
+/// visible planes' versions after a change, including imports and filtering.
+pub fn subscribe_to_main_map_updates(sink: StreamSink<MainMapUpdate>) -> Result<()> {
+    let mut state = get().main_map_state.lock().unwrap();
+    state.updates = Some(sink);
+    state.notify(MainMapUpdate::DataChanged);
+    Ok(())
 }
 
 pub fn subscribe_to_log_stream(sink: StreamSink<String>) -> Result<()> {
@@ -322,12 +310,12 @@ impl MapRendererProxy {
         path: String,
         query_params: HashMap<String, String>,
     ) -> Result<WebviewResponse> {
-        let resp = match self {
+        let prepared = match self {
             MapRendererProxy::StaticRenderer(mr) => {
-                dispatch_request(&path, &query_params, mr.get_mut().unwrap())
+                prepare_request(&path, &query_params, mr.get_mut().unwrap())
             }
             MapRendererProxy::DynamicRenderer(mr) => {
-                dispatch_request(&path, &query_params, &mut mr.lock().unwrap())
+                prepare_request(&path, &query_params, &mut mr.lock().unwrap())
             }
             MapRendererProxy::MainMapRenderer => {
                 let mut main_map_state = get().main_map_state.lock().unwrap();
@@ -342,10 +330,12 @@ impl MapRendererProxy {
                         )]),
                     });
                 }
-                dispatch_request(&path, &query_params, &mut main_map_state.map_renderer)
+                prepare_request(&path, &query_params, &mut main_map_state.map_renderer)
             }
         };
-        Ok(resp)
+        // Release the shared renderer before compressing the tile range, so
+        // incoming GPS fixes and edits can proceed during compression.
+        Ok(prepared.finish())
     }
 }
 
@@ -460,9 +450,13 @@ pub fn on_location_update(data: ExtendedRawGPSPoint) -> Result<LocationUpdateRes
         match line_to_add {
             None => (),
             Some((start, end)) => {
+                let previous = main_map_state.map_renderer.get_current_version();
                 main_map_state.map_renderer.update(|editor| {
                     editor.add_line(start.longitude, start.latitude, end.longitude, end.latitude);
                 });
+                if previous != main_map_state.map_renderer.get_current_version() {
+                    main_map_state.notify(MainMapUpdate::DataChanged);
+                }
             }
         };
     }
@@ -504,11 +498,55 @@ pub struct LayerFilter {
     pub flight_kind: bool,
 }
 
+pub enum MainMapUpdate {
+    DataChanged,
+    LayersChanged,
+}
+
 #[frb(ignore)]
 pub struct MainMapState {
     pub map_renderer: MapRenderer,
+    updates: Option<StreamSink<MainMapUpdate>>,
     pub dropped_for_power_saving: bool,
     pub layer_filter: LayerFilter,
+}
+
+impl MainMapState {
+    fn reload(&mut self, storage: &Storage) -> Result<()> {
+        self.load_layers(storage, self.layer_filter)
+    }
+
+    #[auto_context]
+    fn load_layers(&mut self, storage: &Storage, filter: LayerFilter) -> Result<()> {
+        if self.dropped_for_power_saving {
+            self.layer_filter = filter;
+            return Ok(());
+        }
+        let kind = match (filter.default_kind, filter.flight_kind) {
+            (true, true) => Some(LayerKind::All),
+            (true, false) => Some(LayerKind::JourneyKind(JourneyKind::DefaultKind)),
+            (false, true) => Some(LayerKind::JourneyKind(JourneyKind::Flight)),
+            (false, false) => None,
+        };
+        let bitmap =
+            storage.get_latest_bitmap_for_main_map_renderer(&kind, filter.current_journey)?;
+        self.map_renderer.replace(bitmap);
+        if self.layer_filter != filter {
+            self.layer_filter = filter;
+            self.notify(MainMapUpdate::LayersChanged);
+        } else {
+            self.notify(MainMapUpdate::DataChanged);
+        }
+        Ok(())
+    }
+
+    fn notify(&mut self, update: MainMapUpdate) {
+        if let Some(sink) = &mut self.updates {
+            if sink.add(update).is_err() {
+                self.updates = None;
+            }
+        }
+    }
 }
 
 #[frb(sync)]
@@ -520,8 +558,7 @@ pub fn set_main_map_layer_filter(new_layer_filter: &LayerFilter) -> Result<()> {
     let state = get();
     let mut main_map_state = state.main_map_state.lock().unwrap();
     if *new_layer_filter != main_map_state.layer_filter {
-        main_map_state.layer_filter = *new_layer_filter;
-        reload_main_map_bitmap(&state.storage, &mut main_map_state)?;
+        main_map_state.load_layers(&state.storage, *new_layer_filter)?;
     }
     Ok(())
 }
@@ -898,7 +935,7 @@ pub fn rebuild_cache() -> Result<()> {
     let state = get();
     state.storage.clear_all_cache()?;
     let mut main_map_state = state.main_map_state.lock().unwrap();
-    reload_main_map_bitmap(&state.storage, &mut main_map_state)
+    main_map_state.reload(&state.storage)
 }
 
 // This is used for showing additional prompt to the user when trying to import
@@ -943,7 +980,7 @@ pub fn reload_resource_for_foreground() -> Result<()> {
     if main_map_state.dropped_for_power_saving {
         info!("loading back main map");
         main_map_state.dropped_for_power_saving = false;
-        reload_main_map_bitmap(&state.storage, &mut main_map_state)?;
+        main_map_state.reload(&state.storage)?;
         info!("main map loaded");
     }
     Ok(())

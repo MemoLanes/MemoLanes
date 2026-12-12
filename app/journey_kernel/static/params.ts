@@ -9,11 +9,11 @@
  */
 
 import { getFogStyle, normalizeFogStyleId, type FogStyleId } from "./fog-style";
+import { DEFAULT_RENDER_MODE, resolveRenderMode } from "./layer-config";
 import type { StyleSpecification } from "maplibre-gl";
 
 // Default values for parameters
 const DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
-const DEFAULT_RENDER_MODE = "canvas";
 
 /** Valid projection types for the map */
 export type ProjectionType = "mercator" | "globe";
@@ -32,7 +32,6 @@ export interface JourneyBoundsPadding {
   left: number;
 }
 
-import { AVAILABLE_LAYERS } from "./layer-config";
 export { AVAILABLE_LAYERS, type LayerConfig } from "./layer-config";
 
 // ============================================================================
@@ -114,7 +113,7 @@ interface ParamsData {
  * });
  *
  * // Setting triggers the hook automatically
- * params.renderMode = 'gl';
+ * params.renderMode = selectedMode;
  *
  * // Unsubscribe when done
  * unsubscribe();
@@ -178,7 +177,9 @@ function createReactiveProxy(data: ParamsData): ReactiveParams {
 
       // Apply value transformations for specific properties
       let newValue = value;
-      if (prop === "fogDensity") {
+      if (prop === "renderMode") {
+        newValue = resolveRenderMode(value);
+      } else if (prop === "fogDensity") {
         // Clamp fogDensity between 0 and 1
         newValue = Math.max(0, Math.min(1, value));
       } else if (prop === "fogStyle") {
@@ -275,16 +276,12 @@ export function createReactiveParams(
     return null;
   }
 
-  // Parse and validate rendering mode
-  let renderMode = DEFAULT_RENDER_MODE;
-  if (externalParams.render) {
-    if (AVAILABLE_LAYERS[externalParams.render]) {
-      renderMode = externalParams.render;
-    } else {
-      console.warn(
-        `Rendering mode '${externalParams.render}' not available, using ${DEFAULT_RENDER_MODE} instead.`,
-      );
-    }
+  const requested = externalParams.render || DEFAULT_RENDER_MODE;
+  const renderMode = resolveRenderMode(requested);
+  if (renderMode !== requested) {
+    console.warn(
+      `Rendering mode '${requested}' not available, using ${renderMode} instead.`,
+    );
   }
 
   // Helper to parse number with fallback

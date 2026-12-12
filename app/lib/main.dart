@@ -25,6 +25,7 @@ import 'package:memolanes/common/component/map_controls/map_copyright_button.dar
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/log.dart';
+import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/loading_manager.dart';
@@ -58,6 +59,7 @@ void main() async {
               ChangeNotifierProvider.value(value: gpsManager),
               ChangeNotifierProvider.value(value: updateNotifier),
               ChangeNotifierProvider.value(value: achievementStatsStore),
+              ChangeNotifierProvider(create: (_) => MainMapLayers()),
               ChangeNotifierProvider(create: (_) => AppThemeController()),
             ],
             child: const MyApp(),

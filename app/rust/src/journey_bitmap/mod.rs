@@ -13,6 +13,7 @@ mod tile;
 
 pub use bounds::get_bounds_from_journey_bitmap;
 pub use editor::BitmapEditor;
+pub(crate) use editor::DirtyRect;
 pub use geometry::{
     BitmapPlane, BITMAP_WIDTH, BITMAP_WIDTH_OFFSET, MAP_WIDTH, MAP_WIDTH_OFFSET,
     MERCATOR_MAX_LATITUDE, POLAR_MAP_WIDTH, POLAR_MAP_WIDTH_OFFSET, TILE_WIDTH, TILE_WIDTH_OFFSET,
@@ -141,12 +142,24 @@ impl JourneyBitmap {
         self.storage.contains_key(key)
     }
 
+    pub(crate) fn try_get_tile(&mut self, key: &TileKey) -> Result<Option<&Tile>> {
+        self.storage.try_get_tile(key)
+    }
+
     pub fn get_tile(&mut self, key: &TileKey) -> Option<&Tile> {
-        self.storage.get_tile(key)
+        self.try_get_tile(key).expect("failed to read tile")
+    }
+
+    pub(crate) fn try_get_tile_summary(
+        &mut self,
+        key: &TileKey,
+    ) -> Result<Option<TileSummary<'_>>> {
+        Ok(self.storage.try_get_tile_summary(key)?.map(TileSummary))
     }
 
     pub fn get_tile_summary(&mut self, key: &TileKey) -> Option<TileSummary<'_>> {
-        self.storage.get_tile_summary(key).map(TileSummary)
+        self.try_get_tile_summary(key)
+            .expect("failed to read tile summary")
     }
 
     /// Cached storage can lend its bytes; eager storage can encode on demand.

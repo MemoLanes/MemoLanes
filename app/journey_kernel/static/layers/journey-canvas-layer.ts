@@ -5,31 +5,21 @@ import {
 } from "./canvas-raster";
 import type * as maplibregl from "maplibre-gl";
 import type { TileBuffer } from "../../pkg/journey_kernel.js";
-import type { JourneyTileProvider } from "../journey-tile-provider";
+import type {
+  JourneyTileProvider,
+  TileBufferCallback,
+} from "../journey-tile-provider";
 import { DEFAULT_FOG_RGBA } from "../fog-style";
 import { JOURNEY_LAYER_ID } from "./journey-layer-interface";
-import type { JourneyLayer, RGBAColor } from "./journey-layer-interface";
+import { MainThreadTileBufferBackend } from "../tile-buffer-backend";
+import { getTileRequestRange } from "./tile-request-policy";
+import type {
+  JourneyLayer,
+  LayerConfig,
+  RGBAColor,
+} from "./journey-layer-interface";
 import { CanvasMeshLayer } from "./canvas-mesh-layer";
 
-/**
- * Tile buffer callback function type
- */
-type TileBufferCallback = (
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  z: number,
-  bufferSizePower: number,
-  tileBuffer: TileBuffer | null,
-) => void;
-
-/**
- * JourneyCanvasLayer is a Canvas-based journey layer that renders tracks
- * using the HTML Canvas 2D API.
- *
- * Implements JourneyLayer for unified layer management.
- */
 export class JourneyCanvasLayer implements JourneyLayer {
   private map: maplibregl.Map;
   private journeyTileProvider: JourneyTileProvider;
@@ -39,8 +29,17 @@ export class JourneyCanvasLayer implements JourneyLayer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private raster?: CanvasRaster;
-  private _repaintCallback?: TileBufferCallback;
-  private canvasPrepared = false;
+  private readonly repaint: TileBufferCallback = (loaded) => {
+    if (!loaded) {
+      this.meshLayer.setMercator(null);
+      return;
+    }
+    this.redrawCanvas(
+      ...loaded.range,
+      loaded.bufferSizePower,
+      loaded.source.mainThreadBuffer,
+    );
+  };
 
   constructor(
     map: maplibregl.Map,
@@ -73,25 +72,14 @@ export class JourneyCanvasLayer implements JourneyLayer {
   initialize(): void {
     this.map.addLayer(this.meshLayer);
 
-    this._repaintCallback = (
-      x: number,
-      y: number,
-      w: number,
-      h: number,
-      z: number,
-      bufferSizePower: number,
-      tileBuffer: TileBuffer | null,
-    ): void => {
-      this.redrawCanvas(x, y, w, h, z, bufferSizePower, tileBuffer);
-    };
-    this.journeyTileProvider.registerTileBufferCallback(this._repaintCallback);
+    this.journeyTileProvider.registerTileBufferCallback(this.repaint);
   }
 
   isReadyForDisplay(): boolean {
     return (
       !!this.map.getLayer(this.layerId) &&
-      this.meshLayer.isReadyForDisplay() &&
-      (this.journeyTileProvider.getViewRange() === null || this.canvasPrepared)
+      this.journeyTileProvider.hasVisibleData() &&
+      this.meshLayer.isReadyForDisplay()
     );
   }
 
@@ -116,10 +104,6 @@ export class JourneyCanvasLayer implements JourneyLayer {
       x = 0;
       w = 1 << z;
     }
-    console.log(
-      `redrawing canvas ${x_raw}, ${y}, ${w_raw}, ${h}, ${z}, adjusted x: ${x}, w: ${w}`,
-    );
-
     this.raster = drawCanvasTileRange(
       this.canvas,
       this.ctx,
@@ -131,21 +115,33 @@ export class JourneyCanvasLayer implements JourneyLayer {
       w === 2 ** z,
     );
 
-    this.canvasPrepared = true;
-    this.meshLayer.setMercator(this.canvas, [x, y, w, h, z]);
+    this.meshLayer.setMercator({ canvas: this.canvas, range: [x, y, w, h, z] });
   }
 
   remove(): void {
-    this.canvasPrepared = false;
     if (this.map.getLayer(this.layerId)) {
       this.map.removeLayer(this.layerId);
     }
 
-    if (this.journeyTileProvider && this._repaintCallback) {
-      this.journeyTileProvider.unregisterTileBufferCallback(
-        this._repaintCallback,
-      );
-    }
+    this.journeyTileProvider.unregisterTileBufferCallback(this.repaint);
     this.raster = undefined;
   }
 }
+
+export const canvasLayerConfig: LayerConfig = {
+  name: "Canvas",
+  description: "Uses Canvas API for rendering",
+  // z13 + bitmap exponent 9 covers the native 22-bit grid.
+  bufferSizePower: 9,
+  createTileBufferBackend: () => new MainThreadTileBufferBackend(),
+  createRenderer(map, provider) {
+    return {
+      createLayer: (color, id) =>
+        new JourneyCanvasLayer(map, provider, id, color),
+      updateViewport: (globe) =>
+        getTileRequestRange(map, globe, this.bufferSizePower, {
+          maxSourceZoom: 13,
+        }),
+    };
+  },
+};

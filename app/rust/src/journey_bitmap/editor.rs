@@ -6,7 +6,7 @@ use super::geometry::{
 };
 use super::storage::TileStorage;
 use super::{
-    BitmapPlane, JourneyBitmap, Tile, TileKey, BITMAP_WIDTH_OFFSET, MAP_WIDTH,
+    BitmapPlane, Block, JourneyBitmap, Tile, TileKey, BITMAP_WIDTH_OFFSET, MAP_WIDTH,
     MERCATOR_MAX_LATITUDE, TILE_WIDTH_OFFSET,
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     utils,
 };
 use anyhow::Result;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const ALL_OFFSET: i16 = TILE_WIDTH_OFFSET + BITMAP_WIDTH_OFFSET;
@@ -163,63 +163,102 @@ fn seam_overlap_degrees() -> f64 {
     (polar_reach.max(mercator_reach) / EARTH_RADIUS_METERS).to_degrees()
 }
 
+/// Inclusive pixel bounds of all edits in one source tile.
+#[derive(Clone, Copy)]
+pub(crate) struct DirtyRect {
+    min_x: u16,
+    min_y: u16,
+    max_x: u16,
+    max_y: u16,
+}
+
+impl DirtyRect {
+    const LAST: u16 = (1 << ALL_OFFSET) - 1;
+    pub(crate) const FULL: Self = Self {
+        min_x: 0,
+        min_y: 0,
+        max_x: Self::LAST,
+        max_y: Self::LAST,
+    };
+
+    fn clipped(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> Self {
+        let clip = |v: i64| v.clamp(0, i64::from(Self::LAST)) as u16;
+        Self {
+            min_x: clip(min_x),
+            min_y: clip(min_y),
+            max_x: clip(max_x),
+            max_y: clip(max_y),
+        }
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.min_x = self.min_x.min(other.min_x);
+        self.min_y = self.min_y.min(other.min_y);
+        self.max_x = self.max_x.max(other.max_x);
+        self.max_y = self.max_y.max(other.max_y);
+    }
+
+    /// Child tile coordinates are relative to the source tile.
+    pub(crate) fn overlaps_child(self, x: i64, y: i64, zoom_delta: i16) -> bool {
+        let shift = ALL_OFFSET - zoom_delta;
+        (i64::from(self.min_x) >> shift..=i64::from(self.max_x) >> shift).contains(&x)
+            && (i64::from(self.min_y) >> shift..=i64::from(self.max_y) >> shift).contains(&y)
+    }
+}
+
 /// The scoped entry point for bitmap content changes.
 ///
 /// Change tracking is optional and lasts only for this edit. Renderers handle
 /// complete bitmap replacement separately.
 pub struct BitmapEditor<'a> {
     bitmap: &'a mut JourneyBitmap,
-    changed_tiles: Option<HashSet<TileKey>>,
+    changed_tiles: Option<HashMap<TileKey, DirtyRect>>,
 }
 
 impl<'a> BitmapEditor<'a> {
     pub(super) fn new(bitmap: &'a mut JourneyBitmap, track_changes: bool) -> Self {
         Self {
             bitmap,
-            changed_tiles: track_changes.then(HashSet::new),
+            changed_tiles: track_changes.then(HashMap::new),
         }
     }
 
     /// End this edit and return its collected keys. Untracked edits return an
-    /// empty set. Mutations take effect immediately; this only ends the borrow.
+    /// empty set. Mutations take effect immediately.
     pub fn finish(self) -> HashSet<TileKey> {
+        self.finish_with_regions().into_keys().collect()
+    }
+
+    pub(crate) fn finish_with_regions(self) -> HashMap<TileKey, DirtyRect> {
         self.changed_tiles.unwrap_or_default()
     }
 
-    fn mark_changed(&mut self, key: TileKey) {
+    fn mark_changed(&mut self, key: TileKey, region: DirtyRect) {
         if let Some(changes) = &mut self.changed_tiles {
-            changes.insert(key);
+            changes
+                .entry(key)
+                .and_modify(|rect| rect.extend(region))
+                .or_insert(region);
         }
     }
 
-    /// Mutable access conservatively reports a change even if the caller does
-    /// not write. Rasterizers use the private mutation helper to detect no-ops.
-    pub fn get_tile_mut(&mut self, key: &TileKey) -> Option<&mut Tile> {
-        if !self.bitmap.contains_tile(key) {
-            return None;
-        }
-        self.mark_changed(*key);
-        self.bitmap.storage.get_tile_mut(key)
+    /// Arbitrary edits invalidate the entire tile.
+    pub fn modify_tile<R>(&mut self, key: &TileKey, f: impl FnOnce(&mut Tile) -> R) -> Option<R> {
+        self.bitmap
+            .contains_tile(key)
+            .then(|| self.modify_tile_or_insert_empty(key, f))
     }
 
-    pub fn get_tile_mut_or_insert_empty(&mut self, key: &TileKey) -> &mut Tile {
-        assert!(key.is_in_bounds(), "out-of-bounds bitmap tile: {key:?}");
-        if !self.bitmap.contains_tile(key) {
-            self.insert_tile(key, Tile::new());
-        }
-        self.get_tile_mut(key).unwrap()
-    }
-
-    fn mutate_tile_or_insert_empty<R, F>(&mut self, key: &TileKey, f: F) -> (R, bool)
-    where
-        F: FnOnce(&mut Tile) -> (R, bool),
-    {
-        assert!(key.is_in_bounds(), "out-of-bounds bitmap tile: {key:?}");
-        let (result, changed) = self.bitmap.storage.mutate_or_insert_empty(key, f);
-        if changed {
-            self.mark_changed(*key);
-        }
-        (result, changed)
+    pub fn modify_tile_or_insert_empty<R>(
+        &mut self,
+        key: &TileKey,
+        f: impl FnOnce(&mut Tile) -> R,
+    ) -> R {
+        self.mark_changed(*key, DirtyRect::FULL);
+        self.bitmap
+            .storage
+            .mutate_or_insert_empty(key, |tile| (f(tile), true))
+            .0
     }
 
     pub fn insert_tile(&mut self, key: &TileKey, tile: Tile) {
@@ -231,7 +270,7 @@ impl<'a> BitmapEditor<'a> {
             return;
         }
         self.bitmap.storage.insert_tile(*key, tile);
-        self.mark_changed(*key);
+        self.mark_changed(*key, DirtyRect::FULL);
     }
 
     /// Eager storage may reject malformed bytes immediately. With lazy storage,
@@ -245,7 +284,7 @@ impl<'a> BitmapEditor<'a> {
             return Ok(());
         }
         self.bitmap.storage.insert_bytes(key, bytes)?;
-        self.mark_changed(key);
+        self.mark_changed(key, DirtyRect::FULL);
         Ok(())
     }
 
@@ -253,7 +292,7 @@ impl<'a> BitmapEditor<'a> {
     pub fn validate(&mut self) -> Result<()> {
         for key in self.bitmap.all_tile_keys().copied().collect::<Vec<_>>() {
             if self.bitmap.storage.validate_tile(&key)? {
-                self.mark_changed(key);
+                self.mark_changed(key, DirtyRect::FULL);
             }
         }
         Ok(())
@@ -261,81 +300,76 @@ impl<'a> BitmapEditor<'a> {
 
     pub fn merge(&mut self, other: JourneyBitmap) {
         for (key, entry) in other.storage.into_entries() {
-            match self.get_tile_mut(&key) {
-                None => {
-                    self.bitmap.storage.insert_entry(key, entry);
-                    self.mark_changed(key);
-                }
-                Some(tile) => tile.merge(TileStorage::decode_entry(entry)),
+            if self.bitmap.contains_tile(&key) {
+                self.modify_tile_or_insert_empty(&key, |tile| {
+                    tile.merge(TileStorage::decode_entry(entry))
+                });
+            } else {
+                self.bitmap.storage.insert_entry(key, entry);
+                self.mark_changed(key, DirtyRect::FULL);
             }
         }
     }
 
     pub fn merge_with_partial_clone(&mut self, other: &JourneyBitmap) {
         for key in other.all_tile_keys() {
-            match self.get_tile_mut(key) {
-                None => {
-                    self.bitmap
-                        .storage
-                        .insert_entry(*key, other.storage.clone_entry(key));
-                    self.mark_changed(*key);
-                }
-                Some(tile) => other.peek_tile_without_updating_cache(key, |other| {
-                    tile.merge_with_partial_clone(other.unwrap());
-                }),
+            if self.bitmap.contains_tile(key) {
+                self.modify_tile_or_insert_empty(key, |tile| {
+                    other.peek_tile_without_updating_cache(key, |other| {
+                        tile.merge_with_partial_clone(other.unwrap());
+                    });
+                });
+            } else {
+                self.bitmap
+                    .storage
+                    .insert_entry(*key, other.storage.clone_entry(key));
+                self.mark_changed(*key, DirtyRect::FULL);
             }
+        }
+    }
+
+    fn retain_blocks(
+        &mut self,
+        key: &TileKey,
+        other: &JourneyBitmap,
+        mut keep: impl FnMut(&mut Block, Option<&Block>) -> bool,
+    ) {
+        let empty = self.modify_tile(key, |tile| {
+            other.peek_tile_without_updating_cache(key, |other| {
+                let other = other.unwrap();
+                tile.retain_blocks(|key, block| keep(block, other.get(&key)));
+            });
+            tile.is_empty()
+        });
+        if empty == Some(true) {
+            self.bitmap.storage.remove(key);
         }
     }
 
     pub fn difference(&mut self, other: &JourneyBitmap) {
         for key in other.all_tile_keys() {
-            if let Some(tile) = self.get_tile_mut(key) {
-                other.peek_tile_without_updating_cache(key, |other| {
-                    let other = other.unwrap();
-                    for index in 0..other.blocks.len() {
-                        if let (Some(other), Some(block)) =
-                            (&other.blocks[index], tile.blocks[index].as_mut())
-                        {
-                            block.difference_with(other);
-                            if block.is_empty() {
-                                tile.blocks[index] = None;
-                            }
-                        }
-                    }
-                });
-                if tile.is_empty() {
-                    self.bitmap.storage.remove(key);
-                }
-            }
+            self.retain_blocks(key, other, |block, other| {
+                let Some(other) = other else {
+                    return true;
+                };
+                block.difference_with(other);
+                !block.is_empty()
+            });
         }
     }
 
     pub fn intersection(&mut self, other: &JourneyBitmap) {
         for key in self.bitmap.all_tile_keys().copied().collect::<Vec<_>>() {
-            let keep = if other.contains_tile(&key) {
-                let tile = self.get_tile_mut(&key).unwrap();
-                other.peek_tile_without_updating_cache(&key, |other| {
-                    let other = other.unwrap();
-                    for index in 0..tile.blocks.len() {
-                        match &other.blocks[index] {
-                            None => tile.blocks[index] = None,
-                            Some(other) => {
-                                if let Some(block) = tile.blocks[index].as_mut() {
-                                    block.intersect_with(other);
-                                    if block.is_empty() {
-                                        tile.blocks[index] = None;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    !tile.is_empty()
-                })
+            if other.contains_tile(&key) {
+                self.retain_blocks(&key, other, |block, other| {
+                    let Some(other) = other else {
+                        return false;
+                    };
+                    block.intersect_with(other);
+                    !block.is_empty()
+                });
             } else {
-                false
-            };
-            if !keep {
-                self.mark_changed(key);
+                self.mark_changed(key, DirtyRect::FULL);
                 self.bitmap.storage.remove(&key);
             }
         }
@@ -384,13 +418,22 @@ impl<'a> BitmapEditor<'a> {
             for tile_y in y.start / tile_side..=(y.end - 1) / tile_side {
                 let key = TileKey::new(plane, tile_x as u16, tile_y as u16);
                 let (origin_x, origin_y) = (tile_x * tile_side, tile_y * tile_side);
-                self.mutate_tile_or_insert_empty(&key, |tile| {
-                    let changed = tile.fill_rect(
-                        (x.start - origin_x).max(0)..(x.end - origin_x).min(tile_side),
-                        (y.start - origin_y).max(0)..(y.end - origin_y).min(tile_side),
-                    );
-                    ((), changed)
+                let local_x = (x.start - origin_x).max(0)..(x.end - origin_x).min(tile_side);
+                let local_y = (y.start - origin_y).max(0)..(y.end - origin_y).min(tile_side);
+                let (_, changed) = self.bitmap.storage.mutate_or_insert_empty(&key, |tile| {
+                    ((), tile.fill_rect(local_x.clone(), local_y.clone()))
                 });
+                if changed {
+                    self.mark_changed(
+                        key,
+                        DirtyRect::clipped(
+                            local_x.start,
+                            local_y.start,
+                            local_x.end - 1,
+                            local_y.end - 1,
+                        ),
+                    );
+                }
             }
         }
     }
@@ -635,7 +678,7 @@ impl<'a> BitmapEditor<'a> {
         {
             let origin = (min.0 / tile_side * tile_side, min.1 / tile_side * tile_side);
             let key = TileKey::mercator((min.0 / tile_side) as u16, (min.1 / tile_side) as u16);
-            self.mutate_tile_or_insert_empty(&key, |tile| {
+            let (_, changed) = self.bitmap.storage.mutate_or_insert_empty(&key, |tile| {
                 let mut changed = false;
                 rasterize_stroke(a, b, StrokeBrush::DominantAxis, width_at_y, |x, y| {
                     changed |= tile.fill_rect(
@@ -645,6 +688,17 @@ impl<'a> BitmapEditor<'a> {
                 });
                 ((), changed)
             });
+            if changed {
+                self.mark_changed(
+                    key,
+                    DirtyRect::clipped(
+                        min.0 - origin.0,
+                        min.1 - origin.1,
+                        max.0 - origin.0,
+                        max.1 - origin.1,
+                    ),
+                );
+            }
         } else {
             self.draw_line_with_width(
                 BitmapPlane::Mercator,
@@ -760,19 +814,37 @@ impl<'a> BitmapEditor<'a> {
 
             let tile_key = TileKey::mercator(tile_x.rem_euclid(MAP_WIDTH) as u16, tile_y as u16);
             let (tile_x_offset, tile_y_offset) = (tile_x << ALL_OFFSET, tile_y << ALL_OFFSET);
-            let (next, _) = self.mutate_tile_or_insert_empty(&tile_key, |tile| {
-                tile.add_line(
-                    x - tile_x_offset,
-                    y - tile_y_offset,
-                    end - if xaxis { tile_x_offset } else { tile_y_offset },
-                    p,
-                    dx0,
-                    dy0,
-                    xaxis,
-                    quadrants13,
-                    width,
-                )
-            });
+            let (local_x, local_y) = (x - tile_x_offset, y - tile_y_offset);
+            let (next, changed) = self
+                .bitmap
+                .storage
+                .mutate_or_insert_empty(&tile_key, |tile| {
+                    tile.add_line(
+                        local_x,
+                        local_y,
+                        end - if xaxis { tile_x_offset } else { tile_y_offset },
+                        p,
+                        dx0,
+                        dy0,
+                        xaxis,
+                        quadrants13,
+                        width,
+                    )
+                });
+            if changed {
+                // The Bresenham walk is monotone and may stop just outside the tile.
+                let (nx, ny, _) = next;
+                let radius = i64::from(width) / 2;
+                self.mark_changed(
+                    tile_key,
+                    DirtyRect::clipped(
+                        local_x.min(nx) - radius,
+                        local_y.min(ny) - radius,
+                        local_x.max(nx) + radius,
+                        local_y.max(ny) + radius,
+                    ),
+                );
+            }
             (x, y, p) = next;
 
             x += tile_x_offset;
@@ -842,6 +914,38 @@ mod tests {
             });
         }
         pixels
+    }
+
+    #[test]
+    fn dirty_regions_cover_every_drawn_pixel_across_projections_and_tile_edges() {
+        for (lng0, lat0, lng1, lat1) in [
+            (0.02, -0.04, -0.02, 0.01),
+            (179.99, 1.01, -179.99, 1.0),
+            (179.99, 79.99, -179.99, 80.01),
+            (10.0, 70.0, 10.002, 70.001),
+            (-5.0, 85.05, -5.001, 85.052),
+            (45.0, -89.998, -135.0, -89.998),
+        ] {
+            let mut bitmap = JourneyBitmap::new();
+            let mut editor = bitmap.edit_tracked();
+            editor.add_line(lng0, lat0, lng1, lat1);
+            let changed = editor.finish_with_regions();
+            assert!(!changed.is_empty());
+            for key in bitmap.all_tile_keys() {
+                let region = changed[key];
+                bitmap.peek_tile_without_updating_cache(key, |tile| {
+                    for (block_key, block) in tile.unwrap().iter() {
+                        for i in block.raw_data().view_bits::<Msb0>().iter_ones() {
+                            let x =
+                                i64::from(block_key.x()) * BITMAP_WIDTH + i as i64 % BITMAP_WIDTH;
+                            let y =
+                                i64::from(block_key.y()) * BITMAP_WIDTH + i as i64 / BITMAP_WIDTH;
+                            assert!(region.overlaps_child(x, y, ALL_OFFSET), "{key:?} {x} {y}");
+                        }
+                    }
+                });
+            }
+        }
     }
 
     #[test]

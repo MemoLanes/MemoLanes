@@ -15,6 +15,7 @@ import 'package:memolanes/common/component/bottom_nav_bar.dart';
 import 'package:memolanes/common/component/map_controls/screenshot_button.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
@@ -57,8 +58,11 @@ Future<void> _pumpApp(
         saveLocale: false,
         path: 'assets/translations',
         assetLoader: const _Translations(),
-        child: ChangeNotifierProvider<GpsManager>(
-          create: (_) => createGps(),
+        child: MultiProvider(
+          providers: [
+            ChangeNotifierProvider<GpsManager>(create: (_) => createGps()),
+            ChangeNotifierProvider(create: (_) => MainMapLayers()),
+          ],
           child: Builder(
             builder: (context) => MaterialApp(
               theme: AppTheme.light,

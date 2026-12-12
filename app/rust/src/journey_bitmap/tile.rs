@@ -1,9 +1,9 @@
 use super::{BITMAP_WIDTH, BITMAP_WIDTH_OFFSET, TILE_WIDTH};
 use bitvec::prelude::*;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::mem::take;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 pub const BITMAP_SIZE: usize = (BITMAP_WIDTH * BITMAP_WIDTH / 8) as usize;
 const MIPMAP_LEVELS: [usize; 6] = [32, 16, 8, 4, 2, 1];
@@ -35,18 +35,19 @@ pub const MIPMAP_BIT_SIZE: usize = {
 
 const TILE_ZSTD_COMPRESS_LEVEL: i32 = 3;
 
-#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+/// Column-major order also defines the order of blocks in the tile format.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
 pub struct BlockKey(usize);
 
 impl BlockKey {
     pub fn from_index(index: usize) -> Self {
-        debug_assert!(index < (TILE_WIDTH * TILE_WIDTH) as usize);
+        assert!(index < (TILE_WIDTH * TILE_WIDTH) as usize);
         BlockKey(index)
     }
 
     pub fn from_x_y(x: u8, y: u8) -> Self {
-        debug_assert!(x < TILE_WIDTH as u8);
-        debug_assert!(y < TILE_WIDTH as u8);
+        assert!(x < TILE_WIDTH as u8);
+        assert!(y < TILE_WIDTH as u8);
         BlockKey((x as usize) * TILE_WIDTH as usize + (y as usize))
     }
 
@@ -104,97 +105,78 @@ impl BlockKeyBitset {
     }
 }
 
-#[derive(PartialEq, Eq, Debug, Clone)]
+#[derive(Default, PartialEq, Eq, Debug, Clone)]
 pub struct Tile {
-    pub(super) blocks: [Option<Box<Block>>; (TILE_WIDTH * TILE_WIDTH) as usize],
-}
-
-impl Default for Tile {
-    fn default() -> Self {
-        Self::new()
-    }
+    blocks: BTreeMap<BlockKey, Box<Block>>,
 }
 
 impl Tile {
     pub fn new() -> Self {
-        Self {
-            blocks: [const { None }; (TILE_WIDTH * TILE_WIDTH) as usize],
-        }
+        Self::default()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (BlockKey, &Block)> {
-        self.blocks.iter().enumerate().filter_map(|(i, block)| {
-            block
-                .as_ref()
-                .map(|block| (BlockKey::from_index(i), block.as_ref()))
-        })
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (BlockKey, &Block)> {
+        self.blocks
+            .iter()
+            .map(|(&key, block)| (key, block.as_ref()))
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (BlockKey, &mut Block)> {
-        self.blocks.iter_mut().enumerate().filter_map(|(i, block)| {
-            block
-                .as_mut()
-                .map(|block| (BlockKey::from_index(i), block.as_mut()))
-        })
+        self.blocks
+            .iter_mut()
+            .map(|(&key, block)| (key, block.as_mut()))
+    }
+
+    pub(crate) fn range(
+        &self,
+        keys: RangeInclusive<BlockKey>,
+    ) -> impl Iterator<Item = (BlockKey, &Block)> {
+        self.blocks
+            .range(keys)
+            .map(|(&key, block)| (key, block.as_ref()))
     }
 
     pub fn set(&mut self, block_key: &BlockKey, block: Block) {
-        self.blocks[block_key.index()] = Some(Box::new(block));
+        self.blocks.insert(*block_key, Box::new(block));
+    }
+
+    fn get_or_insert_block(&mut self, key: BlockKey) -> &mut Block {
+        self.blocks.entry(key).or_default()
     }
 
     pub fn get(&self, block_key: &BlockKey) -> Option<&Block> {
-        self.blocks[block_key.index()].as_deref()
+        self.blocks.get(block_key).map(Box::as_ref)
     }
 
     pub fn is_empty(&self) -> bool {
-        for b in &self.blocks {
-            if b.is_some() {
-                return false;
-            }
-        }
-        true
+        self.blocks.is_empty()
     }
 
     pub(super) fn remove_empty_blocks(&mut self) -> bool {
-        let mut changed = false;
-        for block in &mut self.blocks {
-            if block.as_ref().is_some_and(|block| block.is_empty()) {
-                *block = None;
-                changed = true;
-            }
-        }
-        changed
+        let before = self.blocks.len();
+        self.retain_blocks(|_, block| !block.is_empty());
+        self.blocks.len() != before
     }
 
-    pub(super) fn merge(&mut self, mut other_tile: Tile) {
-        for i in 0..other_tile.blocks.len() {
-            match take(&mut other_tile.blocks[i]) {
-                None => (),
-                Some(other_block) => match &mut self.blocks[i] {
-                    None => {
-                        self.blocks[i] = Some(other_block);
-                    }
-                    Some(self_block) => {
-                        self_block.merge_with(other_block.as_ref());
-                    }
-                },
-            }
+    pub(super) fn retain_blocks(&mut self, mut keep: impl FnMut(BlockKey, &mut Block) -> bool) {
+        self.blocks.retain(|&key, block| keep(key, block));
+    }
+
+    pub(super) fn merge(&mut self, other_tile: Tile) {
+        for (key, block) in other_tile.blocks {
+            self.blocks
+                .entry(key)
+                .and_modify(|current| current.merge_with(&block))
+                .or_insert(block);
         }
     }
 
     pub(super) fn merge_with_partial_clone(&mut self, other_tile: &Tile) {
-        for i in 0..other_tile.blocks.len() {
-            match &other_tile.blocks[i] {
-                None => (),
-                Some(other_block) => match &mut self.blocks[i] {
-                    None => {
-                        self.blocks[i] = Some(Box::new((**other_block).clone()));
-                    }
-                    Some(self_block) => {
-                        self_block.merge_with(other_block.as_ref());
-                    }
-                },
-            }
+        for (&key, block) in &other_tile.blocks {
+            self.blocks
+                .entry(key)
+                .and_modify(|current| current.merge_with(block))
+                .or_insert_with(|| block.clone());
         }
     }
 
@@ -203,7 +185,7 @@ impl Tile {
         for block_x in x.start / BITMAP_WIDTH..=(x.end - 1) / BITMAP_WIDTH {
             for block_y in y.start / BITMAP_WIDTH..=(y.end - 1) / BITMAP_WIDTH {
                 let key = BlockKey::from_x_y(block_x as u8, block_y as u8);
-                let block = self.blocks[key.index()].get_or_insert_with(|| Box::new(Block::new()));
+                let block = self.get_or_insert_block(key);
                 let (origin_x, origin_y) = (block_x * BITMAP_WIDTH, block_y * BITMAP_WIDTH);
                 changed |= block.fill_rect(
                     (x.start - origin_x).max(0)..(x.end - origin_x).min(BITMAP_WIDTH),
@@ -245,8 +227,7 @@ impl Tile {
 
             let block_key = BlockKey::from_x_y(block_x as u8, block_y as u8);
 
-            let block =
-                &mut self.blocks[block_key.index()].get_or_insert_with(|| Box::new(Block::new()));
+            let block = self.get_or_insert_block(block_key);
 
             let (block_x_offset, block_y_offset) = (
                 block_x << BITMAP_WIDTH_OFFSET,
@@ -290,12 +271,11 @@ impl Tile {
         let mut buf = Vec::new();
         let mut encoder = zstd::Encoder::new(&mut buf, TILE_ZSTD_COMPRESS_LEVEL)?.auto_finish();
         let mut block_keys = BlockKeyBitset::new();
-        for (block_key, _) in self.iter() {
-            block_keys.set(block_key);
+        for &key in self.blocks.keys() {
+            block_keys.set(key);
         }
         block_keys.write_to(&mut encoder)?;
-        for block_key in block_keys.iter() {
-            let block = self.get(&block_key).unwrap();
+        for block in self.blocks.values() {
             encoder.write_all(block.raw_data())?;
         }
         drop(encoder);
@@ -307,13 +287,12 @@ impl Tile {
     }
 
     pub fn deserialize(data: &[u8]) -> anyhow::Result<Tile> {
-        let mut decoder = zstd::Decoder::new(data)?;
-        let mut tile = Tile::new();
+        let mut decoder = zstd::Decoder::with_buffer(data)?;
         let block_keys = BlockKeyBitset::read_from(&mut decoder)?;
+        let mut tile = Tile::new();
         for block_key in block_keys.iter() {
-            let mut block_data = [0_u8; BITMAP_SIZE];
-            decoder.read_exact(&mut block_data)?;
-            let block = Block::new_with_data(block_data);
+            let mut block = Block::new();
+            decoder.read_exact(&mut block.data)?;
             tile.set(&block_key, block);
         }
         Ok(tile)

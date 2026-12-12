@@ -8,12 +8,13 @@ use memolanes_core::{
 
 fn bitmap_with_blocks(blocks: &[(TileKey, BlockKey)]) -> JourneyBitmap {
     let mut bitmap = JourneyBitmap::new();
+    let mut editor = bitmap.edit();
+    let mut data = [0; BITMAP_SIZE];
+    data[0] = 1;
     for (tile_key, block_key) in blocks {
-        let mut editor = bitmap.edit();
-        let tile = editor.get_tile_mut_or_insert_empty(tile_key);
-        let mut data = [0; BITMAP_SIZE];
-        data[0] = 1;
-        tile.set(block_key, Block::new_with_data(data));
+        editor.modify_tile_or_insert_empty(tile_key, |tile| {
+            tile.set(block_key, Block::new_with_data(data))
+        });
     }
     bitmap
 }
@@ -34,7 +35,7 @@ fn empty_interior_tiles_do_not_affect_bounds() {
     ]);
     bitmap
         .edit()
-        .get_tile_mut_or_insert_empty(&TileKey::mercator(20, 30));
+        .modify_tile_or_insert_empty(&TileKey::mercator(20, 30), |_| ());
 
     assert!(get_bounds_from_journey_bitmap(&mut bitmap).is_some());
 }

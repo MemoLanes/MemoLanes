@@ -133,8 +133,9 @@ fn polar_boundary_attribution_uses_bit_positions_and_rolls_up_without_zero_area_
         block.set_point(x, 0, true);
         bitmap
             .edit()
-            .get_tile_mut_or_insert_empty(&TileKey::SouthPolar { x: 64, y: 0 })
-            .set(&BlockKey::from_x_y(0, 0), block);
+            .modify_tile_or_insert_empty(&TileKey::SouthPolar { x: 64, y: 0 }, |tile| {
+                tile.set(&BlockKey::from_x_y(0, 0), block);
+            });
         let area = journey_bitmap_area_cm2(&bitmap, None);
         assert!(area > 0);
         let attributed = attribution::attribute(&bitmap, &geo).unwrap();
@@ -153,8 +154,9 @@ fn polar_boundary_attribution_uses_bit_positions_and_rolls_up_without_zero_area_
     block.set_point(0, 0, true);
     outside
         .edit()
-        .get_tile_mut_or_insert_empty(&TileKey::SouthPolar { x: 0, y: 0 })
-        .set(&BlockKey::from_x_y(0, 0), block);
+        .modify_tile_or_insert_empty(&TileKey::SouthPolar { x: 0, y: 0 }, |tile| {
+            tile.set(&BlockKey::from_x_y(0, 0), block);
+        });
     assert_eq!(journey_bitmap_area_cm2(&outside, None), 0);
     assert!(attribution::attribute(&outside, &geo).unwrap().is_empty());
 }
