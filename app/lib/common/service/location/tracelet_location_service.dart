@@ -387,6 +387,9 @@ class TraceletLocationService extends ILocationService {
               releaseWakelockWhenStationary: false,
               foregroundService: tl.ForegroundServiceConfig(
                 enabled: enableBackground,
+                notificationPriority: tl.NotificationPriority.low,
+                // Tracelet reposts the ongoing notification on backgrounding.
+                notificationOnlyAlertOnce: true,
                 channelName: notification?.channelName,
                 notificationTitle: notification?.title,
                 notificationText: notification?.text,

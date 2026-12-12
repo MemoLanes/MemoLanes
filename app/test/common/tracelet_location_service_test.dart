@@ -33,6 +33,7 @@ import 'package:tracelet_platform_interface/tracelet_platform_interface.dart'
         TlAuthorizationRequest,
         TlStationaryTrackingMode,
         TlMotionDetectionMode,
+        TlNotificationPriority,
         TlDesiredAccuracy,
         TraceletPlatform;
 
@@ -281,7 +282,10 @@ void main() {
       await service.startLocationUpdates(true);
       final config = platform.config!;
       expect(service.isRecording, isTrue);
-      expect(config.android.foregroundService!.enabled, isTrue);
+      final notification = config.android.foregroundService!;
+      expect(notification.enabled, isTrue);
+      expect(notification.notificationPriority, TlNotificationPriority.low);
+      expect(notification.notificationOnlyAlertOnce, isTrue);
       expect(config.app.stopOnTerminate, isTrue);
       expect(config.app.startOnBoot, isFalse);
       expect(config.android.locationUpdateInterval, 1000);
