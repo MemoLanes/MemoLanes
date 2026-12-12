@@ -11,7 +11,7 @@ class MainMapLayers extends ChangeNotifier {
   // Reading from Rust can block behind a layer load. Read once, on first use.
   late api.LayerFilter _saved = api.getCurrentMainMapLayerFilter();
   late api.LayerFilter _selection = _saved;
-  late Future<void> _saving = Future.value();
+  bool _saving = false;
   Timer? _debounce;
   bool _disposed = false;
 
@@ -39,19 +39,30 @@ class MainMapLayers extends ChangeNotifier {
     if (_debounce == null) return;
     _debounce!.cancel();
     _debounce = null;
-    final selection = _selection;
-    _saving = _saving.then((_) async {
-      try {
-        await api.setMainMapLayerFilter(newLayerFilter: selection);
-        _saved = selection;
-      } catch (error, stackTrace) {
-        log.error('Changing map layers failed: $error', stackTrace);
-        if (!_disposed && identical(_selection, selection)) {
-          _selection = _saved;
-          notifyListeners();
+    if (!_saving) unawaited(_save());
+  }
+
+  Future<void> _save() async {
+    _saving = true;
+    try {
+      // A selection replaces the entire filter. Skip superseded writes, but
+      // let a newer tap finish its debounce before saving it.
+      while (_debounce == null && !identical(_selection, _saved)) {
+        final selection = _selection;
+        try {
+          await api.setMainMapLayerFilter(newLayerFilter: selection);
+          _saved = selection;
+        } catch (error, stackTrace) {
+          log.error('Changing map layers failed: $error', stackTrace);
+          if (identical(_selection, selection)) {
+            _selection = _saved;
+            if (!_disposed) notifyListeners();
+          }
         }
       }
-    });
+    } finally {
+      _saving = false;
+    }
   }
 
   @override

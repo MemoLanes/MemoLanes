@@ -370,11 +370,26 @@ void main() {
     api.LayerFilter selection(WidgetTester tester) =>
         tester.widget<LayerPopupContent>(popup).filter;
 
-    Future<void> openPopup(WidgetTester tester) async {
+    Future<void> openPopup(
+      WidgetTester tester, {
+      ValueNotifier<bool>? visible,
+    }) async {
       fixtureApi.layerChanges.clear();
       fixtureApi.savedLayers = null;
       fixtureApi.nextLayerChange = null;
-      await _pumpScene(tester, _viewports.first, _OverlayMode.record);
+      await _pumpScene(
+        tester,
+        _viewports.first,
+        _OverlayMode.record,
+        overlayBuilder: visible == null
+            ? null
+            : (_) => ValueListenableBuilder<bool>(
+                valueListenable: visible,
+                builder: (_, show, _) => show
+                    ? const Center(child: LayerButton())
+                    : const SizedBox.shrink(),
+              ),
+      );
       await tester.tap(button);
       await tester.pumpAndSettle();
     }
@@ -409,12 +424,35 @@ void main() {
     testWidgets('leaving the map flushes a pending change once', (
       tester,
     ) async {
-      await openPopup(tester);
+      final visible = ValueNotifier(true);
+      addTearDown(visible.dispose);
+      await openPopup(tester, visible: visible);
       await tester.tap(options.last);
-      await tester.pumpWidget(const SizedBox.shrink());
+      visible.value = false;
+      await tester.pump();
+      expect(button, findsNothing);
       expect(fixtureApi.layerChanges.single.flightKind, isFalse);
       await tester.pump(debounce);
       expect(fixtureApi.layerChanges, hasLength(1));
+    });
+
+    testWidgets('a slow layer change skips superseded selections', (
+      tester,
+    ) async {
+      await openPopup(tester);
+      final first = fixtureApi.nextLayerChange = Completer<void>();
+      for (final option in [options.last, options.first, options.at(1)]) {
+        await tester.tap(option);
+        await tester.pump(debounce);
+      }
+      expect(fixtureApi.layerChanges, hasLength(1));
+      first.complete();
+      await tester.pump();
+      expect(fixtureApi.layerChanges, hasLength(2));
+      final saved = fixtureApi.savedLayers!;
+      expect(saved.currentJourney, isFalse);
+      expect(saved.defaultKind, isFalse);
+      expect(saved.flightKind, isFalse);
     });
 
     testWidgets('recreated controls share the selection and pending writes', (
