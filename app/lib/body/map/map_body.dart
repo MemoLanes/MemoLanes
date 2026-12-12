@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:json_annotation/json_annotation.dart';
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
 import 'package:memolanes/body/map/journey_flow_controller.dart';
+import 'package:memolanes/body/map/main_map_updates.dart';
 import 'package:memolanes/body/map/overlay/journey_detail_overlay.dart';
 import 'package:memolanes/body/map/overlay/normal_map_overlay.dart';
 import 'package:memolanes/body/map/overlay/time_machine_overlay.dart';
@@ -79,9 +81,18 @@ class MapBody extends StatefulWidget {
 }
 
 class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
+  // Rust stores one listener. Keep it across MapBody recreations.
+  static final Stream<api.MainMapUpdate> _mainMapChanges = api
+      .subscribeToMainMapUpdates()
+      .handleError((Object error) {
+        log.warning('Main map change notifications failed: $error');
+      })
+      .asBroadcastStream();
+
   /// Main map proxy; initialized only here (main holds MapBody instance via
   /// GlobalKey).
   final _mapRendererProxy = api.getMapRendererProxyForMainMap();
+  late final MainMapUpdates _mainMapUpdates;
   MapView? _roughMapView;
   final _detailPanelKey = GlobalKey<MapOverlayPanelState>();
   ({api.MapRendererProxy proxy, DateTimeRange range})? _timelineMap;
@@ -187,10 +198,23 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     super.initState();
     _loadMapState();
     WidgetsBinding.instance.addObserver(this);
+    _mainMapUpdates = MainMapUpdates(
+      _mainMapChanges,
+      () {
+        final map = _mainMapKey.currentState;
+        if (map != null &&
+            identical(map.widget.mapRendererProxy, _mapRendererProxy)) {
+          unawaited(map.checkMapData());
+        }
+      },
+      active:
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    );
   }
 
   @override
   void dispose() {
+    _mainMapUpdates.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _saveMapState();
     super.dispose();
@@ -220,14 +244,16 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.resumed:
         _syncTrackingModeWithGpsManager();
-        _mainMapKey.currentState?.manualRefresh();
+        _mainMapUpdates.resume();
         break;
 
       case AppLifecycleState.paused:
         gpsManager.toggleMapTracking(false);
+        _mainMapUpdates.pause();
         break;
 
       default:
+        _mainMapUpdates.pause();
         break;
     }
   }
