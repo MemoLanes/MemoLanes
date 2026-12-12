@@ -16,7 +16,8 @@ This library is used to render journey bitmaps in the app. It supports both nati
 |-----|-------------|------------|--------------|
 | `window.updateLocationMarker(lng, lat, show, flyto)` | Updates the current location marker | `lng`: longitude (number)<br>`lat`: latitude (number)<br>`show`: visibility (boolean, default: true)<br>`flyto`: animate to location (boolean, default: false) | void |
 | `window.getCurrentMapView()` | Gets current map position | none | `{lng: number, lat: number, zoom: number}` (JSON string) |
-| `window.refreshMapData()` | Manually triggers data refresh | none | `Promise<boolean \| null>` |
+| `window.checkMapData()` | Checks for changed tile versions after an edit | none | void |
+| `window.refreshMapData()` | Forces fresh data after changing the map source | none | `Promise<boolean \| null>` |
 
 ### Initialization Parameters
 
@@ -39,7 +40,7 @@ Flutter injects parameters via JavaScript after page load, then calls `trySetup(
 ```javascript
 window.EXTERNAL_PARAMS = {
   cgi_endpoint: "flutter://TileProviderChannel",
-  render: "canvas",
+  disable_auto_refresh: true,
   // ... other params
 };
 trySetup();
@@ -58,6 +59,7 @@ All parameters are optional except `cgi_endpoint` which is required.
 | `lng` | Initial longitude | number | 0 |
 | `lat` | Initial latitude | number | 0 |
 | `zoom` | Initial zoom level | number | 2 |
+| `disable_auto_refresh` | Disable periodic version checks when the host sends change notifications | boolean | `false` |
 | `render` | Render method | `'canvas'` | `'canvas'` |
 | `map_style` | MapLibre style URL or inline style | string or object | OpenFreeMap Liberty |
 | `custom_basemap` | Whether Flutter selected a custom basemap | boolean | `false` |
@@ -167,17 +169,18 @@ This command will:
 
 ## Tile data and renderer backends
 
-`JourneyTileProvider` owns viewport demand, version negotiation, response
-commit order and decoded-source lifetime. `layer-config.ts` registers renderer
-implementations and their request policies. Canvas keeps its 512-pixel tiles
-and source zoom up to 13.
+`layer-config.ts` registers the renderer and its tile decoder. The renderer
+selects the viewport range and creates a new layer when the style changes.
+Canvas uses 512-pixel tiles up to source zoom 13.
 
-The default `MainThreadTileBufferBackend` decodes the shared WASM `TileBuffer`
-and exposes it to Canvas callbacks. Additional renderers may register a
-`createTileBufferBackend` factory without adding renderer-specific queries to
-the provider. A backend returns an independently releasable source; superseded
-responses and decodes finishing after disposal are released without publishing
-them. The invalidation callback queues fresh data if a backend loses its source.
+`JourneyTileProvider` checks versions and discards obsolete responses.
+It can retain one superseded source for up to two seconds if its estimated
+size fits 16 MiB. A matching viewport can reuse it after a version check.
+Disposal releases both active and retained sources.
+
+Flutter calls `checkMapData()` after edits and layer changes. Switching the
+map source requires `refreshMapData()` because different sources can share a
+version number.
 
 ## Tests
 

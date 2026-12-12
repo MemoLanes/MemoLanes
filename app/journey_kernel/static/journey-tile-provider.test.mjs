@@ -1,68 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { registerHooks } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
-// Production imports omit extensions for Webpack. Resolve those same modules
-// for Node's TypeScript runner without mocking the provider implementation.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier)) {
-      const url = new URL(`${specifier}.ts`, context.parentURL);
-      if (existsSync(url)) return nextResolve(url.href, context);
-    }
-    return nextResolve(specifier, context);
-  },
-});
+import "./test-support/register-typescript.mjs";
+import { deferred, FakeMap, until } from "./test-support/tile-provider.mjs";
+
 const { JourneyTileProvider } = await import("./journey-tile-provider.ts");
 const { AVAILABLE_LAYERS } = await import("./layer-config.ts");
 const { MainThreadTileBufferBackend } =
   await import("./tile-buffer-backend.ts");
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-async function until(condition) {
-  for (let i = 0; i < 100 && !condition(); i++) await setImmediate();
-  assert.ok(condition(), "asynchronous work did not reach the expected state");
-}
-class FakeMap {
-  x = 100;
-  zoom = 8;
-  listeners = new Map();
-  getZoom() {
-    return this.zoom;
-  }
-  isMoving() {
-    return false;
-  }
-  isZooming() {
-    return false;
-  }
-  on(event, callback) {
-    this.listeners.set(event, callback);
-  }
-  off(event, callback) {
-    if (this.listeners.get(event) === callback) this.listeners.delete(event);
-  }
-  getBounds() {
-    const lng = (x) => (x / 2 ** this.zoom) * 360 - 180;
-    const lat = (y) =>
-      (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** this.zoom))) * 180) /
-      Math.PI;
-    return {
-      getSouthWest: () => ({ lng: lng(this.x + 0.1), lat: lat(100.9) }),
-      getNorthEast: () => ({ lng: lng(this.x + 0.9), lat: lat(100.1) }),
-    };
-  }
-}
-function fixture(t) {
+function fixture(t, projection = "mercator") {
   const previousWindow = globalThis.window;
   const previousFetch = globalThis.fetch;
   globalThis.window = {
@@ -74,7 +23,7 @@ function fixture(t) {
   const decodes = [];
   let backendDisposals = 0;
   let unsubscribeCount = 0;
-  let invalidate;
+  let invalidate, switchMode;
   const backend = {
     decode(id) {
       const pending = deferred();
@@ -97,7 +46,7 @@ function fixture(t) {
     ...AVAILABLE_LAYERS.canvas,
     createTileBufferBackend(callback) {
       invalidate = callback;
-      return backend;
+      return { ...backend };
     },
   };
   globalThis.fetch = (url) => {
@@ -108,7 +57,9 @@ function fixture(t) {
   const map = new FakeMap();
   const provider = new JourneyTileProvider(map, {
     renderMode: "test",
-    on() {
+    projection,
+    on(property, callback) {
+      if (property === "renderMode") switchMode = callback;
       return () => {
         unsubscribeCount++;
       };
@@ -142,7 +93,10 @@ function fixture(t) {
     decodes,
     respond,
     commit,
-    invalidate: () => invalidate(),
+    get invalidate() {
+      return invalidate;
+    },
+    switchMode,
     backendDisposals: () => backendDisposals,
     unsubscribeCount: () => unsubscribeCount,
   };
@@ -165,6 +119,121 @@ test("superseded decoded sources are released and callbacks describe committed c
   assert.deepEqual(callbacks[0].slice(0, 6), [110, 100, 1, 1, 8, 9]);
   assert.equal(callbacks[0][6], f.decodes[1].source.mainThreadBuffer);
   assert.equal(f.provider.getLoadedTileBuffer().generation, 1);
+});
+
+test("switching renderers at equal resolution rejects late decodes and old backend events", async (t) => {
+  const f = fixture(t);
+  AVAILABLE_LAYERS.other = { ...AVAILABLE_LAYERS.test };
+  t.after(() => delete AVAILABLE_LAYERS.other);
+  f.respond(0);
+  await until(() => f.decodes.length === 1);
+  const invalidateOldBackend = f.invalidate;
+  f.switchMode("other");
+  assert.equal(f.backendDisposals(), 1);
+  f.decodes[0].resolve(f.decodes[0].source);
+  await until(() => f.requests.length === 2);
+  assert.equal(f.decodes[0].source.releases, 1);
+  assert.equal(f.provider.getLoadedTileBuffer(), null);
+  await f.commit(1);
+  invalidateOldBackend();
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[1].source);
+});
+
+async function revisitSupersededRange(f) {
+  await f.commit(0);
+  const loaded = f.provider.getLoadedTileBuffer();
+  f.map.x = 110;
+  f.provider.tryUpdateViewRange();
+  f.respond(1);
+  await until(() => f.decodes.length === 2);
+
+  // Reverse twice while the first visit to x=110 is still decoding.
+  f.map.x = 120;
+  f.provider.tryUpdateViewRange();
+  f.map.x = 110;
+  f.provider.tryUpdateViewRange();
+  const superseded = f.decodes[1].source;
+  f.decodes[1].resolve(superseded);
+  await until(() => f.requests.length === 3);
+  assert.equal(f.provider.getLoadedTileBuffer(), loaded);
+  assert.equal(superseded.releases, 0);
+  assert.equal(
+    new URL(f.requests[2].url).searchParams.get("cached_version"),
+    "1",
+  );
+  return superseded;
+}
+
+test("an exact revisit can commit the superseded decode after version validation", async (t) => {
+  const f = fixture(t);
+  const reused = await revisitSupersededRange(f);
+  f.respond(2, "1", true);
+  await f.provider.waitForTileBufferUpdate();
+
+  const loaded = f.provider.getLoadedTileBuffer();
+  assert.deepEqual(loaded.range, [110, 100, 1, 1, 8]);
+  assert.equal(loaded.source, reused);
+  assert.equal(loaded.generation, 1);
+  assert.equal(f.decodes.length, 2);
+  assert.equal(f.decodes[0].source.releases, 1);
+  f.provider.dispose();
+  assert.equal(reused.releases, 1);
+});
+
+test("a changed renderer version decodes fresh data and releases the retained source", async (t) => {
+  const f = fixture(t);
+  const stale = await revisitSupersededRange(f);
+  await f.commit(2, "2");
+  assert.equal(stale.releases, 1);
+  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[2].source);
+  assert.equal(f.provider.getLoadedTileBuffer().generation, 2);
+});
+
+test("a conditional revisit fetches fresh bytes if the retained decode expires", async (t) => {
+  const f = fixture(t);
+  const schedule = globalThis.setTimeout;
+  let expire;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms > 1_000) expire = () => callback(...args);
+    return schedule(callback, ms, ...args);
+  });
+  const expired = await revisitSupersededRange(f);
+  assert.ok(expire);
+  expire();
+  assert.equal(expired.releases, 1);
+
+  f.respond(2, "1", true);
+  await until(() => f.requests.length === 4);
+  assert.equal(
+    new URL(f.requests[3].url).searchParams.has("cached_version"),
+    false,
+  );
+  f.respond(3);
+  await until(() => f.decodes.length === 3);
+  f.decodes[2].resolve(f.decodes[2].source);
+  await f.provider.waitForTileBufferUpdate();
+  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[2].source);
+  assert.equal(f.provider.getLoadedTileBuffer().generation, 1);
+});
+
+test("an explicit refresh discards retained sources even with the same renderer version", async (t) => {
+  const f = fixture(t);
+  const stale = await revisitSupersededRange(f);
+  const refresh = f.provider.pollForJourneyUpdates(true);
+  assert.equal(stale.releases, 1);
+  f.respond(2, "1", true);
+  await until(() => f.requests.length === 4);
+  assert.equal(
+    new URL(f.requests[3].url).searchParams.has("cached_version"),
+    false,
+  );
+  f.respond(3);
+  await until(() => f.decodes.length === 3);
+  f.decodes[2].resolve(f.decodes[2].source);
+  assert.equal(await refresh, true);
+  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[2].source);
+  assert.equal(f.provider.getLoadedTileBuffer().generation, 2);
 });
 
 test("disposal releases late decodes and detaches the provider exactly once", async (t) => {
@@ -231,13 +300,104 @@ test("unchanged polling retains the source and backend invalidation bypasses ver
     new URL(f.requests[2].url).searchParams.has("cached_version"),
     false,
   );
-  f.respond(2, "2");
-  await until(() => f.decodes.length === 2);
-  f.decodes[1].resolve(f.decodes[1].source);
+  f.requests[2].resolve(new Response(null, { status: 503 }));
   await f.provider.waitForTileBufferUpdate();
   assert.equal(f.decodes[0].source.releases, 1);
-  assert.equal(f.provider.getLoadedTileBuffer().generation, 2);
+  assert.equal(f.provider.getLoadedTileBuffer(), null);
+
+  // A released source cannot be reused after invalidation.
+  const retry = f.provider.pollForJourneyUpdates();
+  assert.ok(!new URL(f.requests[3].url).searchParams.has("cached_version"));
+  f.respond(3, "1");
+  await until(() => f.decodes.length === 2);
+  f.decodes[1].resolve(f.decodes[1].source);
+  await retry;
+  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[1].source);
 });
+
+for (const change of ["finer resolution", "new coverage"]) {
+  test(`a successful request drains ${change} queued at completion`, async (t) => {
+    const f = fixture(t);
+    let committed = false;
+    f.provider.registerTileBufferCallback(() => {
+      if (committed) return;
+      committed = true;
+      // Land after the async fetch loop checks its queue, at the old gap
+      // before its outer Promise.finally cleared the busy state.
+      queueMicrotask(() =>
+        queueMicrotask(() => {
+          if (change === "finer resolution") {
+            f.map.zoom++;
+            f.map.x *= 2;
+            f.map.y *= 2;
+          } else {
+            f.map.x += 10;
+          }
+          f.provider.tryUpdateViewRange();
+        }),
+      );
+    });
+    await f.commit(0, "1");
+    await until(() => f.requests.length === 2);
+    assert.equal(
+      new URL(f.requests[1].url).searchParams.has("cached_version"),
+      false,
+    );
+    await f.commit(1, "1");
+    assert.deepEqual(f.provider.getLoadedTileBuffer().range, [
+      f.map.x,
+      f.map.y,
+      1,
+      1,
+      f.map.zoom,
+    ]);
+    assert.equal(f.provider.getLoadedTileBuffer().generation, 1);
+    assert.equal(f.requests.length, 2, "no extra pan or poll is needed");
+  });
+
+  test(`polling recovers ${change} after a failed viewport request with unchanged data`, async (t) => {
+    const f = fixture(t);
+    await f.commit(0);
+    const original = f.provider.getLoadedTileBuffer();
+    if (change === "finer resolution") {
+      // Stay inside the loaded tile, but require its higher-resolution data.
+      f.map.zoom++;
+      f.map.x *= 2;
+      f.map.y *= 2;
+    } else {
+      f.map.x += 10;
+    }
+    f.provider.tryUpdateViewRange();
+    f.requests[1].resolve(new Response(null, { status: 503 }));
+    await f.provider.waitForTileBufferUpdate();
+    assert.equal(f.provider.getLoadedTileBuffer(), original);
+
+    // The camera remains still and the data version is unchanged. The next
+    // periodic poll must fetch the missing viewport, not receive "unchanged".
+    const poll = f.provider.pollForJourneyUpdates();
+    assert.equal(
+      new URL(f.requests[2].url).searchParams.has("cached_version"),
+      false,
+    );
+    f.respond(2, "1");
+    await until(() => f.decodes.length === 2);
+    f.decodes[1].resolve(f.decodes[1].source);
+    await poll;
+    const loaded = f.provider.getLoadedTileBuffer();
+    assert.deepEqual(loaded.range, [f.map.x, f.map.y, 1, 1, f.map.zoom]);
+    assert.equal(loaded.generation, original.generation);
+
+    const nextPoll = f.provider.pollForJourneyUpdates();
+    assert.equal(
+      new URL(f.requests[3].url).searchParams.get("cached_version"),
+      "1",
+      "version caching resumes once the requested viewport is loaded",
+    );
+    f.respond(3, "1", true);
+    await nextPoll;
+    assert.equal(f.provider.getLoadedTileBuffer(), loaded);
+  });
+}
 
 test("Canvas backend decodes WASM pixels and permits idempotent release", async () => {
   const wasm = await import("../pkg/journey_kernel.js");
@@ -273,22 +433,132 @@ test("Canvas backend decodes WASM pixels and permits idempotent release", async 
 });
 
 test("Canvas keeps native source detail through map zoom 14", async () => {
-  const { getTileRequestRange } =
-    await import("./layers/tile-request-policy.ts");
   const map = new FakeMap();
   map.zoom = 14;
-  const canvas = AVAILABLE_LAYERS.canvas;
-  assert.deepEqual(
-    getTileRequestRange(
-      map,
-      false,
-      canvas.bufferSizePower,
-      canvas.tileRequestPolicy,
-    ),
-    [50, 50, 1, 1, 13],
-  );
+  const canvas = AVAILABLE_LAYERS.canvas.createRenderer(map);
+  assert.deepEqual(canvas.updateViewport(false), [50, 50, 1, 1, 13]);
+});
+
+test("failed renderer switches never revalidate the old snapshot even at version zero", async (t) => {
+  const f = fixture(t);
+  await f.commit(0, "0");
+  const old = f.provider.getLoadedTileBuffer();
+  const change = f.provider.pollForJourneyUpdates(true);
+  f.requests[1].resolve(new Response(null, { status: 500 }));
+  await change;
+  assert.equal(f.provider.hasVisibleData(), false);
+  assert.ok(f.provider.minimumDisplayGeneration > old.generation);
+  const retry = f.provider.pollForJourneyUpdates(false);
+  assert.ok(!new URL(f.requests[2].url).searchParams.has("cached_version"));
+  f.respond(2, "0");
+  await until(() => f.decodes.length === 2);
+  f.decodes[1].resolve(f.decodes[1].source);
+  await retry;
+  assert.equal(f.provider.getLoadedTileBuffer().generation, old.generation + 1);
+  assert.equal(old.source.releases, 1);
+});
+
+function zoomOut(f) {
+  f.map.isMoving = () => true;
+  f.map.isZooming = () => true;
+  f.map.zoom = 7;
+  f.map.x = 50;
+  f.map.y = 50;
+  f.provider.tryUpdateViewRange();
+}
+
+test("cross-zoom zoom-out commits useful finer coverage with its actual callback range", async (t) => {
+  const f = fixture(t);
+  const callbacks = [];
+  f.provider.registerTileBufferCallback((...args) => callbacks.push(args));
+  zoomOut(f);
+  f.respond(0);
+  await until(() => f.decodes.length === 1);
+  f.decodes[0].resolve(f.decodes[0].source);
+  await until(() => f.requests.length === 2);
+  assert.deepEqual(f.provider.getLoadedTileBuffer().range, [100, 100, 1, 1, 8]);
+  assert.deepEqual(callbacks[0].slice(0, 6), [100, 100, 1, 1, 8, 9]);
+  assert.equal(new URL(f.requests[1].url).searchParams.get("z"), "7");
+  await f.commit(1);
+  assert.equal(f.provider.getLoadedTileBuffer().range[4], 7);
+  assert.equal(f.provider.getLoadedTileBuffer().generation, 1);
+});
+
+test("moveend revokes a preserved finer source before it can commit", async (t) => {
+  const f = fixture(t);
+  zoomOut(f);
+  f.map.isMoving = () => false;
+  f.map.isZooming = () => false;
+  f.provider.tryUpdateViewRange();
+  f.respond(0);
+  await until(() => f.requests.length === 2);
+  assert.equal(f.decodes.length, 0);
+  f.respond(1);
+  await until(() => f.decodes.length === 1);
+  f.decodes[0].resolve(f.decodes[0].source);
+  await f.provider.waitForTileBufferUpdate();
+  assert.equal(f.provider.getLoadedTileBuffer().range[4], 7);
+});
+
+test("zoom-out after forced refresh cannot revive a superseded old response", async (t) => {
+  const f = fixture(t);
+  await f.commit(0, "1");
+  const refresh = f.provider.pollForJourneyUpdates(true);
+  const newerRefresh = f.provider.pollForJourneyUpdates(true);
+  zoomOut(f);
+  f.respond(1, "old");
+  await until(() => f.requests.length === 3);
+  assert.equal(f.decodes.length, 1, "the superseded response must not decode");
+  assert.equal(f.provider.getLoadedTileBuffer().generation, 1);
+  f.respond(2, "1");
+  await until(() => f.decodes.length === 2);
+  f.decodes[1].resolve(f.decodes[1].source);
+  await Promise.all([refresh, newerRefresh]);
+  assert.equal(f.provider.getLoadedTileBuffer().range[4], 7);
+  assert.equal(f.provider.getLoadedTileBuffer().generation, 2);
+});
+
+test("native notifications during a download trigger one trailing version check", async (t) => {
+  const f = fixture(t);
+  f.provider.checkForChanges();
+  f.provider.checkForChanges();
+  assert.equal(f.requests.length, 1);
+  f.respond(0, "5");
+  await until(() => f.decodes.length === 1);
+  f.decodes[0].resolve(f.decodes[0].source);
+  await until(() => f.requests.length === 2);
   assert.equal(
-    canvas.tileRequestPolicy.maxSourceZoom + canvas.bufferSizePower,
-    22,
+    new URL(f.requests[1].url).searchParams.get("cached_version"),
+    "5",
   );
+  await f.commit(1, "6");
+  assert.equal(f.provider.getLoadedTileBuffer().generation, 2);
+  assert.equal(f.requests.length, 2);
+});
+
+test("static previews retry transient errors with a bounded backoff", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t);
+  for (const [i, ms] of [500, 1000, 2000].entries()) {
+    // The native renderer may report unchanged while suspended, even
+    // when the reloaded WebView has no cached version yet.
+    if (i === 0) f.respond(i, "0", true);
+    else f.requests[i].resolve(new Response(null, { status: 500 }));
+    await f.provider.waitForTileBufferUpdate();
+    t.mock.timers.tick(ms - 1);
+    assert.equal(f.requests.length, i + 1);
+    t.mock.timers.tick(1);
+    assert.equal(f.requests.length, i + 2);
+  }
+  f.requests[3].resolve(new Response(null, { status: 500 }));
+  await f.provider.waitForTileBufferUpdate();
+  t.mock.timers.tick(60000);
+  assert.equal(f.requests.length, 4);
+
+  f.provider.checkForChanges();
+  f.respond(4, "2");
+  await setImmediate();
+  f.decodes[0].resolve(f.decodes[0].source);
+  await f.provider.waitForTileBufferUpdate();
+  assert.equal(f.provider.hasVisibleData(), true);
 });

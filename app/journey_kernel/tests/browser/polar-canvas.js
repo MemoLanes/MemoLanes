@@ -462,13 +462,37 @@ export async function checkPolarCanvas(check) {
       data.get("north")?.version?.endsWith(`/${revision}`),
       "forced refresh replaces a stale in-flight response",
     );
-    holdNorth = true;
-    releaseNorth = null;
+    async function startDelayedRefresh() {
+      holdNorth = true;
+      releaseNorth = null;
+      revision++;
+      for (const fn of refresh) fn(true);
+      for (let i = 0; i < 100 && !releaseNorth; i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      check(!!releaseNorth, "north cap has an in-flight request");
+    }
+
+    await startDelayedRefresh();
+    const pending = requests.length;
     revision++;
-    for (const fn of refresh) fn(true);
-    for (let i = 0; i < 100 && !releaseNorth; i++)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    check(!!releaseNorth, "disposal test has an in-flight request");
+    for (const fn of refresh) {
+      fn(false);
+      fn(false);
+    }
+    releaseNorth();
+    await data.waitForUpdates();
+    const followUps = requests
+      .slice(pending)
+      .filter((url) => url.searchParams.get("plane") === "north");
+    check(
+      followUps.length === 1 &&
+        followUps[0].searchParams.get("cached_version") ===
+          String(revision - 1) &&
+        data.get("north")?.version?.endsWith(`/${revision}`),
+      "edits during a download trigger one check against the received version",
+    );
+
+    await startDelayedRefresh();
     layer.remove();
     layer = null;
     releaseNorth();

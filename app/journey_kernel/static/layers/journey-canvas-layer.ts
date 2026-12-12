@@ -8,7 +8,13 @@ import type { TileBuffer } from "../../pkg/journey_kernel.js";
 import type { JourneyTileProvider } from "../journey-tile-provider";
 import { DEFAULT_FOG_RGBA } from "../fog-style";
 import { JOURNEY_LAYER_ID } from "./journey-layer-interface";
-import type { JourneyLayer, RGBAColor } from "./journey-layer-interface";
+import { MainThreadTileBufferBackend } from "../tile-buffer-backend";
+import { getTileRequestRange } from "./tile-request-policy";
+import type {
+  JourneyLayer,
+  LayerConfig,
+  RGBAColor,
+} from "./journey-layer-interface";
 import { CanvasMeshLayer } from "./canvas-mesh-layer";
 
 /**
@@ -149,3 +155,21 @@ export class JourneyCanvasLayer implements JourneyLayer {
     this.raster = undefined;
   }
 }
+
+export const canvasLayerConfig: LayerConfig = {
+  name: "Canvas",
+  description: "Uses Canvas API for rendering",
+  // z13 + bitmap exponent 9 covers the native 22-bit grid.
+  bufferSizePower: 9,
+  createTileBufferBackend: () => new MainThreadTileBufferBackend(),
+  createRenderer(map, provider) {
+    return {
+      createLayer: (color, id) =>
+        new JourneyCanvasLayer(map, provider, id, color),
+      updateViewport: (globe) =>
+        getTileRequestRange(map, globe, this.bufferSizePower, {
+          maxSourceZoom: 13,
+        }),
+    };
+  },
+};

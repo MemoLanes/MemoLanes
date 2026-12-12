@@ -195,7 +195,7 @@ export async function checkPolarDisplay(check) {
       async ({ controller, map, hold }) => {
         const mercator = hold("mercator"),
           polar = hold(hemisphere);
-        const initialized = controller.initialize();
+        await controller.initialize();
         await Promise.all([mercator.started, polar.started]);
         const display = watchDisplay(controller);
         polar.release();
@@ -205,7 +205,6 @@ export async function checkPolarDisplay(check) {
           "a seam viewport also waits for Mercator data",
         );
         mercator.release();
-        await initialized;
         await display.promise;
       },
     );

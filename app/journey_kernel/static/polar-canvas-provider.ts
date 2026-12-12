@@ -1,5 +1,6 @@
 import type { Map } from "maplibre-gl";
 import type { JourneyTileProvider } from "./journey-tile-provider";
+import { readTileBody, tileRequestUrl } from "./tile-request";
 import { MainThreadTileBufferBackend } from "./tile-buffer-backend";
 import {
   createCanvasTrackColors,
@@ -64,10 +65,7 @@ export class PolarCanvasProvider {
     this.map = map;
     this.tracks = tracks;
     this.colors = createCanvasTrackColors(bg, fg);
-    this.endpoint = new URL(
-      `${window.EXTERNAL_PARAMS.cgi_endpoint || "."}/tile_range`,
-      window.location.href,
-    ).href;
+    this.endpoint = window.EXTERNAL_PARAMS.cgi_endpoint || ".";
     map.on("move", this.updateView);
     map.on("render", this.updateView);
     tracks.registerRefreshCallback(this.refresh);
@@ -104,7 +102,7 @@ export class PolarCanvasProvider {
       const cap = this.caps[hemisphere];
       const { range } = getPolarCanvasView(this.map, hemisphere);
       const demand = `${this.epoch}/${range.join("/")}`;
-      if (cap.pending && cap.demand === demand) continue;
+      // Edits during a download need one trailing check, even at the same range.
       if (!checkVersion && cap.demand === demand) continue;
       cap.demand = demand;
       cap.queued = true;
@@ -119,7 +117,6 @@ export class PolarCanvasProvider {
         cap.queued = false;
         const epoch = this.epoch;
         const { range } = getPolarCanvasView(this.map, hemisphere);
-        const [x, y, width, height, z] = range;
         const current = () =>
           !this.disposed &&
           this.isGlobe() &&
@@ -127,34 +124,23 @@ export class PolarCanvasProvider {
           getPolarCanvasView(this.map, hemisphere).range.every(
             (v, i) => v === range[i],
           );
-        const url = new URL(this.endpoint);
-        for (const [key, value] of Object.entries({
-          plane: hemisphere,
-          x,
-          y,
-          width,
-          height,
-          z,
-          buffer_size_power: POLAR_CANVAS_TILE_EXPONENT,
-        }))
-          url.searchParams.set(key, String(value));
-        if (
+        const cachedVersion =
           cap.image?.range.every((v, i) => v === range[i]) &&
           cap.image.version?.startsWith(`${epoch}/`)
-        ) {
-          url.searchParams.set(
-            "cached_version",
-            cap.image.version.slice(`${epoch}/`.length),
-          );
-        }
+            ? cap.image.version.slice(`${epoch}/`.length)
+            : null;
+        const url = tileRequestUrl(
+          this.endpoint,
+          range,
+          POLAR_CANVAS_TILE_EXPONENT,
+          cachedVersion,
+          hemisphere,
+        );
         try {
-          const response = await fetch(url.href, { cache: "no-cache" });
-          if (!current() || response.headers.get("X-Not-Modified") === "true")
-            continue;
-          if (!response.ok)
-            throw new Error(`Polar tile request: ${response.status}`);
-          const bytes = await response.arrayBuffer();
-          if (!bytes.byteLength || !current()) continue;
+          const response = await fetch(url, { cache: "no-cache" });
+          if (!current()) continue;
+          const bytes = await readTileBody(response, cachedVersion);
+          if (!bytes || !current()) continue;
           // Allow input/paint between bounded cap decodes on the Canvas path.
           await new Promise((resolve) => setTimeout(resolve, 0));
           if (!current()) continue;

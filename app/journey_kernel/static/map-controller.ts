@@ -28,14 +28,14 @@ import {
   isMapboxURL,
   transformMapboxUrl,
 } from "maplibregl-mapbox-request-transformer";
-import { AVAILABLE_LAYERS, type ReactiveParams } from "./params";
+import type { ReactiveParams } from "./params";
 import { JourneyTileProvider } from "./journey-tile-provider";
 import { getFogStyle } from "./fog-style";
 import { detectMapLocale, type MapLocale } from "./map-locale";
 import { transformStyleWithProjection } from "./utils";
 import { JOURNEY_LAYER_ID } from "./layers/journey-layer-interface";
 import type { JourneyLayer } from "./layers/journey-layer-interface";
-import { MAX_MAP_ZOOM } from "./layer-config";
+import { MAP_ANTIALIAS, MAX_MAP_ZOOM } from "./layer-config";
 import { waitForRenderedFrame } from "./display-ready";
 import { captureMapScreenshot } from "./map-screenshot";
 import {
@@ -159,9 +159,8 @@ export class MapController {
             : this.params.projection,
         },
       },
-      // TODO: maplibre brings more canvas settings, we may fine tune them later
       canvasContextAttributes: {
-        antialias: true,
+        antialias: MAP_ANTIALIAS,
       },
       transformRequest,
       pitchWithRotate: false,
@@ -324,62 +323,32 @@ export class MapController {
     };
   }
 
-  /**
-   * Initialize the map controller
-   * This sets up the tile provider, layers, and event handlers
-   *
-   * @returns Promise that resolves when initialization is complete
-   */
+  /** Start loading tiles. Use waitForDisplay() for the first usable frame. */
   async initialize(): Promise<void> {
-    return new Promise((resolve) => {
-      this.map.on("load", async () => {
-        // Create JourneyTileProvider (it registers its own hooks for renderMode)
-        this.journeyTileProvider = new JourneyTileProvider(
-          this.map,
-          this.params,
-        );
+    await this.map.once("load");
+    this.journeyTileProvider = new JourneyTileProvider(this.map, this.params);
+    this.registerParamsHooks();
+    this.currentJourneyLayer = this.switchRenderingLayer();
+    this.setupStyleDataHandler();
 
-        // Register hooks for reactive property changes
-        this.registerParamsHooks();
+    if (!this.DisableAutoRefresh) {
+      this.pollIntervalId = setInterval(
+        () => this.journeyTileProvider?.pollForJourneyUpdates(false),
+        DATA_POLL_INTERVAL_MS,
+      );
+    }
 
-        // Create and initialize journey layer with selected rendering mode
-        this.currentJourneyLayer = this.switchRenderingLayer();
+    if (!this.params.customBasemap) {
+      this.styleLoadRetry = new StyleLoadRetry(
+        this.map,
+        () => this.applyMapStyle(),
+        () => !this.webGLContextLost,
+      );
+    }
+    this.applyMapStyle();
 
-        // Handle style changes to maintain journey layer position
-        this.setupStyleDataHandler();
-
-        // Set up polling for tile updates
-        if (!this.DisableAutoRefresh) {
-          this.pollIntervalId = setInterval(
-            () => this.journeyTileProvider?.pollForJourneyUpdates(false),
-            DATA_POLL_INTERVAL_MS,
-          );
-        }
-
-        // Apply the actual map style (deferred until journey layer is added)
-        if (!this.params.customBasemap) {
-          this.styleLoadRetry = new StyleLoadRetry(
-            this.map,
-            () => this.applyMapStyle(),
-            () => !this.webGLContextLost,
-          );
-        }
-        this.applyMapStyle();
-
-        // The provider has already started loading. Let the basemap load
-        // overlap tile-buffer preparation before waiting for the initial data.
-        await this.journeyTileProvider.waitForTileBufferUpdate();
-        console.log("initial tile buffer loaded");
-
-        // Workaround: WebView may report stale GL surface dimensions
-        // when the app starts, causing the canvas to
-        // initialize at the wrong size. This blocks until the canvas matches
-        // the container, keeping the Flutter overlay visible during the fix.
-        await this.ensureCorrectCanvasDimensions();
-
-        resolve();
-      });
-    });
+    // A starting WebView can report stale surface dimensions.
+    await this.ensureCorrectCanvasDimensions();
   }
 
   /**
@@ -530,16 +499,6 @@ export class MapController {
       return null;
     }
 
-    let renderingMode = this.params.renderMode;
-
-    if (!AVAILABLE_LAYERS[renderingMode]) {
-      console.warn(
-        `Rendering mode '${renderingMode}' not available, using canvas instead.`,
-      );
-      renderingMode = "canvas";
-      // Note: We don't update params.renderMode here to avoid recursive hook calls
-    }
-
     // Clean up existing layer if present
     if (this.currentJourneyLayer) {
       this.currentJourneyLayer.remove();
@@ -548,16 +507,10 @@ export class MapController {
     // Resolve a private copy of the selected palette. Density is a runtime
     // override (debug panel), so update the RGBA value directly before passing
     // it to the layer; the canonical palette remains unchanged.
-    const LayerClass = AVAILABLE_LAYERS[renderingMode].layerClass;
     const fogStyle = getFogStyle(this.params.fogStyle);
     fogStyle.rgba[3] = this.params.fogDensity;
 
-    const newLayer = new LayerClass(
-      this.map,
-      this.journeyTileProvider!,
-      undefined, // use default layerId
-      fogStyle.rgba,
-    );
+    const newLayer = this.journeyTileProvider.createLayer(fogStyle.rgba);
     newLayer.initialize();
 
     this.currentJourneyLayer = newLayer;
@@ -609,11 +562,7 @@ export class MapController {
   }
 
   private updatePolarProjectionMode(): void {
-    // getStyle() requires initialization; isStyleLoaded() also waits for tiles.
-    // Source downloads must not delay switching the camera to the sphere.
-    if (this.params.projection !== "globe" || !this.map.getStyle()) {
-      return;
-    }
+    if (this.params.projection !== "globe") return;
     const shouldLock = resolvePolarGlobeLock(
       this.params.projection,
       Math.max(
@@ -622,7 +571,11 @@ export class MapController {
       ),
       this.polarGlobeLocked,
     );
-    this.setPolarGlobeLock(shouldLock);
+    // getStyle() serializes the whole basemap. Only inspect it when the
+    // camera actually crosses a lock threshold, without waiting on tiles.
+    if (shouldLock !== this.polarGlobeLocked && this.map.getStyle()) {
+      this.setPolarGlobeLock(shouldLock);
+    }
   }
 
   private setPolarGlobeLock(shouldLock: boolean): void {
