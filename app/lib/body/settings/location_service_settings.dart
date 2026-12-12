@@ -8,7 +8,6 @@ import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
-import 'package:memolanes/common/service/location/location_service_factory.dart';
 import 'package:memolanes/common/utils.dart';
 
 Widget locationBackendSettingsTile(
@@ -35,7 +34,7 @@ Future<void> _chooseBackend(BuildContext context, GpsManager gpsManager) async {
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          for (final backend in supportedLocationBackends)
+          for (final backend in LocationBackend.values)
             AppOptionTile(
               title: backend.displayName(dialogContext),
               selected: gpsManager.locationBackend == backend,

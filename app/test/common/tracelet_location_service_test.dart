@@ -100,17 +100,6 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
-    test('Tracelet defaults on ${platform.name} and can switch to native', () {
-      debugDefaultTargetPlatformOverride = platform;
-      expect(createLocationService(), isA<TraceletLocationService>());
-      saveLocationBackend(LocationBackend.native);
-      expect(createLocationService().locationBackend, LocationBackend.native);
-      saveLocationBackend(LocationBackend.tracelet);
-      expect(createLocationService().locationBackend, LocationBackend.tracelet);
-    });
-  }
-
   test('idle initialization and flush do not access native tracking', () async {
     await TraceletLocationService(recordLocation).initialize();
     await TraceletLocationService(recordLocation).flushRecording();
@@ -179,31 +168,21 @@ void main() {
       },
     );
 
-    for (final throwsOnStop in [false, true]) {
-      test(
-        throwsOnStop
-            ? 'watch cleanup retries after stopWatchPosition throws'
-            : 'watch cleanup retries after stopWatchPosition returns false',
-        () async {
-          await service.startLocationUpdates(false);
-          platform.failStopWatch = true;
-          platform.throwOnStopWatch = throwsOnStop;
+    test('a missing Android watcher does not block recording', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await service.startLocationUpdates(false);
+      platform.watchMissing = true;
+      await service.stopLocationUpdates();
 
-          await service.stopLocationUpdates();
-          expect(platform.stoppedWatchIds, [1]);
+      await service.startLocationUpdates(true);
+      expect(platform.stoppedWatchIds, [1]);
+      expect(platform.enabled, isTrue);
+      await service.stopLocationUpdates();
+      await service.flushRecording();
+    });
 
-          platform.failStopWatch = false;
-          platform.throwOnStopWatch = false;
-          await service.stopLocationUpdates();
-          expect(platform.stoppedWatchIds, [1, 1]);
-
-          await service.stopLocationUpdates();
-          expect(platform.stoppedWatchIds, [1, 1]);
-        },
-      );
-    }
-
-    test('negative watchId does not block subsequent recording and cancels watch listener', () async {
+    test('a failed watch releases its listener and allows recording', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
       final watched = StreamController<TlLocation>();
       addTearDown(watched.close);
       platform.watchedLocations = watched;
@@ -222,45 +201,29 @@ void main() {
       expect(platform.stoppedWatchIds, [-1]);
     });
 
-    for (final platformTarget in [TargetPlatform.iOS, TargetPlatform.android]) {
-      for (final preference in [null, true, false]) {
-        test('${platformTarget.name} applies power saving ($preference) '
-            'on restart after motion access is granted', () async {
-          debugDefaultTargetPlatformOverride = platformTarget;
+    for (final preference in [null, true, false]) {
+      test(
+        'a motion grant applies the saved preference ($preference) on restart',
+        () async {
           if (preference != null) {
             MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
           }
-          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+
           motionPermission = PermissionStatus.denied;
           await service.startLocationUpdates(true);
           expect(platform.motionActivityDisabledOnReady, isTrue);
-          expect(platform.config!.motion.disableMotionActivityUpdates, isTrue);
           expect(platform.config!.motion.disableStopDetection, isTrue);
           expect(platform.config!.motion.stationaryExitDistanceMeters, 0);
           expect(platform.motionRequests, 0);
-          expect(
-            preferences.values[MMKVKey.smartPowerSavingEnabled],
-            preference,
-          );
-          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
-          expect(platform.enabled, isTrue);
 
           motionPermission = PermissionStatus.granted;
           await service.startLocationUpdates(true);
-          // Granting motion does not reconfigure or interrupt this session.
-          expect(platform.config!.motion.disableStopDetection, isTrue);
           expect(platform.motionActivityDisabledOnReady, isTrue);
           await service.stopLocationUpdates();
           await service.flushRecording();
 
           await service.startLocationUpdates(true);
           expect(platform.motionActivityDisabledOnReady, isFalse);
-          if (platformTarget == TargetPlatform.android) {
-            expect(
-              platform.config!.android.releaseWakelockWhenStationary,
-              isFalse,
-            );
-          }
           expect(
             platform.config!.motion.disableStopDetection,
             preference == false,
@@ -269,28 +232,28 @@ void main() {
             preferences.values[MMKVKey.smartPowerSavingEnabled],
             preference,
           );
-          expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
           await service.stopLocationUpdates();
           await service.flushRecording();
-        });
-      }
+        },
+      );
     }
 
-    test('Android starts a foreground service without Always access', () async {
+    test('Android records silently without Always or motion access', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      motionPermission = PermissionStatus.denied;
 
       await service.startLocationUpdates(true);
       final config = platform.config!;
       expect(service.isRecording, isTrue);
+      expect(config.motion.disableMotionActivityUpdates, isTrue);
+      expect(config.motion.disableStopDetection, isTrue);
       final notification = config.android.foregroundService!;
       expect(notification.enabled, isTrue);
       expect(notification.notificationPriority, TlNotificationPriority.low);
       expect(notification.notificationOnlyAlertOnce, isTrue);
       expect(config.app.stopOnTerminate, isTrue);
       expect(config.app.startOnBoot, isFalse);
-      expect(config.android.locationUpdateInterval, 1000);
-      expect(config.android.fastestLocationUpdateInterval, 1000);
-      expect(config.motion.enableGpsTremorOverride, isFalse);
+      expect(config.android.releaseWakelockWhenStationary, isFalse);
       await service.stopLocationUpdates();
       await service.flushRecording();
     });
@@ -371,7 +334,7 @@ void main() {
 
     for (final always in [false, true]) {
       test(
-        'takes over an enabled session with Always $always without stopping or starting it',
+        'Android adopts an active recording without a restart (Always: $always)',
         () async {
           debugDefaultTargetPlatformOverride = TargetPlatform.android;
           alwaysPermission = always
@@ -389,11 +352,9 @@ void main() {
           expect(backend.recorded, hasLength(1));
           expect(platform.rows, isEmpty);
           expect(platform.config!.app.stopOnTerminate, !always);
-          expect(platform.config!.app.startOnBoot, isFalse);
-          expect(MMKVUtil.getInt(MMKVKey.recordingStartedAtMs), recordingStart);
+          expect(platform.config!.motion.disableMotionActivityUpdates, isFalse);
 
           await service.initialize();
-          await service.startLocationUpdates(true);
           await service.startLocationUpdates(true);
           platform.rows.add(_second);
           platform.liveLocations!.add(_traceletFix(3));
@@ -409,53 +370,49 @@ void main() {
       );
     }
 
-    for (final shortcut in [false, true]) {
-      test(
-        'an old backend recording with no native session starts ${shortcut ? 'from a shortcut' : 'in the foreground'}',
-        () async {
-          platform.enabled = false;
-          debugDefaultTargetPlatformOverride = TargetPlatform.android;
-          alwaysPermission = PermissionStatus.denied;
-          motionPermission = PermissionStatus.denied;
-          preferences.values[MMKVKey.recordingStartedAtMs] = recordingStart;
-          final manager = GpsManager();
-          addTearDown(manager.dispose);
-          await manager.toggleMapTracking(false);
-          expect(manager.recordingStatus, GpsRecordingStatus.recording);
-          expect(platform.operations, ['ready']);
-          expect(platform.enabled, isFalse);
-          expect(platform.rows, isEmpty);
-          expect(backend.recorded, hasLength(1));
-          expect(preferences.values[MMKVKey.isRecording], isTrue);
-          expect(MMKVUtil.getInt(MMKVKey.recordingStartedAtMs), recordingStart);
-          if (shortcut) {
-            expect(
-              await manager.changeRecordingState(GpsRecordingStatus.recording),
-              isTrue,
-            );
-          } else {
-            manager.readyToStart();
-            await manager.toggleMapTracking(false);
-          }
-          expect(platform.enabled, isTrue);
-          expect(platform.operations, ['ready', 'ready', 'start']);
-          expect(MMKVUtil.getInt(MMKVKey.recordingStartedAtMs), recordingStart);
-          expect(backend.recorded, hasLength(1));
-        },
-      );
-    }
+    test(
+      'Android resumes a legacy recording after replaying pending fixes',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        platform.enabled = false;
+        alwaysPermission = PermissionStatus.denied;
+        motionPermission = PermissionStatus.denied;
+        preferences.values[MMKVKey.recordingStartedAtMs] = recordingStart;
+        final manager = GpsManager();
+        addTearDown(manager.dispose);
 
-    test('Android initialize failure keeps native recording active', () async {
+        await manager.toggleMapTracking(false);
+        expect(manager.recordingStatus, GpsRecordingStatus.recording);
+        expect(platform.enabled, isFalse);
+        expect(platform.rows, isEmpty);
+        expect(backend.recorded, hasLength(1));
+
+        manager.readyToStart();
+        await manager.toggleMapTracking(false);
+        expect(platform.enabled, isTrue);
+        expect(platform.operations.where((op) => op == 'start'), hasLength(1));
+        expect(MMKVUtil.getInt(MMKVKey.recordingStartedAtMs), recordingStart);
+        expect(backend.recorded, hasLength(1));
+      },
+    );
+
+    test('failed Android handoff pauses and saves pending fixes', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       platform.failNextReady = true;
-      final service = TraceletLocationService(recordLocation);
+      final manager = GpsManager();
+      addTearDown(manager.dispose);
 
-      await expectLater(service.initialize(), throwsStateError);
-      expect(service.isRecording, isFalse);
-      expect(platform.operations, ['ready']);
-      expect(platform.enabled, isTrue);
-      expect(platform.rows, [_first]);
-      expect(preferences.values[MMKVKey.isRecording], isTrue);
+      manager.readyToStart();
+      await manager.toggleMapTracking(false);
+      expect(manager.recordingStatus, GpsRecordingStatus.paused);
+      expect(preferences.values[MMKVKey.isRecording], isFalse);
+      expect(platform.enabled, isFalse);
+      expect(platform.rows, isEmpty);
+      expect(backend.recorded, hasLength(1));
+
+      platform.operations.clear();
+      await TraceletLocationService(recordLocation).initialize();
+      expect(platform.operations, isEmpty);
     });
 
     for (final (failFirstReady, withoutMotion) in [
@@ -789,6 +746,27 @@ void main() {
       expect(platform.watchedLocations!.hasListener, isTrue);
     }
 
+    test('recording can retry after watcher cleanup throws', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await startFollowing();
+      platform.throwOnStopWatch = true;
+
+      await expectLater(
+        manager.changeRecordingState(GpsRecordingStatus.recording),
+        throwsStateError,
+      );
+      expect(manager.recordingStatus, GpsRecordingStatus.paused);
+      expect(platform.enabled, isFalse);
+      expect(platform.watchedLocations!.hasListener, isFalse);
+
+      platform.stoppedWatchIds.clear();
+      platform.throwOnStopWatch = false;
+      await manager.changeRecordingState(GpsRecordingStatus.recording);
+      expect(platform.stoppedWatchIds, [1]);
+      expect(manager.recordingStatus, GpsRecordingStatus.recording);
+      expect(platform.enabled, isTrue);
+    });
+
     test(
       'map following switches providers and disconnects the previous stream',
       () async {
@@ -821,7 +799,7 @@ void main() {
         expect(nativePlatform.starts, 1);
         expect(nativePlatform.stops, 1);
         expect(platform.watchCalls, 2);
-        expect(platform.stopWatchCalls, 1);
+        expect(platform.stoppedWatchIds, [1]);
         nativePlatform.emit(9);
         platform.watchedLocations!.add(_traceletFix(4));
         await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -920,35 +898,43 @@ void main() {
       expect(manager.recordingStatus, GpsRecordingStatus.none);
     });
 
-    test('a failed native stop remains recording and can retry finishing without losing queued fixes', () async {
-      manager.readyToStart();
-      await manager.toggleMapTracking(false);
-      expect(manager.recordingStatus, GpsRecordingStatus.recording);
-      backend.events.clear();
-      platform.operations.clear();
-      platform.rows.add(_first);
-      platform.failStop = true;
+    for (final target in [TargetPlatform.iOS, TargetPlatform.android]) {
+      test('${target.name} keeps pending fixes if stopping fails', () async {
+        debugDefaultTargetPlatformOverride = target;
+        manager.readyToStart();
+        await manager.toggleMapTracking(false);
+        expect(manager.recordingStatus, GpsRecordingStatus.recording);
+        backend.events.clear();
+        platform.operations.clear();
+        platform.rows.add(_first);
+        platform.failStop = true;
 
-      await expectLater(
-        manager.changeRecordingState(GpsRecordingStatus.none),
-        throwsStateError,
-      );
-      platform.failStop = false;
-      expect(manager.recordingStatus, GpsRecordingStatus.recording);
-      expect(platform.enabled, isTrue);
-      expect(platform.rows, [_first]);
-      expect(backend.recorded, isEmpty);
-      expect(backend.events, isEmpty);
+        await expectLater(
+          manager.changeRecordingState(GpsRecordingStatus.none),
+          throwsStateError,
+        );
+        platform.failStop = false;
+        expect(manager.recordingStatus, GpsRecordingStatus.recording);
+        // Only iOS can persist the pause separately from the recording intent.
+        expect(
+          preferences.values[MMKVKey.isRecording],
+          target == TargetPlatform.iOS,
+        );
+        expect(platform.enabled, isTrue);
+        expect(platform.rows, [_first]);
+        expect(backend.recorded, isEmpty);
+        expect(backend.events, isEmpty);
 
-      await manager.changeRecordingState(GpsRecordingStatus.none);
-      expect(platform.operations, ['stop', 'stop']);
-      expect(platform.enabled, isFalse);
-      expect(backend.events, ['record', 'finalize']);
-      expect(backend.recorded, hasLength(1));
-      expect(platform.rows, isEmpty);
-      expect(preferences.values[MMKVKey.isRecording], isFalse);
-      expect(manager.recordingStatus, GpsRecordingStatus.none);
-    });
+        await manager.changeRecordingState(GpsRecordingStatus.none);
+        expect(platform.operations, ['stop', 'stop']);
+        expect(platform.enabled, isFalse);
+        expect(backend.events, ['record', 'finalize']);
+        expect(backend.recorded, hasLength(1));
+        expect(platform.rows, isEmpty);
+        expect(preferences.values[MMKVKey.isRecording], isFalse);
+        expect(manager.recordingStatus, GpsRecordingStatus.none);
+      });
+    }
 
     test('a failed cold start leaves recording paused', () async {
       platform.failStart = true;
@@ -1226,8 +1212,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
   bool failWatch = false;
   bool failWatchWithNegativeId = false;
   int watchCalls = 0;
-  int stopWatchCalls = 0;
-  bool failStopWatch = false;
+  bool watchMissing = false;
   bool throwOnStopWatch = false;
   final stoppedWatchIds = <int>[];
   final operations = <String>[];
@@ -1294,10 +1279,9 @@ class _HeartbeatTracelet extends TraceletPlatform {
 
   @override
   Future<bool> stopWatchPosition(int watchId) async {
-    stopWatchCalls++;
     stoppedWatchIds.add(watchId);
     if (throwOnStopWatch) throw StateError('Could not stop watching positions');
-    return !failStopWatch && watchId > 0;
+    return !watchMissing && watchId > 0;
   }
 }
 

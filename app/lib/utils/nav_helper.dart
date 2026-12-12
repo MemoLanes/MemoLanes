@@ -55,8 +55,7 @@ Future<void> tryShowPermissionSheetIfFirstTime() async {
 
     bool isInBackground() {
       final state = WidgetsBinding.instance.lifecycleState;
-      // Cold launches and background shortcuts can both start inactive.
-      // A sheet created by a shortcut is visible when the user opens the app.
+      // A foreground launch can start inactive.
       return state != AppLifecycleState.resumed &&
           state != AppLifecycleState.inactive;
     }

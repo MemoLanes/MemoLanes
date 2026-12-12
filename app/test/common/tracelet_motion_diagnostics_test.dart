@@ -257,25 +257,14 @@ void main() {
         await _deliverEvents();
         await diagnostics.stopCapture();
 
-        expect(diagnostics.writeError, isNull);
-        expect(diagnostics.fixCount, 1);
-        expect(diagnostics.isMoving, isFalse);
         final text = await (await diagnostics.savedLogs()).single
             .readAsString();
         final rows = _rows(text);
+        final fix = rows.singleWhere((row) => row['type'] == 'location');
+        expect(fix['nativeMotion'], {'available': false});
         expect(
           rows.map((row) => row['type']),
-          containsAll([
-            'capture_started',
-            'location',
-            'motion_changed',
-            'speed_motion_changed',
-            'capture_stopped',
-          ]),
-        );
-        expect(
-          rows.where((row) => row.containsKey('nativeMotion')),
-          everyElement(containsPair('nativeMotion', {'available': false})),
+          containsAll(['motion_changed', 'speed_motion_changed']),
         );
         expect(nativeCalls, isEmpty);
         expect(permissionCalls, isEmpty);

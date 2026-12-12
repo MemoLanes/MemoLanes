@@ -297,8 +297,7 @@ class PermissionService {
       }
     }
 
-    // The permission library handles each platform's upgrade UI. Keep ordinary
-    // location sufficient even if the user declines Always access.
+    // Declining Always access must not block recording.
     final alwaysResult = await Permission.locationAlways.request();
     log.info(
       '[PermissionService] runLocationRequest always result=$alwaysResult',

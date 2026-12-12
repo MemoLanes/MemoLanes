@@ -8,11 +8,6 @@ import 'tracelet_location_service.dart';
 
 const _legacyPreference = 'Settings.useLegacyLocationBackend';
 
-const supportedLocationBackends = [
-  LocationBackend.tracelet,
-  LocationBackend.native,
-];
-
 LocationBackend get selectedLocationBackend =>
     MMKVUtil.getBool(_legacyPreference)
     ? LocationBackend.native

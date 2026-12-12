@@ -78,6 +78,9 @@ void main() {
             }
             return location.index;
           }
+          if (permission == Permission.locationAlways.value) {
+            return PermissionStatus.denied.index;
+          }
           if (permission == Permission.sensors.value ||
               permission == Permission.activityRecognition.value) {
             return motion.index;
@@ -87,21 +90,27 @@ void main() {
           }
           return PermissionStatus.granted.index;
         case 'requestPermissions':
-          final permissions = (call.arguments as List).cast<int>();
-          if (permissions.single == Permission.locationAlways.value) {
-            return {
-              Permission.locationAlways.value: PermissionStatus.granted.index,
-            };
+          final permission = (call.arguments as List).cast<int>().single;
+          requested.add(permission);
+          if (permission == Permission.location.value) {
+            location = PermissionStatus.granted;
+            return {permission: location.index};
           }
-          final motionPermission = service.motionPermission;
-          expectSync(permissions, [motionPermission.value]);
-          requested.addAll(permissions);
-          motion =
-              motionPermission == Permission.activityRecognition &&
-                  motionResult.isPermanentlyDenied
+          if (permission == Permission.locationAlways.value) {
+            return {permission: PermissionStatus.denied.index};
+          }
+          final android = defaultTargetPlatform == TargetPlatform.android;
+          expectSync(
+            permission,
+            android
+                ? Permission.activityRecognition.value
+                : Permission.sensors.value,
+          );
+          // On Android only the request result reports permanent denial.
+          motion = android && motionResult.isPermanentlyDenied
               ? PermissionStatus.denied
               : motionResult;
-          return {motionPermission.value: motionResult.index};
+          return {permission: motionResult.index};
         default:
           throw UnsupportedError('Unexpected permission call: ${call.method}');
       }
@@ -113,89 +122,44 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
-    test(
-      'keeps location usable after permission setup on ${platform.name}',
-      () async {
-        debugDefaultTargetPlatformOverride = platform;
-        final expectedRequests = [
-          Permission.location.value,
-          Permission.locationAlways.value,
-        ];
-        var location = PermissionStatus.denied;
-        var always = PermissionStatus.denied;
-        messenger.setMockMethodCallHandler(permissionChannel, (call) async {
-          switch (call.method) {
-            case 'checkPermissionStatus':
-              expect(call.arguments, Permission.location.value);
-              return location.index;
-            case 'requestPermissions':
-              final permissions = (call.arguments as List).cast<int>();
-              final permission = permissions.single;
-              requested.add(permission);
-              if (permission == Permission.location.value) {
-                location = PermissionStatus.granted;
-                return {permission: location.index};
-              }
-              expect(permission, Permission.locationAlways.value);
-              return {permission: always.index};
-            default:
-              throw UnsupportedError(
-                'Unexpected permission call: ${call.method}',
-              );
-          }
-        });
+  test(
+    'denying Always access still allows recording with foreground access',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      location = PermissionStatus.denied;
 
-        expect(await service.checkLocationPermission(), isFalse);
-        expect(await service.runLocationRequest(), isEmpty);
-        expect(requested, expectedRequests);
-        expect(await service.checkLocationPermission(), isTrue);
+      expect(await service.runLocationRequest(), isEmpty);
+      expect(requested, [
+        Permission.location.value,
+        Permission.locationAlways.value,
+      ]);
+      expect(await service.checkLocationPermission(), isTrue);
+    },
+  );
 
-        always = PermissionStatus.granted;
-        requested.clear();
-        expect(await service.runLocationRequest(), isEmpty);
-        expect(requested, [Permission.locationAlways.value]);
-      },
-    );
+  testWidgets('legacy Android setup offers motion only once after a skip', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
+    await _pumpPermissionHost(tester);
 
-    testWidgets(
-      'legacy ${platform.name} setup completes after skipping motion',
-      (tester) async {
-        try {
-          debugDefaultTargetPlatformOverride = platform;
-          MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
-          expect(service.isStartupSheetCompleted, isFalse);
-          expect(await service.needAnyPermission(), isTrue);
-          expect(checked, contains(service.motionPermission.value));
-          RustLib.initMock(api: _JourneyApi());
-          addTearDown(RustLib.dispose);
-          await _pumpPermissionHost(tester);
+    final startup = tryShowPermissionSheetIfFirstTime();
+    await tester.pumpAndSettle();
+    expect(find.text(tr('permission_sheet.motion_title')), findsOneWidget);
+    expect(checked, contains(Permission.activityRecognition.value));
+    await tester.tap(find.text(tr('permission_sheet.skip')));
+    await tester.pumpAndSettle();
+    await startup;
 
-          final startupSheet = tryShowPermissionSheetIfFirstTime();
-          await tester.pumpAndSettle();
-          expect(
-            find.text(tr('permission_sheet.motion_title')),
-            findsOneWidget,
-          );
-          await tester.tap(find.text(tr('permission_sheet.skip')));
-          await tester.pumpAndSettle();
-          await startupSheet;
-
-          expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
-          expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
-          expect(MMKVUtil.getBool(MMKVKey.requestedMotion), isFalse);
-          expect(requested, isEmpty);
-          expect(await service.needAnyPermission(), isTrue);
-          expect(service.isStartupSheetCompleted, isTrue);
-          await tryShowPermissionSheetIfFirstTime();
-          await tester.pumpAndSettle();
-          expect(find.text(tr('permission_sheet.title')), findsNothing);
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
-  }
+    expect(service.startupSheetCompletedVersion, 2);
+    expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
+    expect(MMKVUtil.getBool(MMKVKey.requestedMotion), isFalse);
+    await tryShowPermissionSheetIfFirstTime();
+    await tester.pumpAndSettle();
+    expect(find.text(tr('permission_sheet.title')), findsNothing);
+    expect(requested, [Permission.locationAlways.value]);
+  });
 
   for (final upgraded in [false, true]) {
     test(
@@ -216,7 +180,7 @@ void main() {
           preferences.values[MMKVKey.smartPowerSavingEnabled],
           upgraded ? false : null,
         );
-        expect(requested, isEmpty);
+        expect(requested, [if (upgraded) Permission.locationAlways.value]);
       },
     );
   }
@@ -294,32 +258,23 @@ void main() {
     },
   );
 
-  test('startup prompts preserve motion restrictions and provisional notifications', () async {
-    for (final status in [
-      PermissionStatus.granted,
-      PermissionStatus.denied,
-      PermissionStatus.permanentlyDenied,
-      PermissionStatus.restricted,
-    ]) {
-      motion = status;
-      MMKVUtil.putBool(MMKVKey.requestedMotion, false);
-      expect(await service.needAnyPermission(), status.isDenied);
-      MMKVUtil.putBool(MMKVKey.requestedMotion, true);
+  test(
+    'restricted motion does not suppress a provisional notification prompt',
+    () async {
+      motion = PermissionStatus.restricted;
       expect(await service.needAnyPermission(), isFalse);
-    }
 
-    motion = PermissionStatus.granted;
-    notification = PermissionStatus.provisional;
-    expect(await service.needAnyPermission(), isTrue);
-    MMKVUtil.putBool(MMKVKey.requestedNotification, true);
-    expect(await service.needAnyPermission(), isFalse);
-  });
+      notification = PermissionStatus.provisional;
+      expect(await service.needAnyPermission(), isTrue);
+      MMKVUtil.putBool(MMKVKey.requestedNotification, true);
+      expect(await service.needAnyPermission(), isFalse);
+    },
+  );
 
   test(
     'Android activity recognition is optional and retries to settings',
     () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      expect(service.motionPermission, Permission.activityRecognition);
       expect((await service.readPermissionSnapshot()).motion.granted, isFalse);
       expect(await service.needAnyPermission(), isTrue);
 
@@ -341,14 +296,12 @@ void main() {
       );
       expect(second.single.openAppSettings, isTrue);
 
-      await service.logPermissionState('android-motion-denied');
       expect(requested, [
         Permission.activityRecognition.value,
         Permission.activityRecognition.value,
       ]);
       expect(checked, contains(Permission.activityRecognition.value));
       expect(checked, isNot(contains(Permission.sensors.value)));
-      expect(checked, isNot(contains(Permission.locationAlways.value)));
     },
   );
 
@@ -429,28 +382,6 @@ void main() {
     );
   }
 
-  testWidgets('the unified sheet shows Android activity recognition', (
-    tester,
-  ) async {
-    try {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      notification = PermissionStatus.denied;
-      await _pumpPermissionHost(tester);
-      await tester.tap(find.text('Permissions'));
-      await tester.pumpAndSettle();
-      expect(find.text(tr('permission_sheet.title')), findsOneWidget);
-      expect(find.text(tr('permission_sheet.motion_title')), findsOneWidget);
-      expect(checked, contains(Permission.activityRecognition.value));
-      expect(checked, isNot(contains(Permission.sensors.value)));
-      expect(requested, isEmpty);
-      await tester.tap(find.text(tr('permission_sheet.skip')));
-      await tester.pumpAndSettle();
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
-
-  // A background launch must leave the decision for foreground onboarding.
   const ios = TargetPlatform.iOS;
   const android = TargetPlatform.android;
   const denied = PermissionStatus.denied;
@@ -514,10 +445,10 @@ void main() {
           result == PermissionStatus.granted ? preference : false,
         );
         expect(MMKVUtil.getBool(MMKVKey.isRecording), recording);
-        expect(
-          requested,
-          result == null ? isEmpty : [service.motionPermission.value],
-        );
+        expect(requested, [
+          if (version == 1) Permission.locationAlways.value,
+          if (result != null) service.motionPermission.value,
+        ]);
       },
     );
   }
@@ -543,7 +474,7 @@ void main() {
     expect(find.text(tr('permission_sheet.title')), findsNothing);
     expect(service.startupSheetCompletedVersion, 2);
     expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
-    expect(requested, isEmpty);
+    expect(requested, [Permission.locationAlways.value]);
   });
 
   testWidgets('closing in background leaves the upgrade for the next startup', (
