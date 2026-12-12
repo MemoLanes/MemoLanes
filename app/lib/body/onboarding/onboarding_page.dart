@@ -52,9 +52,9 @@ class Onboarding {
 class OnboardingPage extends StatefulWidget {
   const OnboardingPage({
     super.key,
-    Widget map = const _PreviewMap(),
+    Widget this.map = const _PreviewMap(),
     this.sampleDate,
-  }) : map = map;
+  });
 
   const OnboardingPage.overHomeMap({super.key, this.sampleDate}) : map = null;
 
