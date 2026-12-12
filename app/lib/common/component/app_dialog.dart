@@ -217,14 +217,7 @@ Future<T?> showAppDialog<T>(
       ),
     ),
     pageContentDecorator: (child) => PointerInterceptor(child: child),
-    modalTypeBuilder: (context) => _AppDialogType(
-      DialogTheme.of(context).shape ??
-          const RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(28)),
-          ),
-      surfaceBuilder,
-      disableAnimations: AppDialogTransition.animationsDisabled(context),
-    ),
+    modalTypeBuilder: (context) => _AppDialogType(context, surfaceBuilder),
     pageListBuilder: (_) => [
       SliverWoltModalSheetPage(
         hasTopBarLayer: false,
@@ -252,19 +245,16 @@ Future<T?> showAppDialog<T>(
 
 /// Wolt owns the route and keyboard constraints; animate only the card surface.
 class _AppDialogType extends WoltDialogType {
-  const _AppDialogType(
-    ShapeBorder shape,
-    this.surfaceBuilder, {
-    required bool disableAnimations,
-  }) : super(
-         shapeBorder: shape,
-         transitionDuration: disableAnimations
-             ? Duration.zero
-             : AppDialogTransition.enterDuration,
-         reverseTransitionDuration: disableAnimations
-             ? Duration.zero
-             : AppDialogTransition.exitDuration,
-       );
+  _AppDialogType(BuildContext context, this.surfaceBuilder)
+    : super(
+        shapeBorder:
+            DialogTheme.of(context).shape ??
+            const RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(28)),
+            ),
+        transitionDuration: AppDialogTransition.enterDuration(context),
+        reverseTransitionDuration: AppDialogTransition.exitDuration(context),
+      );
 
   final Widget Function(Widget)? surfaceBuilder;
 

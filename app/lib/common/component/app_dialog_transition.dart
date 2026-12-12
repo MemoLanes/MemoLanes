@@ -8,29 +8,37 @@ class AppDialogTransition extends StatelessWidget {
     required this.child,
   });
 
-  static const enterDuration = Duration(milliseconds: 280);
-  static const exitDuration = Duration(milliseconds: 200);
   static final _curve = CurveTween(curve: Curves.easeOutCubic);
-  static final _scale = Tween<double>(begin: 0.95, end: 1);
+  static final _scale = Tween<double>(begin: 0.95, end: 1).chain(_curve);
 
-  static bool animationsDisabled(BuildContext context) =>
+  static bool _animationsDisabled(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context) ||
       MediaQuery.reduceMotionOf(context);
 
-  static Animation<double> scaleFor(Animation<double> animation) =>
-      animation.drive(_curve).drive(_scale);
+  static Duration enterDuration(BuildContext context) =>
+      _animationsDisabled(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 280);
+
+  static Duration exitDuration(BuildContext context) =>
+      _animationsDisabled(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 200);
+
+  static Animation<double> opacityFor(Animation<double> animation) =>
+      animation.drive(_curve);
 
   final Animation<double> animation;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final motion = animationsDisabled(context)
-        ? kAlwaysCompleteAnimation
-        : animation;
-    return FadeTransition(
-      opacity: motion.drive(_curve),
-      child: ScaleTransition(scale: scaleFor(motion), child: child),
-    );
-  }
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: opacityFor(animation),
+    child: ScaleTransition(
+      scale: _animationsDisabled(context)
+          ? kAlwaysCompleteAnimation
+          : animation.drive(_scale),
+      child: child,
+    ),
+  );
 }

@@ -29,6 +29,13 @@ class OnboardingOverlay extends StatefulWidget {
 }
 
 class _OnboardingOverlayState extends State<OnboardingOverlay> {
+  // Delay the card until the outgoing permission dialog has faded.
+  late final _cardAnimation = CurvedAnimation(
+    parent: ModalRoute.of(context)!.animation!,
+    curve: const Interval(0.55, 1),
+    reverseCurve: Curves.linear,
+  );
+
   OnboardingController get controller => widget.controller;
 
   @override
@@ -38,6 +45,12 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
+  }
+
+  @override
+  void dispose() {
+    _cardAnimation.dispose();
+    super.dispose();
   }
 
   @override
@@ -112,12 +125,8 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
                 ),
                 LayoutId(
                   id: 'card',
-                  child: ScaleTransition(
-                    scale: AppDialogTransition.animationsDisabled(context)
-                        ? kAlwaysCompleteAnimation
-                        : AppDialogTransition.scaleFor(
-                            ModalRoute.of(context)!.animation!,
-                          ),
+                  child: AppDialogTransition(
+                    animation: _cardAnimation,
                     child: _CoachCard(
                       key: ValueKey(controller.index),
                       controller: controller,

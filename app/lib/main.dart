@@ -12,6 +12,7 @@ import 'package:memolanes/body/achievement/achievement_body.dart'
 import 'package:memolanes/body/map/map_body.dart';
 import 'package:memolanes/body/map/journey_flow_controller.dart';
 import 'package:memolanes/body/map/screenshot/system_screenshot_listener.dart';
+import 'package:memolanes/body/onboarding/onboarding_page.dart';
 import 'package:memolanes/body/settings/settings_body.dart'
     deferred as settings;
 import 'package:memolanes/common/achievement_stats_store.dart';
@@ -176,7 +177,7 @@ class MyHomePage extends StatefulWidget {
 
 class _MyHomePageState extends State<MyHomePage> {
   int _selectedIndex = 0;
-  bool _recordMapOnly = false;
+  RecordOverlay _recordOverlay = RecordOverlay.normal;
   bool _hasMapAttribution = false;
   final _journeys = JourneyFlowController();
   DateTime? _lastExitPopAt;
@@ -200,8 +201,27 @@ class _MyHomePageState extends State<MyHomePage> {
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await AppBootstrap.completeUiStartup(context);
+      await AppBootstrap.completeUiStartup(
+        context,
+        showOnboarding: _showStartupTour,
+      );
     });
+  }
+
+  Future<void> _showStartupTour(Listenable shares) async {
+    if (!mounted) return;
+    if (_selectedIndex != 0) {
+      return onboarding.showGettingStarted(context, interruptOn: shares);
+    }
+
+    const tour = Onboarding(page: OnboardingPage.overHomeMap());
+    final previous = _recordOverlay;
+    setState(() => _recordOverlay = RecordOverlay.hidden);
+    try {
+      await tour.showGettingStarted(context, interruptOn: shares);
+    } finally {
+      if (mounted) setState(() => _recordOverlay = previous);
+    }
   }
 
   void _onJourneysChanged() => setState(() {});
@@ -221,7 +241,7 @@ class _MyHomePageState extends State<MyHomePage> {
     if (_selectedIndex == 2 && !_journeys.leave()) return;
     setState(() {
       _selectedIndex = index;
-      _recordMapOnly = false;
+      _recordOverlay = RecordOverlay.normal;
       if (index > 2) _hasMapAttribution = false;
     });
   }
@@ -229,7 +249,9 @@ class _MyHomePageState extends State<MyHomePage> {
   void _toggleRecordMapOnly() {
     if (_selectedIndex != 0) return;
     setState(() {
-      _recordMapOnly = !_recordMapOnly;
+      _recordOverlay = _recordOverlay == RecordOverlay.normal
+          ? RecordOverlay.screenshot
+          : RecordOverlay.normal;
       _lastExitPopAt = null;
     });
   }
@@ -266,7 +288,7 @@ class _MyHomePageState extends State<MyHomePage> {
   Future<void> _handleOnPop() async {
     final loading = GlobalLoadingManager.instance;
     if (loading.isLoading || loading.isNavigationBlocked) return;
-    if (_recordMapOnly) {
+    if (_recordOverlay == RecordOverlay.screenshot) {
       _toggleRecordMapOnly();
       return;
     }
@@ -303,7 +325,7 @@ class _MyHomePageState extends State<MyHomePage> {
           key: _mapBodyKey,
           journeys: _journeys,
           onMapAttributionChanged: _onMapAttributionChanged,
-          recordMapOnly: _recordMapOnly,
+          recordOverlay: _recordOverlay,
           onRecordMapTap: _toggleRecordMapOnly,
           mode: switch (_selectedIndex) {
             0 => MapMode.normal,
@@ -363,7 +385,9 @@ class _MyHomePageState extends State<MyHomePage> {
       },
       child: AppNavigationShell(
         bodyBuilder: _buildPageContent,
-        navigationVisible: _journeys.appChromeVisible && !_recordMapOnly,
+        navigationVisible:
+            _journeys.appChromeVisible &&
+            _recordOverlay == RecordOverlay.normal,
         animateNavigationVisibility: _selectedIndex == 0,
         contentMode: _selectedIndex > 2
             ? AppNavigationContentMode.inset

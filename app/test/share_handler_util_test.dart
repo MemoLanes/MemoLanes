@@ -177,8 +177,10 @@ void main() {
     await tester.pumpAndSettle();
     final home = tester.element(find.byKey(_homeKey));
     final saved = <String, int>{};
-    Onboarding openOnboarding() => Onboarding(
-      page: const OnboardingPage(map: SizedBox.expand()),
+    Onboarding openOnboarding({
+      OnboardingPage page = const OnboardingPage.overHomeMap(),
+    }) => Onboarding(
+      page: page,
       readInt: (key) => saved[key] ?? 0,
       writeInt: (key, value) => saved[key] = value,
     );
@@ -195,6 +197,7 @@ void main() {
     handler.initialShare.complete(null);
     await tester.pumpAndSettle();
     expect(tourPage, findsOneWidget);
+    expect(find.byKey(_homeKey), findsOneWidget);
 
     handler.events.add(SharedMedia(content: 'text without a file'));
     await tester.pump();
@@ -224,8 +227,11 @@ void main() {
     await retry;
     expect(openOnboarding().isCurrentVersionPending(), isFalse);
 
-    final replay = openOnboarding().showGettingStarted(home);
+    final replay = openOnboarding(
+      page: const OnboardingPage(map: SizedBox.expand()),
+    ).showGettingStarted(home);
     await tester.pumpAndSettle();
+    expect(find.byKey(_homeKey), findsNothing);
     handler.events.add(_media('latest.mldx'));
     await tester.pumpAndSettle();
     expect(tourPage, findsOneWidget);

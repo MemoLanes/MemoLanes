@@ -48,15 +48,17 @@ class Onboarding {
   }
 }
 
-/// Owns the tour and previews independently of the live home tab and map.
+/// The tour owns its sample data and controls even when using the home map.
 class OnboardingPage extends StatefulWidget {
   const OnboardingPage({
     super.key,
-    this.map = const _PreviewMap(),
+    Widget map = const _PreviewMap(),
     this.sampleDate,
-  });
+  }) : map = map;
 
-  final Widget map;
+  const OnboardingPage.overHomeMap({super.key, this.sampleDate}) : map = null;
+
+  final Widget? map;
   final SimpleDate? sampleDate;
 
   Future<bool> show(BuildContext context, {Listenable? interruptOn}) async {
@@ -64,21 +66,15 @@ class OnboardingPage extends StatefulWidget {
       return false;
     }
     final navigator = Navigator.of(context, rootNavigator: true);
-    final disableAnimations = AppDialogTransition.animationsDisabled(context);
     final route = PageRouteBuilder<bool>(
       fullscreenDialog: true,
-      transitionDuration: disableAnimations
-          ? Duration.zero
-          : AppDialogTransition.enterDuration,
-      reverseTransitionDuration: disableAnimations
-          ? Duration.zero
-          : AppDialogTransition.exitDuration,
+      opaque: map != null,
+      transitionDuration: AppDialogTransition.enterDuration(context),
+      reverseTransitionDuration: AppDialogTransition.exitDuration(context),
       pageBuilder: (_, _, _) => this,
-      transitionsBuilder: (context, animation, _, child) => FadeTransition(
-        opacity: AppDialogTransition.animationsDisabled(context)
-            ? kAlwaysCompleteAnimation
-            : animation,
-        child: child,
+      transitionsBuilder: (_, animation, _, child) => FadeTransition(
+        opacity: AppDialogTransition.opacityFor(animation),
+        child: IgnorePointer(ignoring: animation.isAnimating, child: child),
       ),
     );
     final result = navigator.push(route);
@@ -242,6 +238,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           _ => null,
         };
         return AppNavigationShell(
+          backgroundColor: Colors.transparent,
           navigationVisible: step != OnboardingStep.mapScreenshot,
           navigationBuilder: (_, {required axis}) => ExcludeFocus(
             child: BottomNavBar(
@@ -259,7 +256,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   geometryChanges: _journeyScroll,
                   child: Stack(
                     fit: StackFit.expand,
-                    children: [widget.map, _buildControls(context, step)],
+                    children: [?widget.map, _buildControls(context, step)],
                   ),
                 ),
               ),
