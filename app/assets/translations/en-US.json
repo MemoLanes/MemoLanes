@@ -321,8 +321,8 @@
     "notification_permission_reason": "In order to remind you when the program exits, we will request notification permission.",
     "notification_permission_denied": "You have denied permission. You can modify it later in settings.",
     "change_affect_next_time": "Your changes will take effect in the next recording.",
-    "notification_title": "Recording was unexpectedly stopped",
-    "notification_message": "Recording was unexpectedly stopped, please restart the app."
+    "notification_title": "Recording may have stopped",
+    "notification_message": "Open MemoLanes to check whether your journey is still being recorded."
   },
   "achievement": {
     "title": "Achievements",

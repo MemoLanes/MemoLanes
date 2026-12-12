@@ -1,6 +1,7 @@
 import 'package:memolanes/body/settings/appearance_picker.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_theme_controller.dart';
+import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:badges/badges.dart' as badges;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
@@ -276,11 +277,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       ),
     );
     if (!mounted || selected == null) return;
-    final locale = switch (selected) {
-      'zh-CN' => const Locale('zh', 'CN'),
-      'en-US' => const Locale('en', 'US'),
-      _ => _systemLocale(),
-    };
+    final locale = resolveAppLocale(selected);
     if (selected == 'system') {
       MMKVUtil.removeAppKey(MMKVKey.localePreference);
     } else {
@@ -288,13 +285,6 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
     }
     await context.setLocale(locale);
     if (mounted) setState(() {});
-  }
-
-  Locale _systemLocale() {
-    return WidgetsBinding.instance.platformDispatcher.locale.languageCode ==
-            'zh'
-        ? const Locale('zh', 'CN')
-        : const Locale('en', 'US');
   }
 
   Widget _languageOption(BuildContext context, String value, String title) {

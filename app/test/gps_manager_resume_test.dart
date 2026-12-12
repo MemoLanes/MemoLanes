@@ -1,18 +1,12 @@
-import 'dart:ffi';
-
-// MMKV exposes its platform fake through transitive packages.
-// ignore: depend_on_referenced_packages
-import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/common/gps_manager.dart';
-import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
 import 'package:memolanes/common/service/location/location_service_factory.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
-// ignore: depend_on_referenced_packages
-import 'package:mmkv_platform_interface/mmkv_platform_interface.dart';
+
+import 'support/fake_preferences.dart';
 
 class _RecordingApi extends Fake implements RustLibApi {
   int checks = 0;
@@ -31,8 +25,7 @@ class _RecordingApi extends Fake implements RustLibApi {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    MMKVPluginPlatform.instance = _Preferences();
-    await MMKVUtil.init();
+    await FakePreferences().install();
     saveLocationBackend(LocationBackend.native);
   });
 
@@ -82,36 +75,4 @@ void main() {
     manager.dispose();
     await tester.pump();
   });
-}
-
-class _Preferences extends MMKVPluginPlatform {
-  final values = <String, bool>{};
-
-  @override
-  Future<String> getApplicationDocumentsPath() async => '/test';
-
-  @override
-  Future<String> initialize(
-    String rootDir, {
-    String? groupDir,
-    int logLevel = 1,
-    Pointer<NativeFunction<LogCallbackWrap>>? logHandler,
-  }) async => rootDir;
-
-  @override
-  Pointer<Void> Function(int, Pointer<Utf8>, int, int, int, int, int, int, int)
-  getDefaultMMKVFunc() =>
-      (_, _, _, _, _, _, _, _, _) => Pointer<Void>.fromAddress(1);
-
-  @override
-  int Function(Pointer<Void>, Pointer<Utf8>, int) encodeBoolFunc() =>
-      (_, key, value) {
-        values[key.toDartString()] = value != 0;
-        return 1;
-      };
-
-  @override
-  int Function(Pointer<Void>, Pointer<Utf8>, int) decodeBoolFunc() =>
-      (_, key, fallback) =>
-          (values[key.toDartString()] ?? (fallback != 0)) ? 1 : 0;
 }

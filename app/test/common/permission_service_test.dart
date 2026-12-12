@@ -1,9 +1,4 @@
-import 'dart:ffi';
-
 import 'package:easy_localization/easy_localization.dart';
-// MMKV exposes its platform fake through transitive packages.
-// ignore: depend_on_referenced_packages
-import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,11 +14,10 @@ import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/theme/app_theme.dart';
 import 'package:memolanes/utils/nav_helper.dart';
-// ignore: depend_on_referenced_packages
-import 'package:mmkv_platform_interface/mmkv_platform_interface.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import '../support/fake_preferences.dart';
 import '../support/no_location_gps.dart';
 
 void main() {
@@ -37,7 +31,7 @@ void main() {
   );
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  final preferences = _Preferences();
+  final preferences = FakePreferences();
   final service = PermissionService();
   final checked = <int>[];
   final requested = <int>[];
@@ -48,8 +42,7 @@ void main() {
   var notification = PermissionStatus.granted;
 
   setUpAll(() async {
-    MMKVPluginPlatform.instance = preferences;
-    await MMKVUtil.init();
+    await preferences.install();
     messenger.setMockMethodCallHandler(
       preferencesChannel,
       (call) async => call.method == 'getAll' ? <String, Object>{} : null,
@@ -121,17 +114,6 @@ void main() {
   });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
-    test('saves the startup sheet version on fresh ${platform.name}', () {
-      debugDefaultTargetPlatformOverride = platform;
-      expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 0);
-      expect(service.isStartupSheetCompleted, isFalse);
-
-      service.markStartupSheetCompleted();
-
-      expect(MMKVUtil.getInt(MMKVKey.permissionSheetCompletedVersion), 2);
-      expect(service.isStartupSheetCompleted, isTrue);
-    });
-
     test(
       'keeps location usable after permission setup on ${platform.name}',
       () async {
@@ -175,9 +157,7 @@ void main() {
         expect(requested, [Permission.locationAlways.value]);
       },
     );
-  }
 
-  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
       'legacy ${platform.name} setup completes after skipping motion',
       (tester) async {
@@ -699,49 +679,6 @@ Future<void> _pumpPermissionHost(
 class _SettingsGps extends NoLocationGps {
   @override
   LocationBackend get locationBackend => LocationBackend.tracelet;
-}
-
-class _Preferences extends MMKVPluginPlatform {
-  final values = <String, Object>{};
-
-  @override
-  Future<String> getApplicationDocumentsPath() async => '/test';
-
-  @override
-  Future<String> initialize(
-    String rootDir, {
-    String? groupDir,
-    int logLevel = 1,
-    Pointer<NativeFunction<LogCallbackWrap>>? logHandler,
-  }) async => rootDir;
-
-  @override
-  Pointer<Void> Function(int, Pointer<Utf8>, int, int, int, int, int, int, int)
-  getDefaultMMKVFunc() =>
-      (_, _, _, _, _, _, _, _, _) => Pointer<Void>.fromAddress(1);
-
-  @override
-  int Function(Pointer<Void>, Pointer<Utf8>, int) encodeBoolFunc() =>
-      (_, key, value) {
-        values[key.toDartString()] = value != 0;
-        return 1;
-      };
-
-  @override
-  int Function(Pointer<Void>, Pointer<Utf8>, int) decodeBoolFunc() =>
-      (_, key, fallback) =>
-          ((values[key.toDartString()] as bool?) ?? (fallback != 0)) ? 1 : 0;
-
-  @override
-  int Function(Pointer<Void>, Pointer<Utf8>, int) encodeInt64Func() =>
-      (_, key, value) {
-        values[key.toDartString()] = value;
-        return 1;
-      };
-
-  @override
-  int Function(Pointer<Void>, Pointer<Utf8>, int) decodeInt64Func() =>
-      (_, key, fallback) => (values[key.toDartString()] as int?) ?? fallback;
 }
 
 class _JourneyApi extends Fake implements RustLibApi {

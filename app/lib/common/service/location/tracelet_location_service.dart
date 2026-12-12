@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
@@ -10,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:tracelet/tracelet.dart' as tl;
 
 import 'location_service.dart';
+import 'recording_notification_text.dart';
 
 class TraceletLocationService extends ILocationService {
   TraceletLocationService(this._recordLocation);
@@ -36,7 +36,7 @@ class TraceletLocationService extends ILocationService {
   @override
   Future<void> initialize() => _recordingQueue.protect(() async {
     if (_recording || !MMKVUtil.getBool(MMKVKey.isRecording)) return;
-    // TODO: Let the Tracelet plugin report paused and restored sessions on both platforms.
+    // Only iOS exposes pause and restoration markers before ready().
     final isIos = defaultTargetPlatform == TargetPlatform.iOS;
     final paused = isIos && await tl.Tracelet.isContinuousRecordingPaused();
     final restored = isIos && !paused && await _hasRestoredIosRecording();
@@ -132,7 +132,7 @@ class TraceletLocationService extends ILocationService {
             await tl.Tracelet.stopWatchPosition(watchId);
           } catch (error, stackTrace) {
             log.error(
-              '[Tracelet] Failed position watcher cleanup failed: $error',
+              '[Tracelet] Could not clean up position watcher: $error',
               stackTrace,
             );
           }
@@ -317,14 +317,11 @@ class TraceletLocationService extends ILocationService {
     final motionAuthorization = enableBackground
         ? await PermissionService().motionPermission.status
         : PermissionStatus.denied;
-    final hasAlwaysLocation = await Permission.locationAlways.isGranted;
-    final state = await tl.Tracelet.ready(
-      _config(
-        enableBackground,
-        motionAuthorization.isGranted,
-        hasAlwaysLocation,
-      ),
+    final config = await _config(
+      enableBackground,
+      motionAuthorization.isGranted,
     );
+    final state = await tl.Tracelet.ready(config);
     // ready() restores the last pace, including a stationary session with GPS off.
     if (preserveNativeRecording &&
         state.enabled &&
@@ -345,12 +342,16 @@ class TraceletLocationService extends ILocationService {
     return state;
   }
 
-  tl.Config _config(
+  Future<tl.Config> _config(
     bool enableBackground,
     bool enableMotionActivity,
-    bool hasAlwaysLocation,
-  ) {
+  ) async {
+    final hasAlwaysLocation = await Permission.locationAlways.isGranted;
     final base = tl.Config.balanced();
+    final notification =
+        enableBackground && defaultTargetPlatform == TargetPlatform.android
+        ? await loadRecordingNotificationText()
+        : null;
     const accelerometerStopDelay = Duration(minutes: 2);
     final useSmartPowerSaving =
         enableMotionActivity &&
@@ -386,15 +387,9 @@ class TraceletLocationService extends ILocationService {
               releaseWakelockWhenStationary: false,
               foregroundService: tl.ForegroundServiceConfig(
                 enabled: enableBackground,
-                channelName: tr(
-                  'location_service.android_foreground_notification_channel_name',
-                ),
-                notificationTitle: tr(
-                  'location_service.android_foreground_notification_title',
-                ),
-                notificationText: tr(
-                  'location_service.android_foreground_notification_text',
-                ),
+                channelName: notification?.channelName,
+                notificationTitle: notification?.title,
+                notificationText: notification?.text,
               ),
             )
           : base.android,
