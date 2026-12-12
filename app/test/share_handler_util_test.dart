@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/theme/app_theme.dart';
 import 'package:provider/provider.dart';
@@ -169,8 +170,11 @@ void main() {
     });
 
     await tester.pumpWidget(
-      ChangeNotifierProvider<GpsManager>(
-        create: (_) => NoLocationGps(),
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<GpsManager>(create: (_) => NoLocationGps()),
+          ChangeNotifierProvider(create: (_) => MainMapLayers()),
+        ],
         child: _app(key),
       ),
     );
