@@ -352,7 +352,6 @@
     },
     "region_explorer": {
       "select": "Show {} on the map",
-      "children": "Subdivisions",
       "unavailable": "No boundary available for this region.",
       "error": "Could not load this region’s boundary."
     },

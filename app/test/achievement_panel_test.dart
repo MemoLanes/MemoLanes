@@ -13,6 +13,7 @@ import 'package:memolanes/body/achievement/shared/achievement_region_rows.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
+import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
 import 'package:memolanes/common/component/capsule_style_bar_content.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
@@ -30,7 +31,6 @@ const _province = GeoEntityId(field0: 2);
 const _locked = GeoEntityId(field0: 3);
 const _header = ValueKey('achievement-panel-header');
 const _toggle = ValueKey('achievement-panel-toggle');
-const _subdivisions = ValueKey('achievement-subdivisions');
 
 class _Api implements RustLibApi {
   @override
@@ -186,11 +186,59 @@ void main() {
     expect(controller.cameraRevision, 0);
   });
 
+  testWidgets('the panel reverses smoothly without resizing the list', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(tester);
+    final surface = find.byType(AppDialogSurface);
+    final expanded = tester.getRect(surface);
+    final list = find.byType(RawScrollbar);
+    final listSize = tester.getSize(list);
+    await tester.tap(find.byKey(_toggle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final halfway = tester.getRect(surface);
+    expect(halfway.bottomCenter, offsetMoreOrLessEquals(expanded.bottomCenter));
+    expect(halfway.height, inExclusiveRange(44, expanded.height));
+    expect(halfway.width, inExclusiveRange(116, expanded.width));
+    expect(tester.getSize(list), listSize);
+
+    expect(controller.requestBack(), isTrue);
+    await tester.pump();
+    expect(tester.getRect(surface), halfway);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(surface), expanded);
+    expect(tester.getSize(list), listSize);
+    expect(controller.cameraRevision, 0);
+  });
+
+  testWidgets('reduced motion switches directly between panel sizes', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final controller = await _pumpPanel(tester);
+    controller.toggleCollapsed();
+    await tester.pump();
+    expect(find.text('Expand all'), findsOneWidget);
+    expect(find.text('Achievements'), findsNothing);
+    controller.toggleCollapsed();
+    await tester.pump();
+    expect(find.text('Achievements'), findsOneWidget);
+    expect(find.text('Expand all'), findsNothing);
+  });
+
   testWidgets('overview keeps the main cards in order and restores scrolling', (
     tester,
   ) async {
     await _pumpPanel(tester, locale: const Locale('zh', 'CN'));
     expect(find.text('成就'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('成就')).dx -
+          tester.getTopLeft(find.byKey(_header)).dx,
+      24,
+    );
     final cards = find.byType(OptionCard);
     expect(cards, findsNWidgets(3));
     for (final card in tester.widgetList<OptionCard>(cards)) {
@@ -345,7 +393,7 @@ void main() {
     );
   });
 
-  testWidgets('only tapping a region changes the highlighted boundary', (
+  testWidgets('one tap focuses the region and opens its subdivisions', (
     tester,
   ) async {
     final controller = await _pumpPanel(tester);
@@ -358,11 +406,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.outline?.entityId, _country);
     final countryRevision = controller.cameraRevision;
-    await tester.tap(find.byKey(_subdivisions));
-    await tester.pumpAndSettle();
+    expect(find.text('Subdivisions'), findsNothing);
     expect(controller.parent, _country);
-    expect(controller.outline?.entityId, _country);
-    expect(controller.cameraRevision, countryRevision);
+    expect(countryRevision, 1);
     expect(find.text('Quebec'), findsNothing);
     expect(
       find.descendant(
@@ -404,6 +450,12 @@ void main() {
     expect(controller.requestBack(), isTrue);
     await tester.pumpAndSettle();
     expect(controller.outline?.entityId, _country);
+    expect(find.text('Ontario'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
+    await tester.pumpAndSettle();
+    expect(find.text('Countries & Regions'), findsOneWidget);
+    expect(controller.outline, isNull);
+    expect(controller.parent, isNull);
   });
 
   testWidgets('empty achievements can still collapse on a small screen', (
@@ -432,6 +484,8 @@ void main() {
     await tester.tap(find.text('Canada'));
     await tester.pumpAndSettle();
     expect(controller.outline?.entityId, _country);
+    expect(controller.parent, _country);
+    expect(find.text('Ontario'), findsOneWidget);
     final layout = AppLayoutScope.of(tester.element(find.byKey(_header)));
     final padding = layout.achievementFitPadding(false);
     expect(

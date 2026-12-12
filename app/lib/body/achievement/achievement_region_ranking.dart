@@ -110,48 +110,25 @@ class _SelectedArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final canDrill =
-        controller.rows[controller.selectedId]?.hasChildren == true;
     final missing = !controller.isGeometryLoading && controller.outline == null;
     final failed = controller.geometryError != null;
-    final stats = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          item.coverageText,
-          style: AppTypography.surfaceTitle.copyWith(
-            color: context.appColors.deepGreen,
-          ),
-        ),
-        Text(
-          item.areaComparison(context),
-          style: AppTypography.caption.copyWith(
-            color: context.appColors.mutedInkColor,
-          ),
-        ),
-      ],
-    );
     return SingleChildScrollView(
       primary: false,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(child: stats),
-              if (canDrill)
-                Flexible(
-                  child: TextButton.icon(
-                    key: const ValueKey('achievement-subdivisions'),
-                    iconAlignment: IconAlignment.end,
-                    icon: const Icon(Icons.chevron_right_rounded, size: 18),
-                    label: Text(
-                      context.tr('achievement.region_explorer.children'),
-                    ),
-                    onPressed: controller.openSelectedChildren,
-                  ),
-                ),
-            ],
+          Text(
+            item.coverageText,
+            style: AppTypography.surfaceTitle.copyWith(
+              color: context.appColors.deepGreen,
+            ),
+          ),
+          Text(
+            item.areaComparison(context),
+            style: AppTypography.caption.copyWith(
+              color: context.appColors.mutedInkColor,
+            ),
           ),
           if (missing)
             Wrap(

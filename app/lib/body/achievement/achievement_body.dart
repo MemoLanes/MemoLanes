@@ -12,6 +12,7 @@ import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/common/component/app_dialog_transition.dart';
 import 'package:memolanes/common/component/capsule_style_bar_content.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
@@ -83,42 +84,101 @@ class _AchievementBodyState extends State<AchievementBody> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final layout = AppLayoutScope.of(context);
-    final collapsed = controller.collapsed;
-    final frame = layout.achievementPanelBounds(collapsed);
-    return Stack(
-      children: [
-        if (widget.attribution case final button?)
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            right: layout.size.width - layout.pickerBounds.right,
-            bottom: layout.size.height - frame.top + 6,
-            child: PointerInterceptor(child: button),
-          ),
-        MapOverlayPanel.picker(
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            heightFactor: 1,
-            child: AnimatedSize(
-              alignment: Alignment.bottomCenter,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: PointerInterceptor(
-                child: SizedBox.fromSize(
-                  size: frame.size,
-                  child: collapsed
-                      ? _expandButton(context)
-                      : PageStorage(
-                          bucket: _scrollPositions,
-                          child: controller.showingRegions
-                              ? _regions(context)
-                              : _overview(context),
-                        ),
+    final compact = layout.achievementPanelBounds(true);
+    final expanded = layout.achievementPanelBounds(false);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: controller.collapsed ? 0.0 : 1.0),
+      duration: controller.collapsed
+          ? AppDialogTransition.exitDuration(context)
+          : AppDialogTransition.enterDuration(context),
+      child: PageStorage(
+        bucket: _scrollPositions,
+        child: controller.showingRegions
+            ? _regions(context)
+            : _overview(context),
+      ),
+      builder: (context, progress, content) {
+        // Widen first, then reveal the content as the card rises. The map
+        // attribution follows the same top edge throughout the transition.
+        const widen = Interval(0, .65, curve: Curves.easeOutCubic);
+        final width =
+            compact.width +
+            (expanded.width - compact.width) * widen.transform(progress);
+        final height =
+            compact.height +
+            (expanded.height - compact.height) *
+                Curves.easeInOutCubic.transform(progress);
+        final panel = _panelTransition(
+          progress,
+          compact.size,
+          expanded.size,
+          content!,
+        );
+        return Stack(
+          children: [
+            if (widget.attribution case final button?)
+              Positioned(
+                right: layout.size.width - expanded.right,
+                bottom: layout.size.height - expanded.bottom + height + 6,
+                child: PointerInterceptor(child: button),
+              ),
+            MapOverlayPanel.picker(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                heightFactor: 1,
+                child: PointerInterceptor(
+                  child: SizedBox(width: width, height: height, child: panel),
                 ),
               ),
             ),
-          ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _panelTransition(
+    double progress,
+    Size compact,
+    Size expanded,
+    Widget content,
+  ) {
+    final surfaceOpacity = const Interval(0, .25).transform(progress);
+    // Keep the list at its final size so rows never reflow as the frame
+    // changes width. AppDialogSurface clips it to the moving rounded edge.
+    final body = OverflowBox(
+      alignment: Alignment.topCenter,
+      minWidth: expanded.width,
+      maxWidth: expanded.width,
+      minHeight: expanded.height,
+      maxHeight: expanded.height,
+      child: IgnorePointer(
+        ignoring: progress < 1,
+        child: Opacity(
+          opacity: const Interval(.32, .88).transform(progress),
+          child: content,
         ),
+      ),
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.bottomCenter,
+      children: [
+        if (progress > 0)
+          Positioned.fill(
+            child: Opacity(
+              opacity: surfaceOpacity,
+              child: AppDialogSurface(child: body),
+            ),
+          ),
+        if (surfaceOpacity < 1)
+          SizedBox.fromSize(
+            size: compact,
+            child: Opacity(
+              opacity: 1 - surfaceOpacity,
+              child: _expandButton(context),
+            ),
+          ),
       ],
     );
   }
@@ -186,7 +246,7 @@ class _AchievementBodyState extends State<AchievementBody> {
         constraints: const BoxConstraints(minHeight: 55),
         child: Row(
           children: [
-            const SizedBox(width: 8),
+            const SizedBox(width: 24),
             Expanded(child: heading),
             IconButton(
               key: const ValueKey('achievement-panel-toggle'),
@@ -209,36 +269,34 @@ class _AchievementBodyState extends State<AchievementBody> {
           controller.worldviewManager.currentWorldview.id,
         ) ??
         context.tr('achievement.region_list.country_title');
-    return AppDialogSurface(
-      child: Column(
-        children: [
-          _toggleGesture(
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: StyleConstants.overlayBarHorizontalInset,
-                vertical: CapsuleBarConstants.barBottomInset,
-              ),
-              child: CapsuleBarContent(
-                showOnlyBackButton: false,
-                title: title,
-                onBack: controller.requestBack,
-                onMoreTap: controller.toggleCollapsed,
-                moreIcon: Tooltip(
-                  key: const ValueKey('achievement-panel-toggle'),
-                  message: context.tr('achievement.collapse'),
-                  child: const Icon(Icons.keyboard_arrow_down_rounded),
-                ),
+    return Column(
+      children: [
+        _toggleGesture(
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: StyleConstants.overlayBarHorizontalInset,
+              vertical: CapsuleBarConstants.barBottomInset,
+            ),
+            child: CapsuleBarContent(
+              showOnlyBackButton: false,
+              title: title,
+              onBack: controller.requestBack,
+              onMoreTap: controller.toggleCollapsed,
+              moreIcon: Tooltip(
+                key: const ValueKey('achievement-panel-toggle'),
+                message: context.tr('achievement.collapse'),
+                child: const Icon(Icons.keyboard_arrow_down_rounded),
               ),
             ),
           ),
-          Divider(
-            height: 0.5,
-            thickness: 0.5,
-            color: context.appColors.lineColor,
-          ),
-          Expanded(child: AchievementRegionList(controller: controller)),
-        ],
-      ),
+        ),
+        Divider(
+          height: 0.5,
+          thickness: 0.5,
+          color: context.appColors.lineColor,
+        ),
+        Expanded(child: AchievementRegionList(controller: controller)),
+      ],
     );
   }
 
@@ -271,55 +329,53 @@ class _AchievementBodyState extends State<AchievementBody> {
     final hasOngoingJourney = context.select(
       (GpsManager gps) => gps.recordingStatus != GpsRecordingStatus.none,
     );
-    return AppDialogSurface(
-      child: Column(
-        children: [
-          _overviewHeader(
-            Padding(
-              padding: const EdgeInsets.only(
-                top: 24,
-                bottom: StyleConstants.pageTitleCardSpacing,
-              ),
-              child: Text(
-                context.tr('achievement.title'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.left,
-                style: AppTypography.pageTitle.copyWith(
-                  color: context.appColors.inkColor,
-                ),
+    return Column(
+      children: [
+        _overviewHeader(
+          Padding(
+            padding: const EdgeInsets.only(
+              top: 24,
+              bottom: StyleConstants.pageTitleCardSpacing,
+            ),
+            child: Text(
+              context.tr('achievement.title'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.left,
+              style: AppTypography.pageTitle.copyWith(
+                color: context.appColors.inkColor,
               ),
             ),
           ),
-          Expanded(
-            child: _overviewScrollbar(
-              PageContentLayout(
-                key: const PageStorageKey('achievement-overview'),
-                topPadding: 0,
-                bottomPadding: 16,
-                framePadding: const EdgeInsets.only(left: 8, right: 16),
-                consumeChildMargins: true,
-                children: [
-                  if (hasOngoingJourney) ...[
-                    const _OngoingJourneyBanner(),
-                    const SizedBox(height: 14),
-                  ],
-                  const _AchievementStatsCards(),
+        ),
+        Expanded(
+          child: _overviewScrollbar(
+            PageContentLayout(
+              key: const PageStorageKey('achievement-overview'),
+              topPadding: 0,
+              bottomPadding: 16,
+              framePadding: const EdgeInsets.only(left: 8, right: 16),
+              consumeChildMargins: true,
+              children: [
+                if (hasOngoingJourney) ...[
+                  const _OngoingJourneyBanner(),
                   const SizedBox(height: 14),
-                  AchievementCountriesCard(
-                    worldviewId:
-                        widget.controller.worldviewManager.currentWorldview.id,
-                    onOpenExplorer: widget.controller.showCountryRanking,
-                    onOpenCountry: widget.controller.select,
-                  ),
-                  const SizedBox(height: 14),
-                  const AchievementComingSoonCard(),
                 ],
-              ),
+                const _AchievementStatsCards(),
+                const SizedBox(height: 14),
+                AchievementCountriesCard(
+                  worldviewId:
+                      widget.controller.worldviewManager.currentWorldview.id,
+                  onOpenExplorer: widget.controller.showCountryRanking,
+                  onOpenCountry: widget.controller.select,
+                ),
+                const SizedBox(height: 14),
+                const AchievementComingSoonCard(),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

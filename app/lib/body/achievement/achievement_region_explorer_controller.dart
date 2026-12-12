@@ -9,7 +9,7 @@ import 'package:memolanes/src/rust/api/achievement.dart' as achievement;
 /// A list stays live when drilling down, so a refresh can finish on either
 /// side of a back navigation without restoring an older snapshot.
 class _RegionLevel {
-  _RegionLevel([this.parent, this.parentOutline]);
+  _RegionLevel([this.parent]);
 
   final achievement.GeoEntityId? parent;
   achievement.RegionGeometry? parentOutline;
@@ -86,15 +86,16 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       toggleCollapsed();
       return true;
     }
-    if (back()) return true;
     _tapRevision++;
     if (!showingRegions) return false;
-    if (selectedId != null) {
-      _clearSelection();
-    } else {
+    if (selectedId == null) {
       _showCountryList = false;
+    } else if (selectedId == parent) {
+      // A leaf is focused in its siblings' list. Only a region with
+      // subdivisions opened a new list that needs to be popped.
+      _levels.removeLast();
     }
-    notifyListeners();
+    _focus(parent);
     return true;
   }
 
@@ -149,11 +150,16 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       }
       return false;
     }
+    // Open the new list immediately. Its rows and the map outline can
+    // arrive independently, without an intermediate camera move.
     if (level != _level) {
-      _restoreLevel(0, focus: id);
-    } else {
-      _focus(id);
+      _levels.removeRange(_levels.indexOf(level) + 1, _levels.length);
     }
+    if (level.rows[id]!.hasChildren) {
+      _levels.add(_RegionLevel(id));
+      _loadRows(_level);
+    }
+    _focus(id);
     return true;
   }
 
@@ -172,10 +178,12 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     try {
       final path = await _locate(lng: lng, lat: lat);
       if (_disposed || tap != _tapRevision) return;
-      // Within the current parent, only unlocked siblings can be picked.
-      // Outside it, enter the tapped country's card at the root level.
-      final local = parent == null || path.contains(parent);
-      _pick(local ? _level : _levels.first, path);
+      // Use the closest open list that contains the tap, so selecting a
+      // neighboring province doesn't take a detour through its country.
+      final level = _levels.lastWhere(
+        (level) => level.parent == null || path.contains(level.parent),
+      );
+      _pick(level, path);
     } catch (error, stack) {
       if (!_disposed) {
         log.error('Looking up tapped achievement region: $error', stack);
@@ -183,40 +191,16 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     }
   }
 
-  void openSelectedChildren() {
-    final id = selectedId;
-    if (_activating || id == null || rows[id]?.hasChildren != true) return;
-    _tapRevision++;
-    // Keep the parent selected until a child is tapped.
-    _levels.add(_RegionLevel(id, outline));
-    _loadRows(_level);
-    notifyListeners();
-  }
-
-  /// Returns false at the root so the caller can close the explorer.
-  bool back() {
-    if (_activating || !canGoBack) return false;
-    _restoreLevel(depth - 1);
-    return true;
-  }
-
-  void _restoreLevel(int target, {achievement.GeoEntityId? focus}) {
-    _tapRevision++;
-    final child = _levels[target + 1];
-    _levels.removeRange(target + 1, _levels.length);
-    _focus(focus ?? child.parent!, saved: child.parentOutline);
-  }
-
-  void _focus(achievement.GeoEntityId id, {achievement.RegionGeometry? saved}) {
-    if (selectedId == id && (outline != null || isGeometryLoading)) {
+  void _focus(achievement.GeoEntityId? id) {
+    if (id == null) {
+      _clearSelection();
+    } else if (selectedId == id && (outline != null || isGeometryLoading)) {
       if (outline != null) cameraRevision++;
     } else {
       _clearSelection();
       selectedId = id;
-      if (saved != null &&
-          saved.entityId == id &&
-          saved.worldview == worldviewManager.currentWorldview) {
-        outline = saved;
+      if (id == parent && _level.parentOutline != null) {
+        outline = _level.parentOutline;
         cameraRevision++;
       } else {
         _readGeometry(id);
@@ -331,11 +315,8 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       if (id != null && id != parent && !level.rows.containsKey(id)) {
         _tapRevision++;
         _levels.removeRange(index + 1, _levels.length);
-        if (parent != null) {
-          _focus(parent, saved: level.parentOutline);
-          return;
-        }
-        _clearSelection();
+        _focus(parent);
+        return;
       }
     }
     notifyListeners();

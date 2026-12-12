@@ -352,7 +352,6 @@
     },
     "region_explorer": {
       "select": "在地图上显示{}",
-      "children": "下辖地区",
       "unavailable": "暂无该地区的边界。",
       "error": "无法加载该地区的边界。"
     },

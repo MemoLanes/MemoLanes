@@ -105,10 +105,14 @@ void main() {
     c.refresh();
     f.rootPending.last.complete(f.root);
     await flush();
+    c.showCountryRanking();
     c.changeSort(AchievementRegionSort.coverage);
     c.select(b);
     c.select(b);
-    c.openSelectedChildren();
+    expect(c.parent, b);
+    expect(c.isLoading, isTrue);
+    expect(c.isGeometryLoading, isTrue);
+    expect(f.childPending, hasLength(1));
     f.geometryPending[b]!.complete(geometry(b));
     f.childPending.last.complete(f.child);
     await flush();
@@ -130,19 +134,24 @@ void main() {
     expect(c.outline, same(outline));
     expect(c.cameraRevision, revision);
 
-    c.back();
-    expect(c.isLoading, isTrue);
+    c.requestBack();
+    expect(c.rows[leaf], same(updatedChild));
+    expect(c.selectedId, b);
     f.rootPending.last.complete({...f.root, b: updatedCountry});
     await flush();
     oldRoot.complete(f.root);
     oldChild.completeError(StateError('stale child error'));
     await flush();
-    expect(c.rows.keys, [b, a]);
     expect(c.selectedEntity, same(updatedCountry));
-    expect(c.sortMode, AchievementRegionSort.coverage);
     expect(c.listError, isNull);
     expect(c.outline?.entityId, b);
     expect(f.geometryRequests, [b, leaf]);
+    c.requestBack();
+    expect(c.showingRegions, isTrue);
+    expect(c.rows.keys, [b, a]);
+    expect(c.sortMode, AchievementRegionSort.coverage);
+    expect(c.selectedId, isNull);
+    expect(c.outline, isNull);
   });
 
   test(
@@ -156,7 +165,6 @@ void main() {
       f.rootPending.last.complete(f.root);
       await flush();
       c.select(b);
-      c.openSelectedChildren();
       c.refresh();
       f.rootPending.last.complete({a: f.root[a]!});
       await flush();
@@ -170,6 +178,58 @@ void main() {
       expect(c.selectedId, isNull);
       expect(c.outline, isNull);
       expect(c.cameraRevision, 0);
+    },
+  );
+
+  test(
+    'map taps open the nearest matching list and back restores its parent',
+    () async {
+      final f = Fixture();
+      await f.initialize();
+      const east = GeoEntityId(field0: 4);
+      const west = GeoEntityId(field0: 5);
+      final provinces = {
+        east: row('East', children: true),
+        west: row('West', children: true),
+      };
+      var path = [leaf, east, b];
+      final reads = <GeoEntityId>[];
+      final c = AchievementRegionExplorerController(
+        worldviewManager: f.manager,
+        locate: ({required lng, required lat}) async => path,
+        loadRoot: () async => f.root,
+        loadChildren: (id) async => id == b ? provinces : f.child,
+        loadGeometry: (id) async {
+          reads.add(id);
+          return geometry(id);
+        },
+      );
+      addTearDown(c.dispose);
+      c.refresh();
+      await flush();
+      await c.selectAt(lng: 1, lat: 1);
+      await flush();
+      expect(c.parent, b);
+      expect(c.rows, provinces);
+      c.select(east);
+      await flush();
+      expect(c.parent, east);
+      expect(c.rows, f.child);
+      path = [west, b];
+      await c.selectAt(lng: 2, lat: 1);
+      await flush();
+      expect(c.parent, west);
+      expect(c.depth, 2);
+      expect(c.outline?.entityId, west);
+      expect(c.cameraRevision, 3);
+      expect(c.requestBack(), isTrue);
+      expect(c.parent, b);
+      expect(c.rows, provinces);
+      expect(c.outline?.entityId, b);
+      expect(reads, [b, east, west]);
+      expect(c.requestBack(), isTrue);
+      expect(c.showingRegions, isFalse);
+      expect(c.outline, isNull);
     },
   );
 
@@ -223,20 +283,20 @@ void main() {
       expect(c.selectedId, isNull);
 
       c.select(b);
-      c.openSelectedChildren();
       await c.selectAt(lng: 1, lat: 1);
       expect(c.requestBack(), isTrue);
       f.childPending.last.complete(f.child);
       await flush();
-      expect(c.selectedId, b);
+      expect(c.selectedId, isNull);
+      expect(c.showingRegions, isFalse);
       expect(f.geometryRequests, [b]);
 
-      c.openSelectedChildren();
+      c.select(b);
       await c.selectAt(lng: 1, lat: 1);
       f.childPending.last.complete(f.child);
       await flush();
       expect(c.selectedId, leaf);
-      expect(f.geometryRequests, [b, leaf]);
+      expect(f.geometryRequests, [b, b, leaf]);
     },
   );
 
@@ -255,11 +315,10 @@ void main() {
     c.openRoot();
     f.rootPending.last.complete(f.root);
     await flush();
+    c.changeSort(AchievementRegionSort.coverage);
     c.select(b);
     f.geometryPending[b]!.complete(geometry(b));
     await flush();
-    c.changeSort(AchievementRegionSort.coverage);
-    c.openSelectedChildren();
     const locked = GeoEntityId(field0: 77);
     for (final path in [
       <GeoEntityId>[],
@@ -404,7 +463,6 @@ void main() {
     await flush();
     c.select(b);
     final parentRead = f.geometryPending[b]!;
-    c.openSelectedChildren();
     f.childPending.last.complete(f.child);
     await flush();
     expect(c.selectedId, b);
@@ -416,8 +474,8 @@ void main() {
     await flush();
     expect(c.outline?.entityId, leaf);
     expect(c.cameraRevision, 1);
-    c.back();
-    expect(c.rows.keys, [a, b]);
+    c.requestBack();
+    expect(c.rows.keys, [leaf]);
     expect(c.selectedId, b);
     f.geometryPending[b]!.complete(geometry(b));
     await flush();
@@ -434,15 +492,14 @@ void main() {
     c.select(b);
     f.geometryPending[b]!.complete(geometry(b));
     await flush();
-    c.openSelectedChildren();
     f.childPending.last.complete(f.child);
     await flush();
     expect(c.rows[leaf]!.hasChildren, isFalse);
     expect(c.selectedId, b);
     c.select(leaf);
     expect(c.selectedId, leaf);
-    c.openSelectedChildren();
     expect(c.depth, 1);
+    expect(f.childPending, hasLength(1));
     f.geometryPending[leaf]!.complete(geometry(leaf));
     await flush();
     final revision = c.cameraRevision;
@@ -450,7 +507,7 @@ void main() {
     expect(c.cameraRevision, revision + 1);
     expect(f.geometryRequests, [b, leaf]);
     expect(c.outline?.entityId, leaf);
-    c.back();
+    c.requestBack();
     expect(c.outline?.entityId, b);
     expect(f.geometryRequests, [b, leaf]);
     c.dispose();
@@ -546,8 +603,9 @@ void main() {
     await flush();
     c.retrySelectedGeometry();
     c.select(b);
+    f.childPending.single.complete(f.child);
     await flush();
-    expect(c.rows.keys, [a, b]);
+    expect(c.rows.keys, [leaf]);
     expect(f.geometryRequests, [a]);
     f.activation.last.complete();
     await flush();
@@ -593,6 +651,7 @@ void main() {
         final c = AchievementRegionExplorerController(
           worldviewManager: f.manager,
           loadRoot: () async => f.root,
+          loadChildren: (_) async => f.child,
         );
         controllers.add(c);
         addTearDown(c.dispose);
