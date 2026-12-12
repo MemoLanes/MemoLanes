@@ -215,7 +215,7 @@ impl MapRenderer {
                         tile_y,
                         z,
                         buffer_size_power,
-                    );
+                    )?;
                     let tile = CachedRenderTile::from_bitmap(bitmap);
                     encoder.push(tile.as_bitmap())?;
                     self.render_tile_cache.insert(cache_key, tile);

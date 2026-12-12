@@ -142,12 +142,24 @@ impl JourneyBitmap {
         self.storage.contains_key(key)
     }
 
+    pub(crate) fn try_get_tile(&mut self, key: &TileKey) -> Result<Option<&Tile>> {
+        self.storage.try_get_tile(key)
+    }
+
     pub fn get_tile(&mut self, key: &TileKey) -> Option<&Tile> {
-        self.storage.get_tile(key)
+        self.try_get_tile(key).expect("failed to read tile")
+    }
+
+    pub(crate) fn try_get_tile_summary(
+        &mut self,
+        key: &TileKey,
+    ) -> Result<Option<TileSummary<'_>>> {
+        Ok(self.storage.try_get_tile_summary(key)?.map(TileSummary))
     }
 
     pub fn get_tile_summary(&mut self, key: &TileKey) -> Option<TileSummary<'_>> {
-        self.storage.get_tile_summary(key).map(TileSummary)
+        self.try_get_tile_summary(key)
+            .expect("failed to read tile summary")
     }
 
     /// Cached storage can lend its bytes; eager storage can encode on demand.

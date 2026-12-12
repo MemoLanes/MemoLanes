@@ -32,7 +32,7 @@ pub(super) fn render_plane_tile_bitmap(
     view_y: i64,
     zoom: i16,
     buffer_size_power: i16,
-) -> BitMap2D {
+) -> Result<BitMap2D, String> {
     let mut bitmap = BitMap2D::new(buffer_size_power as u8);
     let zoom_diff = zoom - plane.source_tile_zoom();
     let tile_x = scale_by_power_of_two(view_x, -zoom_diff);
@@ -63,10 +63,10 @@ pub(super) fn render_plane_tile_bitmap(
                     zoom_factor,
                     size_power,
                 },
-            );
+            )?;
         }
     }
-    bitmap
+    Ok(bitmap)
 }
 
 fn add_tile_bits(
@@ -74,7 +74,7 @@ fn add_tile_bits(
     journey_bitmap: &mut JourneyBitmap,
     tile_key: &TileKey,
     region: RasterRegion,
-) {
+) -> Result<(), String> {
     let RasterRegion {
         origin: (start_x, start_y),
         sub_index: (sub_tile_x, sub_tile_y),
@@ -92,7 +92,7 @@ fn add_tile_bits(
         {
             bitmap.set(start_x as usize, start_y as usize, true);
         }
-        return;
+        return Ok(());
     }
 
     let block_num_power = TILE_WIDTH_OFFSET - zoom_factor;
@@ -106,8 +106,11 @@ fn add_tile_bits(
     let block_size_power = block_width_power.min(i16::from(bitmap.width_exp()));
 
     if block_size_power <= 0 {
-        let Some(tile_summary) = journey_bitmap.get_tile_summary(tile_key) else {
-            return;
+        let Some(tile_summary) = journey_bitmap
+            .try_get_tile_summary(tile_key)
+            .map_err(|error| format!("failed to read tile summary: {error}"))?
+        else {
+            return Ok(());
         };
         let block_end_x = block_start_x + block_span;
         let block_end_y = block_start_y + block_span;
@@ -129,11 +132,14 @@ fn add_tile_bits(
                 bitmap.set(x as usize, y as usize, true);
             }
         }
-        return;
+        return Ok(());
     }
 
-    let Some(tile) = journey_bitmap.get_tile(tile_key) else {
-        return;
+    let Some(tile) = journey_bitmap
+        .try_get_tile(tile_key)
+        .map_err(|error| format!("failed to read tile: {error}"))?
+    else {
+        return Ok(());
     };
     let mut add_block = |key: BlockKey, block: &Block| {
         let i = i64::from(key.x()) - block_start_x;
@@ -166,6 +172,7 @@ fn add_tile_bits(
             }
         }
     }
+    Ok(())
 }
 
 fn add_block_bits(bitmap: &mut BitMap2D, block: &Block, region: RasterRegion) {
@@ -275,8 +282,8 @@ mod tests {
         source.edit().insert_tile(&TileKey::mercator(0, 0), tile);
         let plane = BitmapPlane::Mercator;
         let zoom = plane.source_tile_zoom();
-        let full = render_plane_tile_bitmap(&mut source, plane, 0, 0, zoom, 9);
-        let child = render_plane_tile_bitmap(&mut source, plane, 7, 3, zoom + 3, 6);
+        let full = render_plane_tile_bitmap(&mut source, plane, 0, 0, zoom, 9).unwrap();
+        let child = render_plane_tile_bitmap(&mut source, plane, 7, 3, zoom + 3, 6).unwrap();
         let side = child.side();
         for y in 0..side {
             for x in 0..side {
@@ -339,7 +346,8 @@ mod tests {
                     1,
                     plane.source_tile_zoom() - 1,
                     power,
-                );
+                )
+                .unwrap();
                 assert!(
                     actual.as_bitvec() == expected.as_bitvec(),
                     "{level} {plane:?}"

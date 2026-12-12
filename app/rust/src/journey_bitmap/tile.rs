@@ -115,7 +115,7 @@ impl Tile {
         Self::default()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (BlockKey, &Block)> {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (BlockKey, &Block)> {
         self.blocks
             .iter()
             .map(|(&key, block)| (key, block.as_ref()))

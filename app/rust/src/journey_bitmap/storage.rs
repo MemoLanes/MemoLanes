@@ -34,11 +34,14 @@ impl TileStorage {
     {
         f(self.tiles.get(key))
     }
-    pub(super) fn get_tile(&mut self, key: &TileKey) -> Option<&Tile> {
-        self.tiles.get(key)
+    pub(super) fn try_get_tile(&mut self, key: &TileKey) -> Result<Option<&Tile>> {
+        Ok(self.tiles.get(key))
     }
-    pub(super) fn get_tile_summary(&mut self, key: &TileKey) -> Option<TileSummary<'_>> {
-        self.tiles.get(key).map(TileSummary)
+    pub(super) fn try_get_tile_summary(
+        &mut self,
+        key: &TileKey,
+    ) -> Result<Option<TileSummary<'_>>> {
+        Ok(self.tiles.get(key).map(TileSummary))
     }
     pub(super) fn get_tile_bytes(&mut self, key: &TileKey) -> Option<Cow<'_, [u8]>> {
         self.tiles.get(key).map(|tile| Cow::Owned(tile.serialize()))
