@@ -17,12 +17,13 @@ import {
 export interface PolarCanvasImage {
   canvas: HTMLCanvasElement;
   range: TileRange;
+  epoch: number;
   version: string | null;
 }
 interface Cap {
   image: PolarCanvasImage | null;
   demand: string;
-  pending: Promise<void> | null;
+  pending: Promise<boolean> | null;
   queued: boolean;
 }
 
@@ -88,8 +89,11 @@ export class PolarCanvasProvider {
     });
   }
 
-  async waitForUpdates(): Promise<void> {
-    await Promise.all(Object.values(this.caps).map((cap) => cap.pending));
+  async waitForUpdates(): Promise<boolean> {
+    const results = await Promise.all(
+      Object.values(this.caps).map((cap) => cap.pending),
+    );
+    return results.some(Boolean);
   }
 
   private isGlobe(): boolean {
@@ -110,7 +114,8 @@ export class PolarCanvasProvider {
     }
   }
 
-  private async drain(hemisphere: PolarHemisphere): Promise<void> {
+  private async drain(hemisphere: PolarHemisphere): Promise<boolean> {
+    let updated = false;
     const cap = this.caps[hemisphere];
     try {
       while (cap.queued && !this.disposed && this.isGlobe()) {
@@ -125,9 +130,9 @@ export class PolarCanvasProvider {
             (v, i) => v === range[i],
           );
         const cachedVersion =
-          cap.image?.range.every((v, i) => v === range[i]) &&
-          cap.image.version?.startsWith(`${epoch}/`)
-            ? cap.image.version.slice(`${epoch}/`.length)
+          cap.image?.epoch === epoch &&
+          cap.image.range.every((v, i) => v === range[i])
+            ? cap.image.version
             : null;
         const url = tileRequestUrl(
           this.endpoint,
@@ -162,21 +167,27 @@ export class PolarCanvasProvider {
               POLAR_CANVAS_TILE_EXPONENT,
               source.mainThreadBuffer!,
             );
-            const version = response.headers.get("X-Tile-Version");
             cap.image = {
               canvas,
               range,
-              version: version === null ? null : `${epoch}/${version}`,
+              epoch,
+              version: response.headers.get("X-Tile-Version"),
             };
+            updated = true;
             this.map.triggerRepaint();
           } finally {
             source.release();
           }
         } catch (error) {
-          if (!this.disposed)
-            console.error(`Unable to load ${hemisphere} Canvas cap`, error);
+          if (!current()) continue;
+          if (cap.image && cap.image.epoch !== epoch) {
+            cap.image = null;
+            this.map.triggerRepaint();
+          }
+          console.error(`Unable to load ${hemisphere} Canvas cap`, error);
         }
       }
+      return updated;
     } finally {
       cap.pending = null;
     }

@@ -173,10 +173,8 @@ This command will:
 selects the viewport range and creates a new layer when the style changes.
 Canvas uses 512-pixel tiles up to source zoom 13.
 
-`JourneyTileProvider` checks versions and discards obsolete responses.
-It can retain one superseded source for up to two seconds if its estimated
-size fits 16 MiB. A matching viewport can reuse it after a version check.
-Disposal releases both active and retained sources.
+`JourneyTileProvider` checks versions and releases obsolete responses.
+A failed forced refresh clears stale images while the map keeps its fog.
 
 Flutter calls `checkMapData()` after edits and layer changes. Switching the
 map source requires `refreshMapData()` because different sources can share a

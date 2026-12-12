@@ -98,12 +98,13 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     this.tracks = tracks;
   }
 
-  setMercator(canvas: HTMLCanvasElement, range: TileRange): void {
-    this.mercator = { canvas, range };
+  setMercator(image: CanvasImage | null): void {
+    this.mercator = image;
     this.map.triggerRepaint();
   }
 
   isReadyForDisplay(): boolean {
+    if (this.tracks.getViewRange() && !this.mercator) return false;
     return (
       !this.map.style?.projection?.transitionState ||
       this.data?.isReadyForDisplay() === true

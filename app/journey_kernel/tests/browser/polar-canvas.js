@@ -459,7 +459,7 @@ export async function checkPolarCanvas(check) {
     releaseNorth();
     await data.waitForUpdates();
     check(
-      data.get("north")?.version?.endsWith(`/${revision}`),
+      data.get("north")?.version === String(revision),
       "forced refresh replaces a stale in-flight response",
     );
     async function startDelayedRefresh() {
@@ -488,9 +488,24 @@ export async function checkPolarCanvas(check) {
       followUps.length === 1 &&
         followUps[0].searchParams.get("cached_version") ===
           String(revision - 1) &&
-        data.get("north")?.version?.endsWith(`/${revision}`),
+        data.get("north")?.version === String(revision),
       "edits during a download trigger one check against the received version",
     );
+
+    const workingFetch = window.fetch;
+    window.fetch = async () => new Response(null, { status: 500 });
+    const previousNorth = data.get("north");
+    for (const fn of refresh) await fn(false);
+    check(
+      data.get("north") === previousNorth,
+      "failed polls keep valid images",
+    );
+    for (const fn of refresh) await fn(true);
+    check(
+      !data.get("north") && !data.get("south"),
+      "failed source changes remove stale images",
+    );
+    window.fetch = workingFetch;
 
     await startDelayedRefresh();
     layer.remove();

@@ -465,11 +465,7 @@ export class MapController {
     this.clearAutoRefreshInterval();
   }
 
-  /**
-   * Refresh map data by forcing a tile buffer update
-   * This is called when the underlying data has changed (e.g., new journey data imported)
-   * @returns Promise<boolean | null> - true if data was updated, false if no change, null on error
-   */
+  /** True when any plane published new data, null if the check was unavailable. */
   async refreshMapData(): Promise<boolean | null> {
     if (!this.journeyTileProvider) {
       console.warn(

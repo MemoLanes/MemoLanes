@@ -1,4 +1,3 @@
-import type { TileBuffer } from "../pkg/journey_kernel.js";
 import {
   tileRangeContains,
   tileRangeIntersect,
@@ -38,21 +37,11 @@ import { readTileBody, TileRequestRetry, tileRequestUrl } from "./tile-request";
 export type { TileBufferSource };
 
 const WORLD_SIZE_CHANGE_EPSILON = 1e-6;
-const RETAINED_TILE_BUFFER_MS = 2_000;
-const MAX_RETAINED_TILE_BUFFER_BYTES = 16 * 1024 * 1024;
 type RefreshCallback = (force: boolean) => void | Promise<void | boolean>;
 
-/**
- * A deserialized tile buffer together with the range it was fetched for.
- */
 export interface LoadedTileBuffer {
-  /** Opaque identity of the decoded buffer used for async queries. */
   source: TileBufferSource;
-  /**
-   * Monotonically increasing frontend data generation. Viewport-only buffer
-   * replacements retain the same generation; renderer-version changes and
-   * explicit data refreshes advance it.
-   */
+  /** Changes with the data, not with the viewport. */
   generation: number;
   // Unlike `viewRange`, this does not advance while a replacement buffer is
   // still downloading, so it always describes `source` itself.
@@ -60,22 +49,8 @@ export interface LoadedTileBuffer {
   bufferSizePower: number;
 }
 
-interface RetainedTileBuffer {
-  source: TileBufferSource;
-  range: TileRange;
-  bufferSizePower: number;
-  version: string;
-}
-
-type TileBufferCallback = (
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  z: number,
-  bufferSizePower: number,
-  tileBuffer: TileBuffer | null,
-) => void;
+/** A null snapshot invalidates the displayed data after a failed refresh. */
+export type TileBufferCallback = (loaded: LoadedTileBuffer | null) => void;
 
 declare global {
   interface Window {
@@ -93,11 +68,7 @@ export class JourneyTileProvider {
   private currentVersion: string | null = null;
   private viewRange: TileRange | null = null;
   private loadedTileBuffer: LoadedTileBuffer | null = null;
-  private retainedTileBuffer: RetainedTileBuffer | null = null;
-  private retainedTileBufferTimer: ReturnType<typeof setTimeout> | null = null;
-  private tileBufferCacheEpoch = 0;
   private dataGeneration = 0;
-  private invalidatedThrough = 0;
   private refreshPending = false;
   private tileBufferUpdatePromise: Promise<boolean> | null = null;
   private checkAfterFetch = false;
@@ -105,7 +76,7 @@ export class JourneyTileProvider {
   private tileBufferBackend: TileBufferBackend | null = null;
   private nextTileBufferSourceId = 1;
   private isGlobeProjection: boolean;
-  private readonly tileBufferCallbacks: TileBufferCallback[] = [];
+  private readonly tileBufferCallbacks = new Set<TileBufferCallback>();
   readonly cgiEndpoint: string;
   private readonly mercatorRetry = new TileRequestRetry();
   private viewportUpdateDeferred = false;
@@ -185,7 +156,6 @@ export class JourneyTileProvider {
         callback(forceUpdate),
       );
       if (forceUpdate) {
-        this.invalidateRetainedTileBuffer();
         this.mercatorRetry.reset();
         this.refreshPending = true;
       }
@@ -224,7 +194,6 @@ export class JourneyTileProvider {
   }
 
   private clearViewRange(): void {
-    this.invalidateRetainedTileBuffer();
     this.viewRange = null;
     this.mercatorRetry.reset();
     this.viewportUpdateDeferred = false;
@@ -321,8 +290,6 @@ export class JourneyTileProvider {
     this.viewportUpdateDeferred = false;
     console.log(`View range updated: x=${x}, y=${y}, w=${w}, h=${h}, z=${z}`);
 
-    // A pinch can use an intermediate gain in detail or coverage while the
-    // latest request stays queued.
     const preserveInFlightRequest = shouldPreserveActiveTileBufferRequest(
       this.tileBufferRequestState,
       this.getTileBufferDemand(viewRange),
@@ -332,7 +299,7 @@ export class JourneyTileProvider {
     );
 
     if (!this.tileBufferUpdatePromise) {
-      void this.checkAndFetchTileBuffer(true); // Force update when view range changes
+      void this.checkAndFetchTileBuffer(true);
     }
 
     return this.viewRange;
@@ -360,11 +327,10 @@ export class JourneyTileProvider {
     this.map.off("move", this.handleMapMove);
     this.map.off("moveend", this.handleMapMove);
     this.map.off("projectiontransition", this.handleMapMove);
-    this.tileBufferCallbacks.length = 0;
+    this.tileBufferCallbacks.clear();
     this.disposeRenderer();
   }
 
-  // Check state and fetch tile buffer if needed
   private checkAndFetchTileBuffer(
     forceUpdate: boolean = false,
   ): Promise<boolean> {
@@ -407,11 +373,6 @@ export class JourneyTileProvider {
     }
   }
 
-  /** A failed renderer switch must not leave another journey on screen. */
-  get minimumDisplayGeneration(): number {
-    return this.invalidatedThrough + 1;
-  }
-
   private dropLoadedSource(): void {
     this.releaseTileBufferSource(this.loadedTileBuffer?.source ?? null);
     this.loadedTileBuffer = null;
@@ -422,48 +383,24 @@ export class JourneyTileProvider {
     return this.loadedTileBuffer;
   }
 
-  // Register a callback to be called when new tile buffer is ready
-  registerTileBufferCallback(callback: TileBufferCallback): boolean {
-    if (
-      typeof callback !== "function" ||
-      this.tileBufferCallbacks.includes(callback)
-    ) {
-      return false;
-    }
-    this.tileBufferCallbacks.push(callback);
-    this.invokeTileBufferCallback(callback);
-    return true;
+  registerTileBufferCallback(callback: TileBufferCallback): void {
+    this.tileBufferCallbacks.add(callback);
+    if (this.loadedTileBuffer) this.invokeTileBufferCallback(callback);
   }
 
-  // Remove a previously registered callback
-  unregisterTileBufferCallback(callback: TileBufferCallback): boolean {
-    const index = this.tileBufferCallbacks.indexOf(callback);
-    if (index !== -1) {
-      this.tileBufferCallbacks.splice(index, 1);
-      return true;
-    }
-    return false;
+  unregisterTileBufferCallback(callback: TileBufferCallback): void {
+    this.tileBufferCallbacks.delete(callback);
   }
 
-  // Notify all registered callbacks that a new tile buffer is available
-  private notifyTileBufferReady(): void {
+  private notifyTileBufferChanged(): void {
     for (const callback of this.tileBufferCallbacks) {
       this.invokeTileBufferCallback(callback);
     }
   }
 
   private invokeTileBufferCallback(callback: TileBufferCallback): void {
-    const loaded = this.loadedTileBuffer;
-    if (!loaded) {
-      return;
-    }
-    const source = loaded.source;
     try {
-      callback(
-        ...loaded.range,
-        loaded.bufferSizePower,
-        source.mainThreadBuffer,
-      );
+      callback(this.loadedTileBuffer);
     } catch (error) {
       console.error("Error in tile buffer callback:", error);
     }
@@ -484,125 +421,62 @@ export class JourneyTileProvider {
     this.tileBufferRequestState = startedRequest.state;
     const activeRequest = startedRequest.active;
     const requestId = activeRequest.requestId;
-    const cacheEpoch = this.tileBufferCacheEpoch;
-    // A new renderer can reuse the old version number. Only a current
-    // response that commits fresh bytes may complete an explicit refresh.
+    // Different data sources can share the same version number.
     const refreshing = this.refreshPending;
 
-    let version: string | undefined;
-    // A data version says nothing about whether this viewport was loaded.
-    // After a failed zoom/pan request, polling must still fetch its missing
-    // resolution or coverage even when the underlying journeys are unchanged.
+    // A matching version is useful only if the loaded range covers this request.
     const loaded = this.loadedTileBuffer;
-    const cached = this.retainedTileBuffer;
-    const retained =
-      !refreshing &&
-      cached &&
-      cached.version === this.currentVersion &&
-      cached.bufferSizePower === activeRequest.bufferSizePower &&
-      cached.range.every(
-        (coordinate, index) => coordinate === requestRange[index],
-      )
-        ? cached
-        : null;
-    if (retained) {
-      version = retained.version;
-    } else if (
+    const version =
       !forceUpdate &&
       !refreshing &&
-      this.currentVersion &&
-      loaded !== null &&
+      loaded &&
       loaded.bufferSizePower === activeRequest.bufferSizePower &&
       loaded.range[4] >= z &&
       tileRangeContains(loaded.range, requestRange)
-    ) {
-      version = this.currentVersion;
-    }
+        ? this.currentVersion
+        : null;
 
     const startTime = performance.now();
     try {
-      let url = tileRequestUrl(
+      const url = tileRequestUrl(
         this.cgiEndpoint,
         requestRange,
         activeRequest.bufferSizePower,
         version,
       );
-      let response = await fetch(url, { cache: "no-cache" });
+      const response = await fetch(url, { cache: "no-cache" });
       if (this.disposed || !this.canCommitTileBufferRequest(requestId))
         return false;
-      let buffer = await readTileBody(response, version);
-      if (
-        !buffer &&
-        retained &&
-        this.retainedTileBuffer !== retained &&
-        !this.disposed &&
-        this.canCommitTileBufferRequest(requestId)
-      ) {
-        // The entry can expire while the version check is in flight.
-        url = tileRequestUrl(
-          this.cgiEndpoint,
-          requestRange,
-          activeRequest.bufferSizePower,
-        );
-        response = await fetch(url, { cache: "no-cache" });
-        buffer = await readTileBody(response);
-      }
+      const buffer = await readTileBody(response, version);
       if (this.disposed || !this.canCommitTileBufferRequest(requestId))
         return false;
-
-      let source: TileBufferSource;
-      let newVersion: string | null;
       if (!buffer) {
-        if (!retained) {
-          this.mercatorRetry.reset();
-          return false;
-        }
-        this.takeRetainedTileBuffer();
-        source = retained.source;
-        newVersion = retained.version;
-      } else {
-        newVersion = response.headers.get("X-Tile-Version");
-        const endTime = performance.now();
-        const duration = Math.round(endTime - startTime);
-        window.dispatchEvent(
-          new CustomEvent("tileDownloadTiming", {
-            detail: {
-              duration: duration,
-              timestamp: endTime,
-              url: url,
-              status: 200,
-            },
-          }),
-        );
+        this.mercatorRetry.reset();
+        return false;
+      }
 
-        source = await this.decodeTileBuffer(buffer);
-        if (this.disposed) {
-          this.releaseTileBufferSource(source);
-          return false;
-        }
-        if (!this.canCommitTileBufferRequest(requestId)) {
-          if (
-            !refreshing &&
-            cacheEpoch === this.tileBufferCacheEpoch &&
-            newVersion &&
-            newVersion === this.currentVersion
-          ) {
-            this.retainTileBuffer({
-              source,
-              range: requestRange,
-              bufferSizePower: activeRequest.bufferSizePower,
-              version: newVersion,
-            });
-          } else {
-            this.releaseTileBufferSource(source);
-          }
-          return false;
-        }
+      const newVersion = response.headers.get("X-Tile-Version");
+      const endTime = performance.now();
+      const duration = Math.round(endTime - startTime);
+      window.dispatchEvent(
+        new CustomEvent("tileDownloadTiming", {
+          detail: {
+            duration: duration,
+            timestamp: endTime,
+            url: url,
+            status: 200,
+          },
+        }),
+      );
+
+      const source = await this.decodeTileBuffer(buffer);
+      if (this.disposed || !this.canCommitTileBufferRequest(requestId)) {
+        this.releaseTileBufferSource(source);
+        return false;
       }
 
       const rendererVersionChanged =
         newVersion === null || newVersion !== this.currentVersion;
-      if (rendererVersionChanged) this.invalidateRetainedTileBuffer();
       if (refreshing) this.refreshPending = false;
       if (this.dataGeneration === 0 || rendererVersionChanged || refreshing) {
         this.dataGeneration += 1;
@@ -618,7 +492,7 @@ export class JourneyTileProvider {
       };
 
       this.mercatorRetry.reset();
-      this.notifyTileBufferReady();
+      this.notifyTileBufferChanged();
       return true;
     } catch (error) {
       if (this.disposed) return false;
@@ -630,9 +504,8 @@ export class JourneyTileProvider {
 
       console.error("Error fetching or deserializing tile buffer:", error);
       if (refreshing) {
-        this.invalidatedThrough = this.dataGeneration;
         this.dropLoadedSource();
-        this.map.triggerRepaint?.();
+        this.notifyTileBufferChanged();
       }
       this.mercatorRetry.schedule(() => {
         if (!this.viewRange || this.tileBufferUpdatePromise) return;
@@ -653,7 +526,6 @@ export class JourneyTileProvider {
       const backend = this.config.createTileBufferBackend(() => {
         if (this.disposed || this.tileBufferBackend !== backend) return;
         // A lost backend needs fresh bytes even if the version is unchanged.
-        this.invalidateRetainedTileBuffer();
         this.dropLoadedSource();
         this.mercatorRetry.reset();
         this.queueTileBufferUpdate();
@@ -670,43 +542,6 @@ export class JourneyTileProvider {
     } catch (error) {
       console.warn("Unable to release a tile buffer source", error);
     }
-  }
-
-  private retainTileBuffer(buffer: RetainedTileBuffer): void {
-    // A complete bitmap pyramid is at most 4/3 of the base tile; allow
-    // additional space for level headers and allocator rounding. Estimate
-    // from every requested tile, including empty ones.
-    const tileBytes =
-      4 ** buffer.bufferSizePower / 6 + 32 * (buffer.bufferSizePower + 1) + 64;
-    if (
-      tileBytes * buffer.range[2] * buffer.range[3] >
-      MAX_RETAINED_TILE_BUFFER_BYTES
-    ) {
-      this.releaseTileBufferSource(buffer.source);
-      return;
-    }
-    this.releaseTileBufferSource(this.takeRetainedTileBuffer()?.source ?? null);
-    this.retainedTileBuffer = buffer;
-    this.retainedTileBufferTimer = setTimeout(() => {
-      this.releaseTileBufferSource(
-        this.takeRetainedTileBuffer()?.source ?? null,
-      );
-    }, RETAINED_TILE_BUFFER_MS);
-  }
-
-  private takeRetainedTileBuffer(): RetainedTileBuffer | null {
-    if (this.retainedTileBufferTimer !== null) {
-      clearTimeout(this.retainedTileBufferTimer);
-      this.retainedTileBufferTimer = null;
-    }
-    const retained = this.retainedTileBuffer;
-    this.retainedTileBuffer = null;
-    return retained;
-  }
-
-  private invalidateRetainedTileBuffer(): void {
-    this.tileBufferCacheEpoch += 1;
-    this.releaseTileBufferSource(this.takeRetainedTileBuffer()?.source ?? null);
   }
 
   private getTileBufferDemand(viewRange: TileRange): TileBufferDemand {

@@ -105,7 +105,7 @@ function fixture(t, projection = "mercator") {
 test("superseded decoded sources are released and callbacks describe committed coverage", async (t) => {
   const f = fixture(t);
   const callbacks = [];
-  f.provider.registerTileBufferCallback((...args) => callbacks.push(args));
+  f.provider.registerTileBufferCallback((loaded) => callbacks.push(loaded));
   assert.equal(callbacks.length, 0);
   f.respond(0);
   await until(() => f.decodes.length === 1);
@@ -116,8 +116,11 @@ test("superseded decoded sources are released and callbacks describe committed c
   assert.equal(f.decodes[0].source.releases, 1);
   assert.equal(callbacks.length, 0);
   await f.commit(1, "2");
-  assert.deepEqual(callbacks[0].slice(0, 6), [110, 100, 1, 1, 8, 9]);
-  assert.equal(callbacks[0][6], f.decodes[1].source.mainThreadBuffer);
+  assert.deepEqual(callbacks[0].range, [110, 100, 1, 1, 8]);
+  assert.equal(
+    callbacks[0].source.mainThreadBuffer,
+    f.decodes[1].source.mainThreadBuffer,
+  );
   assert.equal(f.provider.getLoadedTileBuffer().generation, 1);
 });
 
@@ -138,102 +141,6 @@ test("switching renderers at equal resolution rejects late decodes and old backe
   invalidateOldBackend();
   assert.equal(f.requests.length, 2);
   assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[1].source);
-});
-
-async function revisitSupersededRange(f) {
-  await f.commit(0);
-  const loaded = f.provider.getLoadedTileBuffer();
-  f.map.x = 110;
-  f.provider.tryUpdateViewRange();
-  f.respond(1);
-  await until(() => f.decodes.length === 2);
-
-  // Reverse twice while the first visit to x=110 is still decoding.
-  f.map.x = 120;
-  f.provider.tryUpdateViewRange();
-  f.map.x = 110;
-  f.provider.tryUpdateViewRange();
-  const superseded = f.decodes[1].source;
-  f.decodes[1].resolve(superseded);
-  await until(() => f.requests.length === 3);
-  assert.equal(f.provider.getLoadedTileBuffer(), loaded);
-  assert.equal(superseded.releases, 0);
-  assert.equal(
-    new URL(f.requests[2].url).searchParams.get("cached_version"),
-    "1",
-  );
-  return superseded;
-}
-
-test("an exact revisit can commit the superseded decode after version validation", async (t) => {
-  const f = fixture(t);
-  const reused = await revisitSupersededRange(f);
-  f.respond(2, "1", true);
-  await f.provider.waitForTileBufferUpdate();
-
-  const loaded = f.provider.getLoadedTileBuffer();
-  assert.deepEqual(loaded.range, [110, 100, 1, 1, 8]);
-  assert.equal(loaded.source, reused);
-  assert.equal(loaded.generation, 1);
-  assert.equal(f.decodes.length, 2);
-  assert.equal(f.decodes[0].source.releases, 1);
-  f.provider.dispose();
-  assert.equal(reused.releases, 1);
-});
-
-test("a changed renderer version decodes fresh data and releases the retained source", async (t) => {
-  const f = fixture(t);
-  const stale = await revisitSupersededRange(f);
-  await f.commit(2, "2");
-  assert.equal(stale.releases, 1);
-  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[2].source);
-  assert.equal(f.provider.getLoadedTileBuffer().generation, 2);
-});
-
-test("a conditional revisit fetches fresh bytes if the retained decode expires", async (t) => {
-  const f = fixture(t);
-  const schedule = globalThis.setTimeout;
-  let expire;
-  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
-    if (ms > 1_000) expire = () => callback(...args);
-    return schedule(callback, ms, ...args);
-  });
-  const expired = await revisitSupersededRange(f);
-  assert.ok(expire);
-  expire();
-  assert.equal(expired.releases, 1);
-
-  f.respond(2, "1", true);
-  await until(() => f.requests.length === 4);
-  assert.equal(
-    new URL(f.requests[3].url).searchParams.has("cached_version"),
-    false,
-  );
-  f.respond(3);
-  await until(() => f.decodes.length === 3);
-  f.decodes[2].resolve(f.decodes[2].source);
-  await f.provider.waitForTileBufferUpdate();
-  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[2].source);
-  assert.equal(f.provider.getLoadedTileBuffer().generation, 1);
-});
-
-test("an explicit refresh discards retained sources even with the same renderer version", async (t) => {
-  const f = fixture(t);
-  const stale = await revisitSupersededRange(f);
-  const refresh = f.provider.pollForJourneyUpdates(true);
-  assert.equal(stale.releases, 1);
-  f.respond(2, "1", true);
-  await until(() => f.requests.length === 4);
-  assert.equal(
-    new URL(f.requests[3].url).searchParams.has("cached_version"),
-    false,
-  );
-  f.respond(3);
-  await until(() => f.decodes.length === 3);
-  f.decodes[2].resolve(f.decodes[2].source);
-  assert.equal(await refresh, true);
-  assert.equal(f.provider.getLoadedTileBuffer().source, f.decodes[2].source);
-  assert.equal(f.provider.getLoadedTileBuffer().generation, 2);
 });
 
 test("disposal releases late decodes and detaches the provider exactly once", async (t) => {
@@ -305,7 +212,6 @@ test("unchanged polling retains the source and backend invalidation bypasses ver
   assert.equal(f.decodes[0].source.releases, 1);
   assert.equal(f.provider.getLoadedTileBuffer(), null);
 
-  // A released source cannot be reused after invalidation.
   const retry = f.provider.pollForJourneyUpdates();
   assert.ok(!new URL(f.requests[3].url).searchParams.has("cached_version"));
   f.respond(3, "1");
@@ -443,11 +349,13 @@ test("failed renderer switches never revalidate the old snapshot even at version
   const f = fixture(t);
   await f.commit(0, "0");
   const old = f.provider.getLoadedTileBuffer();
+  const displayed = [];
+  f.provider.registerTileBufferCallback((loaded) => displayed.push(loaded));
   const change = f.provider.pollForJourneyUpdates(true);
   f.requests[1].resolve(new Response(null, { status: 500 }));
   await change;
   assert.equal(f.provider.hasVisibleData(), false);
-  assert.ok(f.provider.minimumDisplayGeneration > old.generation);
+  assert.deepEqual(displayed, [old, null]);
   const retry = f.provider.pollForJourneyUpdates(false);
   assert.ok(!new URL(f.requests[2].url).searchParams.has("cached_version"));
   f.respond(2, "0");
@@ -470,14 +378,14 @@ function zoomOut(f) {
 test("cross-zoom zoom-out commits useful finer coverage with its actual callback range", async (t) => {
   const f = fixture(t);
   const callbacks = [];
-  f.provider.registerTileBufferCallback((...args) => callbacks.push(args));
+  f.provider.registerTileBufferCallback((loaded) => callbacks.push(loaded));
   zoomOut(f);
   f.respond(0);
   await until(() => f.decodes.length === 1);
   f.decodes[0].resolve(f.decodes[0].source);
   await until(() => f.requests.length === 2);
   assert.deepEqual(f.provider.getLoadedTileBuffer().range, [100, 100, 1, 1, 8]);
-  assert.deepEqual(callbacks[0].slice(0, 6), [100, 100, 1, 1, 8, 9]);
+  assert.deepEqual(callbacks[0].range, [100, 100, 1, 1, 8]);
   assert.equal(new URL(f.requests[1].url).searchParams.get("z"), "7");
   await f.commit(1);
   assert.equal(f.provider.getLoadedTileBuffer().range[4], 7);
