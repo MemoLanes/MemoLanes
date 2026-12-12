@@ -50,9 +50,6 @@ pub(super) fn render_plane_tile_bitmap(
     for i in 0..tile_span {
         for j in 0..tile_span {
             let tile_key = TileKey::new(plane, (tile_x + i) as u16, (tile_y + j) as u16);
-            if !journey_bitmap.contains_tile(&tile_key) {
-                continue;
-            }
             add_tile_bits(
                 &mut bitmap,
                 journey_bitmap,
@@ -87,10 +84,12 @@ fn add_tile_bits(
     let side = bitmap.side() as i64;
     debug_assert!(zoom_factor >= 0);
     debug_assert!(sub_tile_x < 1 << zoom_factor && sub_tile_y < 1 << zoom_factor);
-    debug_assert!(journey_bitmap.contains_tile(tile_key));
 
     if size_power <= 0 {
-        if start_x >= 0 && start_x < side && start_y >= 0 && start_y < side {
+        if (0..side).contains(&start_x)
+            && (0..side).contains(&start_y)
+            && journey_bitmap.contains_tile(tile_key)
+        {
             bitmap.set(start_x as usize, start_y as usize, true);
         }
         return;
@@ -107,12 +106,13 @@ fn add_tile_bits(
     let block_size_power = block_width_power.min(i16::from(bitmap.width_exp()));
 
     if block_size_power <= 0 {
-        let tile_summary = journey_bitmap.get_tile_summary(tile_key).unwrap();
+        let Some(tile_summary) = journey_bitmap.get_tile_summary(tile_key) else {
+            return;
+        };
         let block_end_x = block_start_x + block_span;
         let block_end_y = block_start_y + block_span;
 
-        // Coarse rendering needs occupancy only. Walk occupied blocks without
-        // deserializing the tile or probing every cell in a 128 × 128 grid.
+        // Coarse rendering needs only the occupied block keys.
         for block_key in tile_summary.iter_blocks() {
             let block_x = i64::from(block_key.x());
             let block_y = i64::from(block_key.y());
@@ -132,25 +132,37 @@ fn add_tile_bits(
         return;
     }
 
-    let tile = journey_bitmap.get_tile(tile_key).unwrap();
-    for i in 0..block_span {
-        for j in 0..block_span {
-            let block_key =
-                BlockKey::from_x_y((block_start_x + i) as u8, (block_start_y + j) as u8);
-            if let Some(block) = tile.get(&block_key) {
-                add_block_bits(
-                    bitmap,
-                    block,
-                    RasterRegion {
-                        origin: (
-                            start_x + scale_by_power_of_two(i, block_width_power),
-                            start_y + scale_by_power_of_two(j, block_width_power),
-                        ),
-                        sub_index,
-                        zoom_factor: block_zoom_factor,
-                        size_power: block_size_power,
-                    },
-                );
+    let Some(tile) = journey_bitmap.get_tile(tile_key) else {
+        return;
+    };
+    let mut add_block = |key: BlockKey, block: &Block| {
+        let i = i64::from(key.x()) - block_start_x;
+        let j = i64::from(key.y()) - block_start_y;
+        add_block_bits(
+            bitmap,
+            block,
+            RasterRegion {
+                origin: (
+                    start_x + scale_by_power_of_two(i, block_width_power),
+                    start_y + scale_by_power_of_two(j, block_width_power),
+                ),
+                sub_index,
+                zoom_factor: block_zoom_factor,
+                size_power: block_size_power,
+            },
+        );
+    };
+    if zoom_factor == 0 {
+        for (key, block) in tile.iter() {
+            add_block(key, block);
+        }
+    } else {
+        // Visible blocks form a contiguous key range in each column.
+        for x in block_start_x..block_start_x + block_span {
+            let first = BlockKey::from_x_y(x as u8, block_start_y as u8);
+            let last = BlockKey::from_x_y(x as u8, (block_start_y + block_span - 1) as u8);
+            for (key, block) in tile.range(first..=last) {
+                add_block(key, block);
             }
         }
     }
@@ -165,8 +177,16 @@ fn add_block_bits(bitmap: &mut BitMap2D, block: &Block, region: RasterRegion) {
     } = region;
     debug_assert!(size_power > 0, "subpixel blocks are handled by the caller");
 
-    // A whole block rendered below its native resolution can use its mipmap.
     if zoom_factor == 0 && size_power < BITMAP_WIDTH_OFFSET {
+        // Small outputs need only one level of the six-level mipmap.
+        let (x, y) = (start_x as usize, start_y as usize);
+        match size_power {
+            1 => return add_coarse_block::<2>(bitmap, block, x, y),
+            2 => return add_coarse_block::<4>(bitmap, block, x, y),
+            3 => return add_coarse_block::<8>(bitmap, block, x, y),
+            _ => (),
+        }
+
         for i in 0..(1 << size_power) {
             for j in 0..(1 << size_power) {
                 if block.get_at_level(i as usize, j as usize, size_power as usize) {
@@ -201,6 +221,28 @@ fn add_block_bits(bitmap: &mut BitMap2D, block: &Block, region: RasterRegion) {
     }
 }
 
+fn add_coarse_block<const SIDE: usize>(
+    bitmap: &mut BitMap2D,
+    block: &Block,
+    start_x: usize,
+    start_y: usize,
+) {
+    let stride = BITMAP_WIDTH as usize / SIDE;
+    let left_mask = u64::MAX << (BITMAP_WIDTH as usize - stride);
+    let (rows, _) = block.raw_data().as_chunks::<8>();
+    for (y, band) in rows.chunks_exact(stride).enumerate() {
+        // OR a band of rows, then test each group of columns, MSB first.
+        let columns = band
+            .iter()
+            .fold(0, |bits, row| bits | u64::from_be_bytes(*row));
+        for x in 0..SIDE {
+            if columns & (left_mask >> (x * stride)) != 0 {
+                bitmap.set(start_x + x, start_y + y, true);
+            }
+        }
+    }
+}
+
 fn set_rect_bits(bitmap: &mut BitMap2D, x: i64, y: i64, w: i64, h: i64) {
     let side = bitmap.side() as i64;
     let x_end = (x + w).min(side);
@@ -208,6 +250,101 @@ fn set_rect_bits(bitmap: &mut BitMap2D, x: i64, y: i64, w: i64, h: i64) {
     for py in y.max(0)..y_end {
         for px in x.max(0)..x_end {
             bitmap.set(px as usize, py as usize, true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::journey_bitmap::{Tile, BITMAP_SIZE};
+
+    #[test]
+    fn child_tile_matches_full_tile_crop_at_column_boundaries() {
+        let mut tile = Tile::new();
+        // The child at (7, 3) covers blocks [112, 128) × [48, 64).
+        for x in [111, 112, 119, 127] {
+            for y in [47, 48, 54, 63, 64] {
+                tile.set(
+                    &BlockKey::from_x_y(x, y),
+                    Block::new_with_data([0xff; BITMAP_SIZE]),
+                );
+            }
+        }
+        let mut source = JourneyBitmap::new();
+        source.edit().insert_tile(&TileKey::mercator(0, 0), tile);
+        let plane = BitmapPlane::Mercator;
+        let zoom = plane.source_tile_zoom();
+        let full = render_plane_tile_bitmap(&mut source, plane, 0, 0, zoom, 9);
+        let child = render_plane_tile_bitmap(&mut source, plane, 7, 3, zoom + 3, 6);
+        let side = child.side();
+        for y in 0..side {
+            for x in 0..side {
+                assert_eq!(child.get(x, y), full.get(7 * side + x, 3 * side + y));
+            }
+        }
+    }
+
+    #[test]
+    fn coarse_tiles_match_mipmaps_across_projections() {
+        let mut tile = Tile::new();
+        // Give every source pixel its own block so another hit cannot mask
+        // an off-by-one error at a row, byte or output cell boundary.
+        for y in 0..64 {
+            for x in 0..64 {
+                let mut block = Block::new();
+                block.set_point(x, y, true);
+                tile.set(&BlockKey::from_x_y(x * 2, y * 2 + 1), block);
+            }
+        }
+        tile.set(&BlockKey::from_x_y(0, 0), Block::new());
+        tile.set(
+            &BlockKey::from_x_y(127, 127),
+            Block::new_with_data([0xff; BITMAP_SIZE]),
+        );
+        let mut mixed = Block::new();
+        for y in 0..64 {
+            for x in 0..=y / 2 {
+                mixed.set_point(x, y, true);
+            }
+        }
+        tile.set(&BlockKey::from_x_y(127, 0), mixed);
+        let bytes = tile.serialize();
+
+        for level in 1..=3 {
+            // This source tile occupies the upper right quarter of the output.
+            let power = TILE_WIDTH_OFFSET + level + 1;
+            let mut expected = BitMap2D::new(power as u8);
+            for (key, block) in tile.iter() {
+                let left = expected.side() / 2 + (usize::from(key.x()) << level);
+                let top = usize::from(key.y()) << level;
+                for y in 0..1 << level {
+                    for x in 0..1 << level {
+                        if block.get_at_level(x, y, level as usize) {
+                            expected.set(left + x, top + y, true);
+                        }
+                    }
+                }
+            }
+
+            for plane in BitmapPlane::ALL {
+                let key = TileKey::new(plane, 3, 2);
+                let mut source =
+                    JourneyBitmap::of_tile_bytes_without_validation(vec![(key, bytes.clone())])
+                        .unwrap();
+                let actual = render_plane_tile_bitmap(
+                    &mut source,
+                    plane,
+                    1,
+                    1,
+                    plane.source_tile_zoom() - 1,
+                    power,
+                );
+                assert!(
+                    actual.as_bitvec() == expected.as_bitvec(),
+                    "{level} {plane:?}"
+                );
+            }
         }
     }
 }

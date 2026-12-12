@@ -1,7 +1,7 @@
 use journey_kernel::bitmap2d::BitMap2D;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use crate::journey_bitmap::{BitmapPlane, TileKey};
+use crate::journey_bitmap::{BitmapPlane, DirtyRect, TileKey};
 
 // Per-renderer limits, not a total map memory budget. The byte limit covers
 // owned base/LOD bitmap allocations; the entry limit also bounds empty tiles.
@@ -106,7 +106,10 @@ impl RenderTileCache {
         );
     }
 
-    pub(super) fn invalidate_changed_sources(&mut self, changed_tiles: &HashSet<TileKey>) {
+    pub(super) fn invalidate_changed_sources(
+        &mut self,
+        changed_tiles: &HashMap<TileKey, DirtyRect>,
+    ) {
         if changed_tiles.is_empty() || self.entries.is_empty() {
             return;
         }
@@ -117,7 +120,7 @@ impl RenderTileCache {
         self.entries.retain(|key, entry| {
             let keep = !changed_tiles
                 .iter()
-                .any(|source| render_tile_overlaps_source(key, *source));
+                .any(|(source, rect)| render_tile_overlaps_source(key, *source, *rect));
             if !keep {
                 removed_bytes = removed_bytes.saturating_add(entry.byte_len);
             }
@@ -132,7 +135,7 @@ impl RenderTileCache {
     }
 }
 
-fn render_tile_overlaps_source(key: &RenderTileCacheKey, source: TileKey) -> bool {
+fn render_tile_overlaps_source(key: &RenderTileCacheKey, source: TileKey, rect: DirtyRect) -> bool {
     if key.plane != source.plane() {
         return false;
     }
@@ -148,8 +151,12 @@ fn render_tile_overlaps_source(key: &RenderTileCacheKey, source: TileKey) -> boo
     }
 
     if key.z >= source_tile_zoom {
-        let shift = (key.z - source_tile_zoom) as u32;
-        return key.x >> shift == source_x && key.y >> shift == source_y;
+        let shift = key.z - source_tile_zoom;
+        return rect.overlaps_child(
+            key.x - (source_x << shift),
+            key.y - (source_y << shift),
+            shift,
+        );
     }
 
     let shift = (source_tile_zoom - key.z) as u32;
@@ -192,6 +199,60 @@ mod tests {
     }
 
     #[test]
+    fn recording_invalidates_only_the_affected_children_and_their_ancestors() {
+        use crate::journey_bitmap::JourneyBitmap;
+
+        let mut bitmap = JourneyBitmap::new();
+        let mut cache = RenderTileCache::default();
+        let child = |x: i64, y: i64| RenderTileCacheKey {
+            x: 2048 + x,
+            y: 2048 + y,
+            z: 12,
+            ..key(0, 10)
+        };
+        let ancestor = RenderTileCacheKey {
+            x: 128,
+            y: 128,
+            z: 8,
+            ..key(0, 10)
+        };
+        let prime = |cache: &mut RenderTileCache| {
+            for y in 0..8 {
+                for x in 0..8 {
+                    cache.insert(child(x, y), CachedRenderTile::Empty);
+                }
+            }
+            cache.insert(ancestor, CachedRenderTile::Empty);
+        };
+
+        prime(&mut cache);
+        let mut editor = bitmap.edit_tracked();
+        editor.add_line(0.01, -0.01, 0.011, -0.011);
+        cache.invalidate_changed_sources(&editor.finish_with_regions());
+        assert!(cache.get(&child(0, 0)).is_none());
+        assert!(cache.get(&ancestor).is_none());
+        assert_eq!(cache.entries.len(), 63);
+
+        prime(&mut cache);
+        let mut editor = bitmap.edit_tracked();
+        editor.add_line(0.02, -0.01, 0.03, -0.01);
+        editor.add_line(0.1, -0.01, 0.11, -0.01);
+        cache.invalidate_changed_sources(&editor.finish_with_regions());
+        assert!(cache.get(&child(0, 0)).is_none());
+        assert!(cache.get(&child(1, 0)).is_none());
+        assert_eq!(cache.entries.len(), 62);
+
+        // Arbitrary mutable access can replace any child of that source.
+        let mut editor = bitmap.edit_tracked();
+        editor
+            .modify_tile(&TileKey::mercator(256, 256), |_| ())
+            .unwrap();
+        editor.add_line(0.04, -0.01, 0.05, -0.01);
+        cache.invalidate_changed_sources(&editor.finish_with_regions());
+        assert!(cache.entries.is_empty());
+    }
+
+    #[test]
     fn bitmap_budget_evicts_old_tiles_and_reclaims_invalidated_storage() {
         let mut bitmap = BitMap2D::new(11);
         bitmap.set(0, 0, true);
@@ -210,9 +271,9 @@ mod tests {
 
         let before = cache.byte_len;
         cache.insert(key(capacity as i64, 11), CachedRenderTile::Empty);
-        cache.invalidate_changed_sources(&HashSet::from([TileKey::mercator(
-            capacity as u16 - 1,
-            0,
+        cache.invalidate_changed_sources(&HashMap::from([(
+            TileKey::mercator(capacity as u16 - 1, 0),
+            DirtyRect::FULL,
         )]));
         assert_eq!(cache.byte_len, before - 2 * tile_bytes);
         cache.clear();
@@ -226,17 +287,17 @@ mod tests {
         cache.insert(key(0, 10), CachedRenderTile::Empty);
         cache.insert(key(1, 10), CachedRenderTile::Empty);
 
-        cache.invalidate_changed_sources(&HashSet::from([
-            TileKey::NorthPolar { x: 0, y: 0 },
-            TileKey::SouthPolar { x: 1, y: 0 },
+        cache.invalidate_changed_sources(&HashMap::from([
+            (TileKey::NorthPolar { x: 0, y: 0 }, DirtyRect::FULL),
+            (TileKey::SouthPolar { x: 1, y: 0 }, DirtyRect::FULL),
         ]));
         assert!(cache.get(&key(0, 10)).is_some());
         assert!(cache.get(&key(1, 10)).is_some());
 
-        cache.invalidate_changed_sources(&HashSet::from([
-            TileKey::Mercator { x: 0, y: 0 },
-            TileKey::NorthPolar { x: 1, y: 0 },
-            TileKey::SouthPolar { x: 0, y: 0 },
+        cache.invalidate_changed_sources(&HashMap::from([
+            (TileKey::Mercator { x: 0, y: 0 }, DirtyRect::FULL),
+            (TileKey::NorthPolar { x: 1, y: 0 }, DirtyRect::FULL),
+            (TileKey::SouthPolar { x: 0, y: 0 }, DirtyRect::FULL),
         ]));
         assert!(cache.get(&key(0, 10)).is_none());
         assert!(cache.get(&key(1, 10)).is_some());

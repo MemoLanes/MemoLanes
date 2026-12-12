@@ -11,9 +11,9 @@ pub(super) struct TileStorage {
 
 impl TileStorage {
     pub(super) fn with_capacity(capacity: usize) -> Self {
-        // A tile has a large inline block table, so bound eager preallocation.
+        // Bound preallocation from untrusted tile counts.
         Self {
-            tiles: HashMap::with_capacity(capacity.min(4)),
+            tiles: HashMap::with_capacity(capacity.min(1024)),
         }
     }
     pub(super) fn keys(&self) -> impl Iterator<Item = &TileKey> {
@@ -37,9 +37,6 @@ impl TileStorage {
     pub(super) fn get_tile(&mut self, key: &TileKey) -> Option<&Tile> {
         self.tiles.get(key)
     }
-    pub(super) fn get_tile_mut(&mut self, key: &TileKey) -> Option<&mut Tile> {
-        self.tiles.get_mut(key)
-    }
     pub(super) fn get_tile_summary(&mut self, key: &TileKey) -> Option<TileSummary<'_>> {
         self.tiles.get(key).map(TileSummary)
     }
@@ -50,6 +47,7 @@ impl TileStorage {
     where
         F: FnOnce(&mut Tile) -> (R, bool),
     {
+        assert!(key.is_in_bounds(), "out-of-bounds bitmap tile: {key:?}");
         let (tile, inserted) = match self.tiles.entry(*key) {
             Entry::Occupied(entry) => (entry.into_mut(), false),
             Entry::Vacant(entry) => (entry.insert(Tile::new()), true),

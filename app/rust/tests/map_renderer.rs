@@ -163,17 +163,14 @@ fn scoped_edits_invalidate_cached_tiles_and_area_across_mutation_paths() {
                 .insert_tile_bytes(first, tile_with(&[16]).serialize())
                 .unwrap(),
             1 => editor.merge_with_partial_clone(&partial_merge),
-            2 => {
-                let (_, block) = editor
-                    .get_tile_mut(&first)
-                    .unwrap()
-                    .iter_mut()
-                    .next()
-                    .unwrap();
-                block.set_point(16, 0, false);
-                block.set_point(48, 0, true);
-            }
-            3 => *editor.get_tile_mut_or_insert_empty(&third) = tile_with(&[0]),
+            2 => editor
+                .modify_tile(&first, |tile| {
+                    let (_, block) = tile.iter_mut().next().unwrap();
+                    block.set_point(16, 0, false);
+                    block.set_point(48, 0, true);
+                })
+                .unwrap(),
+            3 => editor.modify_tile_or_insert_empty(&third, |tile| *tile = tile_with(&[0])),
             4 => editor.intersection(&keep),
             5 => editor.difference(&keep),
             _ => unreachable!(),
@@ -351,6 +348,50 @@ fn wrapped_world_requests_preserve_coordinates_and_see_source_updates() {
         let mut normalized = response;
         normalized[4..8].copy_from_slice(&(x as i32).to_le_bytes());
         assert_eq!(normalized, reference);
+    }
+}
+
+#[test]
+fn fine_tile_cache_tracks_wide_brush_footprints_at_the_dateline_and_poles() {
+    use bitmap_geometry::{polar_pixel_to_lng_lat, BitmapPlane, POLAR_DISK_RADIUS};
+    use journey_kernel::tile_range::parse_tile_range_header;
+    use memolanes_core::utils::tile_y_to_lat;
+
+    let check = |plane, x, y, (lng0, lat0), (lng1, lat1)| {
+        let query = |renderer: &mut MapRenderer| {
+            renderer
+                .get_plane_tile_range_response(plane, x, y, 16, 2, 2, 6)
+                .unwrap()
+        };
+        let mut renderer = MapRenderer::new(JourneyBitmap::new());
+        // Prime four cached misses. Some children are touched only by the
+        // brush edge and would stay empty if we tracked just its centreline.
+        let before = query(&mut renderer);
+        assert_eq!(parse_tile_range_header(&before).unwrap().present_count, 0);
+        renderer.update(|editor| editor.add_line(lng0, lat0, lng1, lat1));
+
+        let mut fresh = MapRenderer::new(renderer.peek_latest_bitmap().clone());
+        let expected = query(&mut fresh);
+        assert_eq!(parse_tile_range_header(&expected).unwrap().present_count, 4);
+        assert_eq!(query(&mut renderer), expected, "{plane:?}");
+    };
+
+    // Wrap from the last world column into the first at a child row boundary.
+    let lat = tile_y_to_lat(8193, 16);
+    check(
+        BitmapPlane::Mercator,
+        -1,
+        8192,
+        (179.9995, lat),
+        (-179.9995, lat),
+    );
+
+    // At z16 each polar child spans 16 native cells. Stamp one cell past
+    // both child boundaries, within a single source tile next to the pole.
+    let offset = POLAR_DISK_RADIUS as f64 + 17.0;
+    for plane in [BitmapPlane::NorthPolar, BitmapPlane::SouthPolar] {
+        let point = polar_pixel_to_lng_lat(plane, offset, offset);
+        check(plane, 32768, 32768, point, point);
     }
 }
 

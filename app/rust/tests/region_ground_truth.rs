@@ -159,7 +159,8 @@ fn patch_journey(tile: TileKey, block: BlockKey) -> JourneyBitmap {
             b.set_point(x, y, true);
         }
     }
-    bm.edit().get_tile_mut_or_insert_empty(&tile).set(&block, b);
+    bm.edit()
+        .modify_tile_or_insert_empty(&tile, |tile| tile.set(&block, b));
     bm
 }
 
