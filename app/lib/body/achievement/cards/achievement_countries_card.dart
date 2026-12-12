@@ -50,8 +50,6 @@ class AchievementCountriesCard extends StatelessWidget {
 
     final countries = store.countries;
     return OptionCard.builder(
-      embedded: true,
-      useSafeArea: false,
       contentBuilder: (context, constraints) {
         return [
           Padding(
@@ -59,7 +57,7 @@ class AchievementCountriesCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AchievementCountriesHeader(
+                _CountriesHeader(
                   count: countries.length,
                   hasCountries: countries.isNotEmpty,
                   onOpenExplorer: onOpenExplorer,
@@ -89,8 +87,6 @@ class _CountriesErrorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard(
-      embedded: true,
-      useSafeArea: false,
       children: [
         Padding(
           padding: achievementCardPadding,
@@ -117,9 +113,8 @@ class _CountriesErrorCard extends StatelessWidget {
   }
 }
 
-class AchievementCountriesHeader extends StatelessWidget {
-  const AchievementCountriesHeader({
-    super.key,
+class _CountriesHeader extends StatelessWidget {
+  const _CountriesHeader({
     required this.count,
     required this.hasCountries,
     required this.onOpenExplorer,
@@ -325,8 +320,6 @@ class _CountriesSkeletonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard.builder(
-      embedded: true,
-      useSafeArea: false,
       contentBuilder: (context, constraints) {
         return [
           Padding(

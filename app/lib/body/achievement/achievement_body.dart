@@ -12,10 +12,13 @@ import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/body/map/overlay/map_picker_card.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
+import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
+import 'package:memolanes/common/component/page_content_layout.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/constants/app_typography.dart';
+import 'package:memolanes/constants/style_constants.dart';
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:provider/provider.dart';
@@ -36,6 +39,7 @@ class AchievementBody extends StatefulWidget {
 
 class _AchievementBodyState extends State<AchievementBody> {
   final _scrollPositions = PageStorageBucket();
+  final _overviewScroll = ScrollController();
   double _drag = 0;
   GpsManager? _gpsManager;
   StreamSubscription<void>? _journeyFinalizedSub;
@@ -65,6 +69,7 @@ class _AchievementBodyState extends State<AchievementBody> {
 
   @override
   void dispose() {
+    _overviewScroll.dispose();
     _journeyFinalizedSub?.cancel();
     super.dispose();
   }
@@ -82,38 +87,36 @@ class _AchievementBodyState extends State<AchievementBody> {
     final layout = AppLayoutScope.of(context);
     final collapsed = controller.collapsed;
     final frame = layout.achievementPanelBounds(collapsed);
-    final title =
-        controller.selectedEntity?.displayName(
-          controller.worldviewManager.currentWorldview.id,
-        ) ??
-        context.tr(
-          controller.showingRegions
-              ? 'achievement.region_list.country_title'
-              : 'achievement.title',
-        );
     return Stack(
       children: [
         if (widget.attribution case final button?)
           AnimatedPositioned(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            right: layout.size.width - frame.right,
+            right: layout.size.width - layout.pickerBounds.right,
             bottom: layout.size.height - frame.top + 6,
             child: PointerInterceptor(child: button),
           ),
         MapOverlayPanel.picker(
-          child: PointerInterceptor(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: layout.achievementPanelBounds(false).height,
-              ),
-              child: MapPickerCard(
-                title: title,
-                icon: controller.showingRegions
-                    ? Icons.public_rounded
-                    : Icons.emoji_events_outlined,
-                headerBuilder: _header,
-                child: _collapsibleContent(context),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            child: AnimatedSize(
+              alignment: Alignment.bottomCenter,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: PointerInterceptor(
+                child: SizedBox.fromSize(
+                  size: frame.size,
+                  child: collapsed
+                      ? _expandButton(context)
+                      : PageStorage(
+                          bucket: _scrollPositions,
+                          child: controller.showingRegions
+                              ? _regions(context)
+                              : _overview(context),
+                        ),
+                ),
               ),
             ),
           ),
@@ -122,37 +125,7 @@ class _AchievementBodyState extends State<AchievementBody> {
     );
   }
 
-  Widget _collapsibleContent(BuildContext context) {
-    final controller = widget.controller;
-    final collapsed = controller.collapsed;
-    // Keep list position and pending interactions independent of the animation.
-    return ClipRect(
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(end: collapsed ? 0 : 1),
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        builder: (context, factor, child) => Align(
-          heightFactor: factor,
-          alignment: Alignment.topCenter,
-          child: child,
-        ),
-        child: ExcludeSemantics(
-          excluding: collapsed,
-          child: IgnorePointer(
-            ignoring: collapsed,
-            child: PageStorage(
-              bucket: _scrollPositions,
-              child: controller.showingRegions
-                  ? AchievementRegionList(controller: controller)
-                  : _overview(context),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _header(Widget heading) {
+  Widget _toggleGesture(Widget child) {
     final controller = widget.controller;
     final collapsed = controller.collapsed;
     return GestureDetector(
@@ -168,29 +141,66 @@ class _AchievementBodyState extends State<AchievementBody> {
           controller.toggleCollapsed();
         }
       },
-      child: SizedBox(
-        height: achievementHeaderHeight - 1,
+      child: child,
+    );
+  }
+
+  Widget _expandButton(BuildContext context) {
+    final color = context.appColors.deepGreen;
+    return _toggleGesture(
+      Semantics(
+        key: const ValueKey('achievement-panel-toggle'),
+        button: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: AppDialogSurface(
+            style: AppDialogSurfaceStyle.glass,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.keyboard_arrow_up_rounded,
+                      size: 18,
+                      color: color,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      context.tr('achievement.expand'),
+                      style: AppTypography.itemTitle.copyWith(color: color),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(Widget heading) {
+    final controller = widget.controller;
+    return _toggleGesture(
+      ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 55),
         child: Row(
           children: [
-            if (controller.showingRegions && !collapsed)
+            if (controller.showingRegions)
               BackButton(
                 color: context.appColors.deepGreen,
                 onPressed: controller.requestBack,
               )
             else
-              const SizedBox(width: 18),
+              const SizedBox(width: 8),
             Expanded(child: heading),
             IconButton(
               key: const ValueKey('achievement-panel-toggle'),
-              tooltip: context.tr(
-                collapsed ? 'achievement.expand' : 'achievement.collapse',
-              ),
+              tooltip: context.tr('achievement.collapse'),
               onPressed: controller.toggleCollapsed,
-              icon: Icon(
-                collapsed
-                    ? Icons.keyboard_arrow_up_rounded
-                    : Icons.keyboard_arrow_down_rounded,
-              ),
+              icon: const Icon(Icons.keyboard_arrow_down_rounded),
               color: context.appColors.deepGreen,
             ),
             const SizedBox(width: 6),
@@ -200,26 +210,98 @@ class _AchievementBodyState extends State<AchievementBody> {
     );
   }
 
+  Widget _regions(BuildContext context) {
+    final controller = widget.controller;
+    return MapPickerCard(
+      title:
+          controller.selectedEntity?.displayName(
+            controller.worldviewManager.currentWorldview.id,
+          ) ??
+          context.tr('achievement.region_list.country_title'),
+      icon: Icons.public_rounded,
+      headerBuilder: _header,
+      child: AchievementRegionList(controller: controller),
+    );
+  }
+
+  Widget _overviewScrollbar(Widget child) {
+    final color = context.appColors.deepGreen;
+    // PageContentLayout inherits this controller for its vertical scroll view.
+    return PrimaryScrollController(
+      controller: _overviewScroll,
+      automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: RawScrollbar(
+          scrollbarOrientation: ScrollbarOrientation.right,
+          thumbVisibility: true,
+          trackVisibility: true,
+          interactive: true,
+          thumbColor: color.withValues(alpha: .86),
+          trackColor: color.withValues(alpha: .16),
+          thickness: 5,
+          radius: const Radius.circular(4),
+          trackRadius: const Radius.circular(4),
+          padding: const EdgeInsets.only(top: 2, right: 6, bottom: 18),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   Widget _overview(BuildContext context) {
-    final ongoing = context.select(
+    final hasOngoingJourney = context.select(
       (GpsManager gps) => gps.recordingStatus != GpsRecordingStatus.none,
     );
-    return ListView(
-      key: const PageStorageKey('achievement-overview'),
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-      children: [
-        AchievementCountriesCard(
-          worldviewId: widget.controller.worldviewManager.currentWorldview.id,
-          onOpenExplorer: widget.controller.showCountryRanking,
-          onOpenCountry: widget.controller.select,
-        ),
-        if (ongoing) const _OngoingJourneyBanner(),
-        const Divider(height: 1),
-        const _AchievementStatsCards(),
-        const Divider(height: 1),
-        const AchievementComingSoonCard(),
-      ],
+    return AppDialogSurface(
+      child: Column(
+        children: [
+          _header(
+            Padding(
+              padding: const EdgeInsets.only(
+                top: 24,
+                bottom: StyleConstants.pageTitleCardSpacing,
+              ),
+              child: Text(
+                context.tr('achievement.title'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.left,
+                style: AppTypography.pageTitle.copyWith(
+                  color: context.appColors.inkColor,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _overviewScrollbar(
+              PageContentLayout(
+                key: const PageStorageKey('achievement-overview'),
+                topPadding: 0,
+                bottomPadding: 16,
+                framePadding: const EdgeInsets.only(left: 8, right: 16),
+                consumeChildMargins: true,
+                children: [
+                  if (hasOngoingJourney) ...[
+                    const _OngoingJourneyBanner(),
+                    const SizedBox(height: 14),
+                  ],
+                  const _AchievementStatsCards(),
+                  const SizedBox(height: 14),
+                  AchievementCountriesCard(
+                    worldviewId:
+                        widget.controller.worldviewManager.currentWorldview.id,
+                    onOpenExplorer: widget.controller.showCountryRanking,
+                    onOpenCountry: widget.controller.select,
+                  ),
+                  const SizedBox(height: 14),
+                  const AchievementComingSoonCard(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -252,8 +334,6 @@ class _AchievementStatsErrorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard(
-      embedded: true,
-      useSafeArea: false,
       children: [
         Padding(
           padding: achievementCardPadding,
@@ -286,8 +366,6 @@ class _SourceSkeletonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard.builder(
-      embedded: true,
-      useSafeArea: false,
       contentBuilder: (context, constraints) {
         final compact = constraints.maxWidth < 470;
         return [

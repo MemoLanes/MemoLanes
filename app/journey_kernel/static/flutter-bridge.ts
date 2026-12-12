@@ -249,6 +249,26 @@ export class FlutterBridge {
     });
   }
 
+  private fitBounds(
+    bounds: MapBounds,
+    padding: MapPadding,
+    options: maplibregl.FitBoundsOptions = {},
+  ): void {
+    this.mapController.fitBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ],
+      {
+        padding,
+        maxZoom: MAX_MAP_ZOOM,
+        duration: 900,
+        essential: true,
+        ...options,
+      },
+    );
+  }
+
   private setupAchievementRegions(documentId: number): void {
     let setRegion:
       ReturnType<typeof createAchievementRegionOverlay> | undefined;
@@ -268,7 +288,7 @@ export class FlutterBridge {
       drawnFeature = selection.featureGeoJson;
     };
     const fit = () => {
-      if (!selection?.bounds) return;
+      if (!selection) return;
       const { bounds, padding } = selection;
       const canvas = this.map.getCanvas();
       // Flutter can report its new padding before the native WebView resizes.
@@ -276,7 +296,16 @@ export class FlutterBridge {
         canvas.clientWidth <= padding.left + padding.right ||
         canvas.clientHeight <= padding.top + padding.bottom;
       if (waitingForSize) return;
-      window.flyToBounds!(bounds, padding);
+      if (!bounds) {
+        // A reloaded document already has the user's center and zoom.
+        this.mapController.setTemporaryBoundsPadding(padding);
+        reveal();
+        return;
+      }
+      // Center the globe in the visible viewport. A large relative offset can
+      // push the target past the horizon. Ease directly between country scales
+      // instead of zooming out to show the whole flight path.
+      this.fitBounds(bounds, padding, { absolutePadding: true, linear: true });
       if (this.map.isMoving()) this.map.once("moveend", reveal);
       else reveal();
     };
@@ -315,15 +344,14 @@ export class FlutterBridge {
       this.map.off("moveend", reveal);
       waitingForSize = false;
       this.locationFollowController.cancel();
-      this.mapController.cancelCamera();
+      this.mapController.cancelCamera({ keepPadding: featureGeoJson !== null });
       // Refitting the same region as the card collapses keeps its mask live.
       if (drawnFeature !== null && drawnFeature !== featureGeoJson) {
         setRegion?.(null);
         drawnFeature = null;
       }
       selection = featureGeoJson === null ? undefined : command;
-      if (selection?.bounds) fit();
-      else if (selection) reveal(); // Restore the drawing after a document reload.
+      if (selection) fit();
       return { document, generation };
     };
   }
@@ -399,17 +427,7 @@ export class FlutterBridge {
     window.captureMapScreenshot = () => this.mapController.captureScreenshot();
 
     // Focus a journey within the visible area above its Flutter detail card.
-    window.flyToBounds = (bounds, padding) => {
-      // MapLibre's initial-bounds path calls fitBounds with the same padding
-      // and zoom cap. fitBounds calculates the camera, then calls flyTo.
-      this.mapController.fitBounds(
-        [
-          [bounds.west, bounds.south],
-          [bounds.east, bounds.north],
-        ],
-        { padding, maxZoom: MAX_MAP_ZOOM, duration: 900, essential: true },
-      );
-    };
+    window.flyToBounds = (bounds, padding) => this.fitBounds(bounds, padding);
 
     // Return from journey details to the camera saved before opening them.
     window.flyToView = (view) => {

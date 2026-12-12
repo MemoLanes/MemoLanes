@@ -9,6 +9,7 @@ import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
+import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
@@ -39,6 +40,10 @@ class _Stats extends AchievementStatsStore {
   final bool empty;
 
   @override
+  AchievementAreaStats get stats =>
+      const AchievementAreaStats(totalKm2: 3, groundKm2: 2, flightKm2: 1);
+
+  @override
   List<AchievementCountryStats> get countries => [
     if (!empty)
       AchievementCountryStats(
@@ -61,6 +66,7 @@ class _Gps extends NoLocationGps {
 Future<AchievementRegionExplorerController> _pumpPanel(
   WidgetTester tester, {
   Size size = const Size(390, 780),
+  Locale locale = const Locale('en', 'US'),
   VoidCallback? onMapTap,
   bool empty = false,
 }) async {
@@ -101,13 +107,12 @@ Future<AchievementRegionExplorerController> _pumpPanel(
       ),
     ),
   );
-  const locale = Locale('en', 'US');
   const loader = AppTranslationLoader();
   await tester.runAsync(() async {
     await loader.load('assets/translations', locale);
     await tester.pumpWidget(
       EasyLocalization(
-        supportedLocales: const [locale],
+        supportedLocales: [locale],
         startLocale: locale,
         path: 'assets/translations',
         assetLoader: loader,
@@ -115,7 +120,10 @@ Future<AchievementRegionExplorerController> _pumpPanel(
         child: Builder(
           builder: (context) => MaterialApp(
             theme: AppTheme.light,
-            localizationsDelegates: context.localizationDelegates,
+            localizationsDelegates: [
+              ...GlobalMaterialLocalizations.delegates,
+              ...context.localizationDelegates,
+            ],
             supportedLocales: context.supportedLocales,
             locale: context.locale,
             home: shell,
@@ -155,9 +163,15 @@ void main() {
     await tester.drag(header, const Offset(0, 120));
     await tester.pumpAndSettle();
     expect(controller.collapsed, isTrue);
+    expect(find.text('Expand all'), findsOneWidget);
+    expect(find.text('Achievements'), findsNothing);
+    expect(tester.getSize(header).width, lessThanOrEqualTo(120));
+    expect(tester.getSize(header).height, lessThanOrEqualTo(44));
+    expect(tester.getCenter(header).dx, expandedCenter.dx);
     expect(tester.getCenter(header).dy, greaterThan(expandedCenter.dy));
     await tester.tapAt(expandedCenter);
-    expect(mapTaps, 1);
+    await tester.tapAt(tester.getCenter(header) + const Offset(90, 0));
+    expect(mapTaps, 2);
     await tester.drag(header, const Offset(0, -120));
     await tester.pumpAndSettle();
     expect(controller.collapsed, isFalse);
@@ -165,10 +179,83 @@ void main() {
     expect(controller.cameraRevision, 0);
   });
 
+  testWidgets('overview keeps the main cards in order and restores scrolling', (
+    tester,
+  ) async {
+    await _pumpPanel(tester, locale: const Locale('zh', 'CN'));
+    expect(find.text('成就'), findsOneWidget);
+    final cards = find.byType(OptionCard);
+    expect(cards, findsNWidgets(3));
+    for (final card in tester.widgetList<OptionCard>(cards)) {
+      expect(card.embedded, isFalse);
+    }
+    final titles = ['探索面积', '国家与地区', '更多统计与成就敬请期待'];
+    for (var i = 0; i < titles.length; i++) {
+      expect(
+        find.descendant(of: cards.at(i), matching: find.text(titles[i])),
+        findsOneWidget,
+      );
+      if (i > 0) {
+        expect(
+          tester.getTopLeft(cards.at(i)).dy -
+              tester.getBottomLeft(cards.at(i - 1)).dy,
+          closeTo(14, 0.01),
+        );
+      }
+    }
+    final flag = find.text('加拿大');
+    await tester.ensureVisible(flag);
+    await tester.pumpAndSettle();
+    final position = tester.getCenter(flag);
+    await tester.tap(find.byKey(_toggle));
+    await tester.pumpAndSettle();
+    expect(find.text('成就'), findsNothing);
+    await tester.tap(find.text('展开全部'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(flag), position);
+  });
+
+  testWidgets('the right scrollbar scrolls the overview below its header', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(tester);
+    final bar = find.byType(RawScrollbar);
+    final scrollbar = tester.widget<RawScrollbar>(bar);
+    expect(scrollbar.scrollbarOrientation, ScrollbarOrientation.right);
+    expect(scrollbar.thumbVisibility, isTrue);
+    expect(scrollbar.trackVisibility, isTrue);
+    final direction = Directionality.of(tester.element(bar));
+    final inset = scrollbar.padding!.resolve(direction).right;
+    final thickness = scrollbar.thickness!;
+    expect(inset, greaterThanOrEqualTo(6));
+    final trackLeft = tester.getTopRight(bar).dx - inset - thickness;
+    final contentRight = tester.getTopRight(find.byType(OptionCard).first).dx;
+    expect(trackLeft - contentRight, greaterThanOrEqualTo(5));
+    final header = find.byKey(_header);
+    final headerPosition = tester.getCenter(header);
+    final area = find.text('Explored Area');
+    final initialTop = tester.getTopLeft(area).dy;
+
+    // Drag the thumb down. A content drag in this direction would stay at zero.
+    await tester.dragFrom(
+      tester.getTopRight(bar) + Offset(-inset - thickness / 2, 36),
+      const Offset(0, 90),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(area).dy, lessThan(initialTop));
+    expect(tester.getCenter(header), headerPosition);
+    expect(controller.cameraRevision, 0);
+    await tester.tap(find.byKey(_toggle));
+    await tester.pumpAndSettle();
+    expect(bar, findsNothing);
+  });
+
   testWidgets('only tapping a region changes the highlighted boundary', (
     tester,
   ) async {
     final controller = await _pumpPanel(tester);
+    await tester.ensureVisible(find.text('View all'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('View all'));
     await tester.pumpAndSettle();
     expect(controller.outline, isNull);
@@ -198,6 +285,10 @@ void main() {
       await tester.tap(find.byKey(_toggle));
       await tester.pumpAndSettle();
       expect(controller.collapsed, collapsed);
+      if (collapsed) {
+        expect(find.text('Expand all'), findsOneWidget);
+        expect(find.text('Ontario'), findsNothing);
+      }
       expect(controller.outline, same(province));
       expect(controller.cameraRevision, greaterThan(revision));
       final padding = collapsed ? collapsedPadding : expandedPadding;

@@ -8,6 +8,7 @@ import { checkMapAttribution } from "./map-attribution";
 import {
   checkAchievementRevealPixels,
   checkAchievementRegionCommands,
+  checkAchievementGlobeTransition,
   checkPolarAchievementRegion,
 } from "./achievement-region-overlay";
 async function main() {
@@ -19,6 +20,7 @@ async function main() {
     if (!condition) throw new Error(message);
   };
   const tests = [
+    await checkAchievementGlobeTransition(check),
     ...(await checkPolarNavigation(check)),
     ...(await checkPolarCanvas(check)),
     ...(await checkPolarDisplay(check)),

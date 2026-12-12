@@ -116,6 +116,7 @@ class _Fixture {
 
   Future<void> show({
     int? revision,
+    bool loading = false,
     double bottom = 300,
     VoidCallback? recordTap,
     ValueChanged<MapCoordinate>? coordinateTap,
@@ -129,6 +130,7 @@ class _Fixture {
             mapRendererProxy: renderer,
             cameraRevision: revision,
             achievementRegionGeoJson: revision == null ? null : _feature,
+            achievementRegionLoading: loading,
             flyToBounds: revision == null ? journey : _bounds,
             boundsPadding: EdgeInsets.only(bottom: bottom),
             onMapTap: recordTap,
@@ -207,6 +209,25 @@ void main() {
       map.controller.scripts.any((s) => s.contains('flyToBounds')),
       isFalse,
     );
+  });
+
+  testWidgets('loading a replacement keeps the previous map viewport', (
+    tester,
+  ) async {
+    final map = _Fixture(tester);
+    final commands = map.controller.commands;
+    await map.show(revision: 1);
+    await map.connect();
+    await map.show(loading: true);
+    expect(commands, hasLength(1));
+    await map.show(revision: 2);
+    expect(commands.map((command) => command['revision']), [1, 2]);
+
+    // A missing boundary or leaving the tab must still clear the old mask.
+    await map.show(loading: true);
+    await map.show();
+    expect(commands, hasLength(3));
+    expect(commands.last['featureGeoJson'], isNull);
   });
 
   testWidgets(

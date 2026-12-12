@@ -11,8 +11,6 @@ class AchievementComingSoonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OptionCard(
-      embedded: true,
-      useSafeArea: false,
       children: [
         Padding(
           padding: achievementCardPadding,

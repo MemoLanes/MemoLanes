@@ -1,4 +1,4 @@
-import { Map as MapLibreMap } from "maplibre-gl";
+import { LngLat, Map as MapLibreMap } from "maplibre-gl";
 import { CanvasMeshLayer } from "../../static/layers/canvas-mesh-layer";
 import { JOURNEY_LAYER_ID } from "../../static/layers/journey-layer-interface";
 import { createAchievementRegionOverlay } from "../../static/achievement-region-overlay";
@@ -368,8 +368,10 @@ export async function checkAchievementRegionCommands(check) {
     const cleared = window.getCurrentMapView();
     request(6, 3, -60, 21, false);
     check(
-      !!highlight(map) && window.getCurrentMapView() === cleared,
-      "a recovered document can restore just the drawing",
+      !!highlight(map) &&
+        map.getPadding().bottom === 72 &&
+        window.getCurrentMapView() === cleared,
+      "a recovered document restores the drawing and padding without refitting",
     );
     request(7, 3, null);
     container.style.height = "80px";
@@ -415,6 +417,134 @@ export async function checkAchievementRegionCommands(check) {
   } finally {
     dispose();
     window.onMapTap = previousTap;
+    window.EXTERNAL_PARAMS = previous;
+  }
+}
+
+export async function checkAchievementGlobeTransition(check) {
+  const previous = window.EXTERNAL_PARAMS;
+  const { controller, map, container, dispose } = createMapControllerFixture({
+    projection: "globe",
+    custom_basemap: true,
+    map_style: {
+      version: 8,
+      sources: {},
+      layers: [{ id: "base", type: "background" }],
+    },
+  });
+  try {
+    window.EXTERNAL_PARAMS = {
+      cgi_endpoint: ".",
+      achievement_map_document: 33,
+    };
+    container.style.width = "390px";
+    container.style.height = "780px";
+    map.resize();
+    await controller.initialize();
+    new FlutterBridge(controller).initialize();
+    await waitForIdle(map);
+
+    // A 28px status inset and 90px navigation area leave 146px of clear
+    // map above the expanded card on a 390 x 780 phone.
+    const open = { top: 44, right: 28, bottom: 590, left: 28 };
+    const closed = { ...open, bottom: 182 };
+    // CHN display bounds, including the islands east of the antimeridian.
+    const uk = [-13.69, 49.91, 1.77, 60.85];
+    const china = [73.6, 9.68, 134.77, 53.57];
+    const nz = [165.89, -52.6, 188.81, -8.54];
+    // The globe's visible size at a fixed Mercator zoom varies by latitude.
+    const globeZoom = () =>
+      map.getZoom() -
+      Math.log2(
+        Math.cos(
+          (Math.min(85.051129, Math.abs(map.getCenter().lat)) * Math.PI) / 180,
+        ),
+      );
+    let generation = 0;
+    async function select(box, padding) {
+      const [west, south, east, north] = box;
+      const samples = [globeZoom()];
+      const minBottom = Math.min(map.getPadding().bottom, padding.bottom);
+      let lowestBottom = minBottom;
+      const onMove = () => {
+        samples.push(globeZoom());
+        lowestBottom = Math.min(lowestBottom, map.getPadding().bottom);
+      };
+      map.on("move", onMove);
+      generation++;
+      window.applyAchievementRegionCommand({
+        document: 33,
+        generation,
+        revision: generation,
+        featureGeoJson: JSON.stringify(feature(west, ...box)),
+        bounds: { west, south, east, north },
+        padding,
+      });
+      await waitForIdle(map);
+      map.off("move", onMove);
+      const floor = Math.min(samples[0], globeZoom());
+      check(
+        lowestBottom >= minBottom - 1,
+        `Region ${box} briefly reset the viewport padding to ${lowestBottom}px`,
+      );
+      check(
+        samples.length > 2 && Math.min(...samples) >= floor - 0.05,
+        `Region ${box} zoomed out to ${Math.min(...samples)} between ${samples[0]} and ${globeZoom()}`,
+      );
+      check(!!highlight(map), `Region ${box} was not revealed after fitting`);
+
+      // On a globe, parallels and meridians curve between the corners.
+      const edge = [];
+      for (let i = 0; i <= 8; i++) {
+        const lng = west + ((east - west) * i) / 8;
+        const lat = south + ((north - south) * i) / 8;
+        edge.push([lng, south], [lng, north], [west, lat], [east, lat]);
+      }
+      const points = edge.map((point) => map.project(point));
+      check(
+        points.every(
+          ({ x, y }, i) =>
+            x >= padding.left - 2 &&
+            x <= 390 - padding.right + 2 &&
+            y >= padding.top - 2 &&
+            y <= 780 - padding.bottom + 2 &&
+            map.unproject(points[i]).distanceTo(LngLat.convert(edge[i])) < 1000,
+        ),
+        `Region ${box} is clipped by the horizon or the card`,
+      );
+      const ys = points.map((p) => p.y);
+      const height = Math.max(...ys) - Math.min(...ys);
+      check(
+        height >= (780 - padding.top - padding.bottom) * 0.7,
+        `Region ${box} only occupies ${height}px above the card`,
+      );
+      return height;
+    }
+    await select(uk, open);
+    await select(china, open);
+    const initialHeight = await select(nz, open);
+    const largerHeight = await select(nz, closed);
+    check(
+      largerHeight > initialHeight * 2,
+      "collapsing the card enlarges New Zealand",
+    );
+    window.applyAchievementRegionCommand({
+      document: 33,
+      generation: ++generation,
+      revision: 0,
+      featureGeoJson: null,
+      bounds: null,
+      padding: open,
+    });
+    await waitForIdle(map);
+    check(
+      !highlight(map) &&
+        Object.values(map.getPadding()).every((value) => value === 0),
+      "clearing the region restores normal navigation",
+    );
+    return "Achievement globe transitions preserve apparent scale and card clearance";
+  } finally {
+    dispose();
     window.EXTERNAL_PARAMS = previous;
   }
 }

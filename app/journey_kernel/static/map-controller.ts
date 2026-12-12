@@ -96,7 +96,7 @@ export class MapController {
   private pollIntervalId: ReturnType<typeof setInterval> | null = null;
   private polarGlobeLocked = false;
   private polarCameraTargetLatitude: number | null = null;
-  private polarBoundsPadding: PaddingOptions | null = null;
+  private originalBoundsPadding: PaddingOptions | null = null;
   private webGLContextLost = false;
   private webGLContextLossCount = 0;
   private webGLContextLostAt: number | null = null;
@@ -390,10 +390,10 @@ export class MapController {
     return this.map;
   }
 
-  cancelCamera(): void {
+  cancelCamera({ keepPadding = false } = {}): void {
     this.map.stop();
     this.polarCameraTargetLatitude = null;
-    this.restoreBoundsPadding();
+    if (!keepPadding) this.restoreBoundsPadding();
   }
 
   captureScreenshot(): Promise<string> {
@@ -422,14 +422,20 @@ export class MapController {
   }
 
   fitBounds(bounds: LngLatBoundsLike, options?: FitBoundsOptions): MaplibreMap {
-    this.restoreBoundsPadding();
+    // Consecutive absolute fits must start at the current viewport, without
+    // snapping the globe back to the middle of the screen between selections.
+    if (options?.absolutePadding) {
+      this.originalBoundsPadding ??= this.map.getPadding();
+    } else {
+      this.restoreBoundsPadding();
+    }
     this.preparePolarCamera(
       maplibregl.LngLatBounds.convert(bounds).getCenter(),
     );
     if (this.params.projection === "globe") {
       const camera = getPolarBoundsCamera(this.map, bounds, options);
       if (camera) {
-        this.polarBoundsPadding = this.map.getPadding();
+        this.originalBoundsPadding ??= this.map.getPadding();
         const movement = { ...options, ...camera };
         return options?.linear
           ? this.map.easeTo(movement)
@@ -439,10 +445,15 @@ export class MapController {
     return this.map.fitBounds(bounds, options);
   }
 
+  setTemporaryBoundsPadding(padding: PaddingOptions): void {
+    this.originalBoundsPadding ??= this.map.getPadding();
+    this.map.setPadding(padding);
+  }
+
   private restoreBoundsPadding(): void {
-    if (!this.polarBoundsPadding) return;
-    const padding = this.polarBoundsPadding;
-    this.polarBoundsPadding = null;
+    if (!this.originalBoundsPadding) return;
+    const padding = this.originalBoundsPadding;
+    this.originalBoundsPadding = null;
     this.map.setPadding(padding);
   }
 

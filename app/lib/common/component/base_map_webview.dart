@@ -54,6 +54,7 @@ class BaseMapWebview extends StatefulWidget {
   /// should refocus the region after a user has panned or zoomed the map.
   final int? cameraRevision;
   final String? achievementRegionGeoJson;
+  final bool achievementRegionLoading;
   final TrackingMode trackingMode;
   final bool isEditor;
   final void Function()? onMapMoved;
@@ -75,6 +76,7 @@ class BaseMapWebview extends StatefulWidget {
     this.flyToView,
     this.cameraRevision,
     this.achievementRegionGeoJson,
+    this.achievementRegionLoading = false,
     this.trackingMode = TrackingMode.off,
     this.isEditor = false,
     this.onMapMoved,
@@ -231,8 +233,13 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       _mapTapLease++;
       unawaited(_syncMapTapListener());
     }
-    if (oldWidget.cameraRevision != widget.cameraRevision ||
-        oldWidget.achievementRegionGeoJson != widget.achievementRegionGeoJson) {
+    // An in-flight replacement is not a clear. Keep the current viewport
+    // until the next boundary is ready, even when loading takes several frames.
+    if (!widget.achievementRegionLoading &&
+        (oldWidget.achievementRegionLoading ||
+            oldWidget.cameraRevision != widget.cameraRevision ||
+            oldWidget.achievementRegionGeoJson !=
+                widget.achievementRegionGeoJson)) {
       _confirmedCameraRevision = null;
       unawaited(_syncAchievementRegion());
     }

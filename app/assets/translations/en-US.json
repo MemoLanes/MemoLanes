@@ -327,7 +327,7 @@
   "achievement": {
     "title": "Achievements",
     "collapse": "Collapse card",
-    "expand": "Expand card",
+    "expand": "Expand all",
     "area_units": {
       "square_meters": "m²",
       "square_kilometers": "km²",
