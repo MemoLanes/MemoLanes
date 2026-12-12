@@ -321,8 +321,8 @@
     "notification_permission_reason": "为了在程序退出时提醒您，我们将请求通知权限。",
     "notification_permission_denied": "您已拒绝获取通知权限，请在设置中打开。",
     "change_affect_next_time": "您的修改将在下一次记录中生效。",
-    "notification_title": "记录意外停止",
-    "notification_message": "记录意外停止，请重新启动应用。"
+    "notification_title": "录制可能中断",
+    "notification_message": "请打开迹忆，确认旅程是否仍在录制。"
   },
   "achievement": {
     "title": "成就",

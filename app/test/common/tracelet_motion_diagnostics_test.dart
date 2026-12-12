@@ -18,7 +18,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
     PackageInfo.setMockInitialValues(
       appName: 'MemoLanes',
       packageName: 'com.memolanes.test',
@@ -32,6 +32,14 @@ void main() {
   test(
     'preserves the motion timeline after capture stops and reopens',
     () async {
+      final previousPlatform = platform.TraceletPlatform.instance;
+      final sdk = _MotionPlatform();
+      platform.TraceletPlatform.instance = sdk;
+      addTearDown(() async {
+        tl.Tracelet.removeListeners();
+        await sdk.close();
+        platform.TraceletPlatform.instance = previousPlatform;
+      });
       final directory = await Directory.systemTemp.createTemp(
         'tracelet-motion-',
       );
@@ -236,6 +244,34 @@ void main() {
       expect(sdk.mutations, isEmpty);
       expect(permissionCalls, isEmpty);
     });
+
+    test(
+      'Android captures Dart diagnostics without iOS native snapshots',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        await diagnostics.attach();
+        await diagnostics.startCapture();
+        sdk.locations.add(_fix(1760000000000, true));
+        sdk.motion.add(_fix(1760000001000, false));
+        sdk.speedMotion.add(_stationaryTransition());
+        await _deliverEvents();
+        await diagnostics.stopCapture();
+
+        final text = await (await diagnostics.savedLogs()).single
+            .readAsString();
+        final rows = _rows(text);
+        final fix = rows.singleWhere((row) => row['type'] == 'location');
+        expect(fix['nativeMotion'], {'available': false});
+        expect(
+          rows.map((row) => row['type']),
+          containsAll(['motion_changed', 'speed_motion_changed']),
+        );
+        expect(nativeCalls, isEmpty);
+        expect(permissionCalls, isEmpty);
+        expect(sdk.mutations, isEmpty);
+        _expectNoCoordinates(text);
+      },
+    );
 
     test(
       'releases its subscriptions when the log directory cannot open',

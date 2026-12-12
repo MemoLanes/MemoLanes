@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:async/async.dart';
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
+import 'package:memolanes/common/service/location/recording_notification_text.dart';
 
 /// `PokeGeolocatorTask` is a hacky workaround.
 /// The behavior we observe is that the position stream from geolocator will
@@ -70,7 +70,7 @@ class GeoLocatorService extends ILocationService {
 
   @override
   Future<void> startLocationUpdates(bool enableBackground) async {
-    final settings = _buildLocationSettings(enableBackground);
+    final settings = await _buildLocationSettings(enableBackground);
 
     _positionStreamSub =
         Geolocator.getPositionStream(locationSettings: settings).listen(
@@ -169,32 +169,30 @@ class GeoLocatorService extends ILocationService {
     return _locationUpdateController.stream.listen(callback);
   }
 
-  LocationSettings? _buildLocationSettings(bool enableBackground) {
+  Future<LocationSettings?> _buildLocationSettings(
+    bool enableBackground,
+  ) async {
     const accuracy = LocationAccuracy.best;
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        var foregroundNotificationConfig = ForegroundNotificationConfig(
-          notificationChannelName: tr(
-            "location_service.android_foreground_notification_channel_name",
-          ),
-          notificationTitle: tr(
-            "location_service.android_foreground_notification_title",
-          ),
-          notificationText: tr(
-            "location_service.android_foreground_notification_text",
-          ),
-          setOngoing: true,
-          enableWakeLock: true,
-        );
+        final notification = enableBackground
+            ? await loadRecordingNotificationText()
+            : null;
         return AndroidSettings(
           accuracy: accuracy,
           distanceFilter: 0, // On Android, `0` means no distance filter.
           forceLocationManager: false,
           // 1 sec feels like a reasonable interval
           intervalDuration: const Duration(seconds: 1),
-          foregroundNotificationConfig: (enableBackground)
-              ? foregroundNotificationConfig
-              : null,
+          foregroundNotificationConfig: notification == null
+              ? null
+              : ForegroundNotificationConfig(
+                  notificationChannelName: notification.channelName,
+                  notificationTitle: notification.title,
+                  notificationText: notification.text,
+                  setOngoing: true,
+                  enableWakeLock: true,
+                ),
         );
       case TargetPlatform.iOS || TargetPlatform.macOS:
         return AppleSettings(

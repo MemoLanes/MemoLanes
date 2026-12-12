@@ -8,14 +8,12 @@ import 'package:memolanes/utils/nav_helper.dart';
 
 import 'render_diagnostics.dart';
 import 'tracelet_motion_debug_page.dart';
-import 'tracelet_motion_diagnostics.dart';
 
 class DebugSettingsPage extends StatelessWidget {
   const DebugSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final showMotion = TraceletMotionDiagnostics.isSupported;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('general.advanced_settings.debug.title'),
@@ -29,27 +27,23 @@ class DebugSettingsPage extends StatelessWidget {
                 label: context.tr(
                   'general.advanced_settings.render_diagnostics',
                 ),
-                position: showMotion
-                    ? LabelTilePosition.top
-                    : LabelTilePosition.single,
-                bottom: showMotion,
+                position: LabelTilePosition.top,
                 trailing: const LabelTileContent(showArrow: true),
                 onTap: () =>
                     navigatorPush(context, page: const RenderDiagnosticsPage()),
               ),
-              if (showMotion)
-                SettingsTile(
-                  label: context.tr(
-                    'general.advanced_settings.debug.motion.title',
-                  ),
-                  position: LabelTilePosition.bottom,
-                  bottom: false,
-                  trailing: const LabelTileContent(showArrow: true),
-                  onTap: () => navigatorPush(
-                    context,
-                    page: const TraceletMotionDebugPage(),
-                  ),
+              SettingsTile(
+                label: context.tr(
+                  'general.advanced_settings.debug.motion.title',
                 ),
+                position: LabelTilePosition.bottom,
+                bottom: false,
+                trailing: const LabelTileContent(showArrow: true),
+                onTap: () => navigatorPush(
+                  context,
+                  page: const TraceletMotionDebugPage(),
+                ),
+              ),
             ],
           ),
         ],
