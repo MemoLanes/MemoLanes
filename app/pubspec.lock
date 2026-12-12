@@ -1484,8 +1484,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/tracelet"
-      ref: "v3.8.10-memolanes-dd2e471c"
-      resolved-ref: d596c828be641c707aaba5b29966b7fac7b48057
+      ref: "v3.8.10-memolanes-fa4067e5"
+      resolved-ref: "17a3e5584900bc46237226ac06afd37c36050629"
       url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
@@ -1493,8 +1493,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/tracelet_android"
-      ref: d596c828be641c707aaba5b29966b7fac7b48057
-      resolved-ref: d596c828be641c707aaba5b29966b7fac7b48057
+      ref: "17a3e5584900bc46237226ac06afd37c36050629"
+      resolved-ref: "17a3e5584900bc46237226ac06afd37c36050629"
       url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
@@ -1502,8 +1502,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/tracelet_ios"
-      ref: d596c828be641c707aaba5b29966b7fac7b48057
-      resolved-ref: d596c828be641c707aaba5b29966b7fac7b48057
+      ref: "17a3e5584900bc46237226ac06afd37c36050629"
+      resolved-ref: "17a3e5584900bc46237226ac06afd37c36050629"
       url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
@@ -1511,8 +1511,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/tracelet_platform_interface"
-      ref: d596c828be641c707aaba5b29966b7fac7b48057
-      resolved-ref: d596c828be641c707aaba5b29966b7fac7b48057
+      ref: "17a3e5584900bc46237226ac06afd37c36050629"
+      resolved-ref: "17a3e5584900bc46237226ac06afd37c36050629"
       url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
@@ -1520,8 +1520,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/tracelet_web"
-      ref: d596c828be641c707aaba5b29966b7fac7b48057
-      resolved-ref: d596c828be641c707aaba5b29966b7fac7b48057
+      ref: "17a3e5584900bc46237226ac06afd37c36050629"
+      resolved-ref: "17a3e5584900bc46237226ac06afd37c36050629"
       url: "https://github.com/MemoLanes/Tracelet.git"
     source: git
     version: "3.8.10"
