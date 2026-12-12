@@ -559,9 +559,7 @@
     },
     "language": {
       "title": "语言",
-      "system": "跟随系统",
-      "chinese": "简体中文",
-      "english": "English"
+      "system": "跟随系统"
     },
     "data_attribution": "地图边界数据 © OpenStreetMap 贡献者（经 Overture Maps，ODbL 许可）。"
   },

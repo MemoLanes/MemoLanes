@@ -559,9 +559,7 @@
     },
     "language": {
       "title": "Language",
-      "system": "Follow system",
-      "chinese": "简体中文",
-      "english": "English"
+      "system": "Follow system"
     },
     "data_attribution": "Map boundary data © OpenStreetMap contributors, via Overture Maps (ODbL)."
   },
