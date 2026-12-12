@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/common/component/app_dialog_transition.dart';
 import 'package:memolanes/common/component/rec_indicator.dart';
 import 'package:memolanes/common/layout_geometry.dart' as geometry_helpers;
 import 'package:memolanes/body/onboarding/onboarding_controller.dart';
@@ -28,6 +29,13 @@ class OnboardingOverlay extends StatefulWidget {
 }
 
 class _OnboardingOverlayState extends State<OnboardingOverlay> {
+  // Delay the card until the outgoing permission dialog has faded.
+  late final _cardAnimation = CurvedAnimation(
+    parent: ModalRoute.of(context)!.animation!,
+    curve: const Interval(0.55, 1),
+    reverseCurve: Curves.linear,
+  );
+
   OnboardingController get controller => widget.controller;
 
   @override
@@ -37,6 +45,12 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
+  }
+
+  @override
+  void dispose() {
+    _cardAnimation.dispose();
+    super.dispose();
   }
 
   @override
@@ -88,43 +102,44 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
             skipRegion: layout.regionFor(layout.safeBounds.topLeft),
           );
 
-          return BlockSemantics(
-            child: PointerInterceptor(
-              child: Listener(
-                behavior: HitTestBehavior.opaque,
-                child: CustomPaint(
-                  painter: _SpotlightPainter(placement),
-                  child: CustomMultiChildLayout(
-                    delegate: _CoachLayout(
-                      placement,
-                      allowCompactPlacement:
-                          controller.step == OnboardingStep.journeys,
-                    ),
-                    children: [
-                      LayoutId(
-                        id: 'skip',
-                        child: AppButton(
-                          key: const ValueKey('onboarding-skip'),
-                          label: context.tr('onboarding.skip'),
-                          variant: AppButtonVariant.secondary,
-                          borderRadius: 24,
-                          fontSize: 13,
-                          labelMaxLines: 2,
-                          onPressed: controller.finish,
-                        ),
-                      ),
-                      LayoutId(
-                        id: 'card',
-                        child: _CoachCard(
-                          key: ValueKey(controller.index),
-                          controller: controller,
-                          targetReady: target != null,
-                        ),
-                      ),
-                    ],
+          final content = CustomPaint(
+            painter: _SpotlightPainter(placement),
+            child: CustomMultiChildLayout(
+              delegate: _CoachLayout(
+                placement,
+                allowCompactPlacement:
+                    controller.step == OnboardingStep.journeys,
+              ),
+              children: [
+                LayoutId(
+                  id: 'skip',
+                  child: AppButton(
+                    key: const ValueKey('onboarding-skip'),
+                    label: context.tr('onboarding.skip'),
+                    variant: AppButtonVariant.secondary,
+                    borderRadius: 24,
+                    fontSize: 13,
+                    labelMaxLines: 2,
+                    onPressed: controller.finish,
                   ),
                 ),
-              ),
+                LayoutId(
+                  id: 'card',
+                  child: AppDialogTransition(
+                    animation: _cardAnimation,
+                    child: _CoachCard(
+                      key: ValueKey(controller.index),
+                      controller: controller,
+                      targetReady: target != null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+          return BlockSemantics(
+            child: PointerInterceptor(
+              child: Listener(behavior: HitTestBehavior.opaque, child: content),
             ),
           );
         },

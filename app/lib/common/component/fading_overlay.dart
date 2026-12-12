@@ -25,7 +25,10 @@ class _FadingOverlayState extends State<FadingOverlay> {
   Widget build(BuildContext context) {
     final child = widget.child;
     final visible = child != null;
-    final animate = widget.animate && !MediaQuery.disableAnimationsOf(context);
+    final animate =
+        widget.animate &&
+        !MediaQuery.disableAnimationsOf(context) &&
+        !MediaQuery.reduceMotionOf(context);
     if (child != null) {
       // Navigation geometry changes as soon as its visibility changes.
       _content = AppLayoutScope(
