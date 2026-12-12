@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/achievement_region_sort.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
+import 'package:memolanes/common/component/cards/option_card.dart';
+import 'package:memolanes/common/component/page_content_layout.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
 import 'package:memolanes/theme/app_colors.dart';
@@ -16,11 +18,11 @@ class AchievementRegionList extends StatelessWidget {
   Widget build(BuildContext context) {
     final worldview = controller.worldviewManager.currentWorldview.id;
     final entity = controller.selectedEntity;
-    final loading = controller.isGeometryLoading || controller.isLoading;
     return LayoutBuilder(
       builder: (context, constraints) => Column(
         children: [
-          if (loading) const LinearProgressIndicator(minHeight: 2),
+          if (controller.isGeometryLoading)
+            const LinearProgressIndicator(minHeight: 2),
           if (entity != null)
             ConstrainedBox(
               constraints: BoxConstraints(
@@ -37,7 +39,7 @@ class AchievementRegionList extends StatelessWidget {
             ),
           Expanded(
             child: controller.rows.isEmpty
-                ? _empty(context)
+                ? PageContentLayout(children: [_listPlaceholder(context)])
                 : AchievementRegionRanking(
                     stage: controller.currentLevel,
                     worldview: worldview,
@@ -51,32 +53,23 @@ class AchievementRegionList extends StatelessWidget {
     );
   }
 
-  Widget _empty(BuildContext context) {
-    if (controller.isLoading) return const SizedBox.shrink();
-    final error = controller.listError != null;
-    final message = error
-        ? 'achievement.region_list.error'
-        : controller.parent == null
+  Widget _listPlaceholder(BuildContext context) {
+    final countries = controller.parent == null;
+    if (controller.isLoading) {
+      return _RegionAreaListSkeleton(
+        showIcons: countries,
+        showChevron: countries,
+      );
+    }
+    if (controller.listError != null) {
+      return _RegionAreaListErrorCard(onRetry: controller.retryList);
+    }
+    final message = countries
         ? 'achievement.countries.empty'
         : controller.hasRegionStats
         ? 'achievement.region_list.region_empty'
         : 'achievement.region_list.region_unsupported';
-    return Center(
-      child: SingleChildScrollView(
-        primary: false,
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          children: [
-            Text(context.tr(message), textAlign: TextAlign.center),
-            if (error)
-              TextButton(
-                onPressed: controller.retryList,
-                child: Text(context.tr('achievement.region_list.retry')),
-              ),
-          ],
-        ),
-      ),
-    );
+    return _RegionAreaListEmptyCard(text: context.tr(message));
   }
 }
 
@@ -173,56 +166,32 @@ class AchievementRegionRanking extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final entries = stage.rows.entries.toList(growable: false);
     final showFlags = stage.parent == null;
-    return LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: constraints.maxHeight * .5),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: SizedBox(
-                width: constraints.maxWidth,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 6,
-                  ),
-                  child: AchievementRegionSortControl(
-                    value: sort,
-                    onChanged: onSort,
-                  ),
+    final reserveChevronSpace = stage.rows.values.any((row) => row.hasChildren);
+    return PageContentLayout(
+      key: PageStorageKey((stage.parent, sort)),
+      children: [
+        AchievementRegionSortControl(value: sort, onChanged: onSort),
+        const SizedBox(height: 12),
+        OptionCard(
+          useSafeArea: false,
+          children: [
+            for (final row in stage.rows.entries)
+              _RegionAreaListTile(
+                item: RegionAreaSummary.fromEntity(
+                  row.value,
+                  worldview,
+                  showFlag: showFlags,
                 ),
+                showIcon: showFlags,
+                reserveChevronSpace: reserveChevronSpace,
+                hasChildren: row.value.hasChildren,
+                selected: row.key == stage.selected,
+                onTap: () => onSelected(row.key),
               ),
-            ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              key: PageStorageKey((stage.parent, sort)),
-              primary: false,
-              padding: const EdgeInsets.only(bottom: 6),
-              itemCount: entries.length,
-              separatorBuilder: (_, _) =>
-                  const Divider(height: 1, indent: 16, endIndent: 16),
-              itemBuilder: (context, index) {
-                final row = entries[index];
-                return AchievementRegionRankTile(
-                  rank: index + 1,
-                  showIcon: showFlags,
-                  item: RegionAreaSummary.fromEntity(
-                    row.value,
-                    worldview,
-                    showFlag: showFlags,
-                  ),
-                  selected: row.key == stage.selected,
-                  onTap: () => onSelected(row.key),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -277,131 +246,250 @@ class AchievementRegionSortControl extends StatelessWidget {
   }
 }
 
-class AchievementRegionRankTile extends StatelessWidget {
-  const AchievementRegionRankTile({
-    super.key,
+class _RegionAreaListTile extends StatelessWidget {
+  const _RegionAreaListTile({
     required this.item,
     required this.showIcon,
+    required this.reserveChevronSpace,
+    required this.hasChildren,
     required this.selected,
     required this.onTap,
-    required this.rank,
   });
 
   final RegionAreaSummary item;
-  final bool showIcon;
+  final bool hasChildren;
   final bool selected;
   final VoidCallback onTap;
-  final int rank;
+  final bool showIcon;
+  final bool reserveChevronSpace;
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _metrics(BuildContext context, BoxConstraints constraints) {
+    // The floating panel is narrower than a full page. Keep the original
+    // alignment and only scale values that would crowd out the name or bar.
+    final trailing = BoxConstraints(maxWidth: constraints.maxWidth * 0.6);
     final area = item.formattedArea(context);
-    final coverage = Text(
-      item.coverageText,
-      style: AppTypography.label.copyWith(
-        color: context.appColors.mutedInkColor,
-      ),
-    );
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 26,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
               child: Text(
-                '$rank',
-                style: AppTypography.label.copyWith(
-                  color: context.appColors.mutedInkColor,
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.subpageTitle.copyWith(
+                  color: context.appColors.inkColor,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-          if (showIcon) ...[
-            item.flagCountryCode == null
-                ? Container(
-                    width: 42,
-                    height: 42,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: context.appColors.softGreen,
-                      border: Border.all(color: context.appColors.lineColor),
-                    ),
-                    child: Icon(
-                      Icons.public_rounded,
-                      color: context.appColors.deepGreen,
-                      size: 23,
-                    ),
-                  )
-                : AchievementCountryFlagBadge(
-                    countryCode: item.flagCountryCode!,
+            const SizedBox(width: 10),
+            ConstrainedBox(
+              constraints: trailing,
+              child: _RegionAreaText(area: area),
+            ),
+          ],
+        ),
+        const SizedBox(height: 9),
+        Row(
+          children: [
+            Expanded(
+              child: AchievementProgressLine(
+                progress: item.progress,
+                accent: context.appColors.primaryGreen,
+                height: 6,
+              ),
+            ),
+            const SizedBox(width: 10),
+            ConstrainedBox(
+              constraints: trailing,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  item.coverageText,
+                  style: AppTypography.label.copyWith(
+                    color: context.appColors.mutedInkColor,
                   ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      button: true,
+      selected: selected,
+      label: context.tr(
+        'achievement.region_explorer.select',
+        args: [item.name],
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (showIcon) ...[
+                  item.flagCountryCode == null
+                      ? Container(
+                          width: 42,
+                          height: 42,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: context.appColors.softGreen,
+                            border: Border.all(
+                              color: context.appColors.lineColor,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.public_rounded,
+                            color: context.appColors.deepGreen,
+                            size: 23,
+                          ),
+                        )
+                      : AchievementCountryFlagBadge(
+                          countryCode: item.flagCountryCode!,
+                        ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(child: LayoutBuilder(builder: _metrics)),
+                if (reserveChevronSpace) ...[
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 22,
+                    child: !hasChildren
+                        ? null
+                        : Icon(
+                            Icons.chevron_right_rounded,
+                            color: context.appColors.mutedInkColor,
+                            size: 22,
+                          ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RegionAreaListSkeleton extends StatelessWidget {
+  const _RegionAreaListSkeleton({
+    required this.showIcons,
+    required this.showChevron,
+  });
+
+  final bool showIcons;
+  final bool showChevron;
+
+  @override
+  Widget build(BuildContext context) {
+    return OptionCard(
+      useSafeArea: false,
+      children: [
+        for (var i = 0; i < 6; i++)
+          _RegionAreaListSkeletonTile(
+            showIcon: showIcons,
+            showChevron: showChevron,
+          ),
+      ],
+    );
+  }
+}
+
+class _RegionAreaListSkeletonTile extends StatelessWidget {
+  const _RegionAreaListSkeletonTile({
+    required this.showIcon,
+    required this.showChevron,
+  });
+
+  final bool showIcon;
+  final bool showChevron;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Row(
+        children: [
+          if (showIcon) ...[
+            const AchievementSkeletonBlock(
+              backgroundAlpha: 0.78,
+              width: 42,
+              height: 42,
+              radius: 999,
+            ),
             const SizedBox(width: 12),
           ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        item.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.subpageTitle.copyWith(
-                          color: context.appColors.inkColor,
-                          fontWeight: FontWeight.w700,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AchievementSkeletonBlock(
+                          backgroundAlpha: 0.78,
+                          width: 128,
+                          height: 16,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Flexible(child: _RegionAreaText(area: area)),
+                    SizedBox(width: 10),
+                    AchievementSkeletonBlock(
+                      backgroundAlpha: 0.78,
+                      width: 78,
+                      height: 16,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 9),
                 Row(
                   children: [
-                    Expanded(
-                      child: AchievementProgressLine(
-                        progress: item.progress,
-                        accent: context.appColors.primaryGreen,
+                    const Expanded(
+                      child: AchievementSkeletonBlock(
+                        backgroundAlpha: 0.78,
+                        width: double.infinity,
                         height: 6,
+                        radius: 999,
                       ),
                     ),
                     const SizedBox(width: 10),
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: coverage,
-                      ),
+                    const AchievementSkeletonBlock(
+                      backgroundAlpha: 0.78,
+                      width: 54,
+                      height: 12,
                     ),
                   ],
                 ),
               ],
             ),
           ),
+          if (showChevron) ...[
+            const SizedBox(width: 8),
+            const AchievementSkeletonBlock(
+              backgroundAlpha: 0.78,
+              width: 22,
+              height: 22,
+            ),
+          ],
         ],
-      ),
-    );
-    return Material(
-      type: selected ? MaterialType.canvas : MaterialType.transparency,
-      color: selected ? context.appColors.softGreen : null,
-      child: Semantics(
-        container: true,
-        button: true,
-        selected: selected,
-        label: context.tr(
-          'achievement.region_explorer.select',
-          args: [item.name],
-        ),
-        child: InkWell(onTap: onTap, child: content),
       ),
     );
   }
@@ -440,6 +528,70 @@ class _RegionAreaText extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _RegionAreaListEmptyCard extends StatelessWidget {
+  const _RegionAreaListEmptyCard({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return OptionCard(
+      useSafeArea: false,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: AppTypography.supporting.copyWith(
+              color: context.appColors.mutedInkColor,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RegionAreaListErrorCard extends StatelessWidget {
+  const _RegionAreaListErrorCard({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return OptionCard(
+      useSafeArea: false,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+          child: Column(
+            children: [
+              Text(
+                context.tr('achievement.region_list.error'),
+                textAlign: TextAlign.center,
+                style: AppTypography.supporting.copyWith(
+                  color: context.appColors.mutedInkColor,
+                ),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(context.tr('achievement.region_list.retry')),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: context.appColors.deepGreen,
+                  side: BorderSide(color: context.appColors.primaryGreen),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

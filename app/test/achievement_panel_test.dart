@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,10 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/achievement_body.dart';
 import 'package:memolanes/body/achievement/achievement_panel_layout.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
+import 'package:memolanes/body/achievement/achievement_region_ranking.dart';
+import 'package:memolanes/body/achievement/shared/achievement_common.dart';
+import 'package:memolanes/body/achievement/shared/achievement_region_rows.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
+import 'package:memolanes/common/component/capsule_style_bar_content.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
@@ -68,6 +74,7 @@ Future<AchievementRegionExplorerController> _pumpPanel(
   Size size = const Size(390, 780),
   Locale locale = const Locale('en', 'US'),
   VoidCallback? onMapTap,
+  Future<RegionRows> Function()? loadRoot,
   bool empty = false,
 }) async {
   await tester.binding.setSurfaceSize(size);
@@ -76,9 +83,9 @@ Future<AchievementRegionExplorerController> _pumpPanel(
   await manager.initialize();
   final controller = AchievementRegionExplorerController(
     worldviewManager: manager,
-    loadRoot: () async => {
-      if (!empty) _country: regionRow('Canada', children: true),
-    },
+    loadRoot:
+        loadRoot ??
+        () async => {if (!empty) _country: regionRow('Canada', children: true)},
     loadChildren: (id) async => {
       _province: regionRow('Ontario'),
       _locked: regionRow('Quebec', area: 0),
@@ -250,6 +257,94 @@ void main() {
     expect(bar, findsNothing);
   });
 
+  testWidgets('country rows share a bordered card below the sort control', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(
+      tester,
+      size: const Size(320, 480),
+      locale: const Locale('zh', 'CN'),
+      loadRoot: () async => {
+        _country: regionRow(
+          'country.CAN',
+          children: true,
+          iso: 'CAN',
+          area: 12345670000,
+          total: 98765430000,
+        ),
+        const GeoEntityId(field0: 4): regionRow(
+          'country.NZL',
+          iso: 'NZL',
+          area: 5,
+          total: 5,
+        ),
+      },
+    );
+    controller.showCountryRanking();
+    await tester.pumpAndSettle();
+    final card = find.byType(OptionCard);
+    final sort = find.byType(AchievementRegionSortControl);
+    final flags = find.byType(AchievementCountryFlagBadge);
+    expect(find.byType(CapsuleBarContent), findsOneWidget);
+    expect(find.text('国家与地区'), findsOneWidget);
+    expect(card, findsOneWidget);
+    final options = tester.widget<OptionCard>(card);
+    expect(options.embedded, isFalse);
+    expect(options.separators, isTrue);
+    expect(options.children, hasLength(2));
+    expect(tester.getTopLeft(card).dy - tester.getBottomLeft(sort).dy, 12);
+    expect(tester.getTopLeft(card).dx, tester.getTopLeft(sort).dx);
+    expect(tester.getSize(card).width, tester.getSize(sort).width);
+    expect(find.descendant(of: card, matching: flags), findsNWidgets(2));
+    expect(find.text('1'), findsNothing);
+    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    expect(tester.getCenter(flags.first).dx, tester.getCenter(flags.last).dx);
+    await tester.tap(find.text('解锁率'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<AchievementCountryFlagBadge>(flags.first).countryCode,
+      'NZL',
+    );
+    expect(controller.outline, isNull);
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
+    await tester.pumpAndSettle();
+    expect(controller.showingRegions, isFalse);
+  });
+
+  testWidgets('loading, error and empty country lists use the same card', (
+    tester,
+  ) async {
+    final pending = Completer<RegionRows>();
+    final controller = await _pumpPanel(
+      tester,
+      size: const Size(320, 480),
+      loadRoot: () async {
+        if (!pending.isCompleted) return pending.future;
+        return {};
+      },
+    );
+    controller.showCountryRanking();
+    await tester.pumpAndSettle();
+    final card = find.byType(OptionCard);
+    expect(tester.widget<OptionCard>(card).children, hasLength(6));
+    expect(find.byType(AchievementSkeletonBlock), findsWidgets);
+    pending.completeError(StateError('Test load failure'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: card, matching: find.text('Retry')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.text('No countries unlocked yet.'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('only tapping a region changes the highlighted boundary', (
     tester,
   ) async {
@@ -269,6 +364,14 @@ void main() {
     expect(controller.outline?.entityId, _country);
     expect(controller.cameraRevision, countryRevision);
     expect(find.text('Quebec'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(OptionCard),
+        matching: find.text('Ontario'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
     await tester.tap(find.text('Ontario'));
     await tester.pumpAndSettle();
     final province = controller.outline;

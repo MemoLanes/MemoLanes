@@ -9,10 +9,10 @@ import 'package:memolanes/body/achievement/cards/achievement_coming_soon_card.da
 import 'package:memolanes/body/achievement/cards/achievement_countries_card.dart';
 import 'package:memolanes/body/achievement/cards/achievement_source_card.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
-import 'package:memolanes/body/map/overlay/map_picker_card.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/common/component/capsule_style_bar_content.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
@@ -181,20 +181,14 @@ class _AchievementBodyState extends State<AchievementBody> {
     );
   }
 
-  Widget _header(Widget heading) {
+  Widget _overviewHeader(Widget heading) {
     final controller = widget.controller;
     return _toggleGesture(
       ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 55),
         child: Row(
           children: [
-            if (controller.showingRegions)
-              BackButton(
-                color: context.appColors.deepGreen,
-                onPressed: controller.requestBack,
-              )
-            else
-              const SizedBox(width: 8),
+            const SizedBox(width: 8),
             Expanded(child: heading),
             IconButton(
               key: const ValueKey('achievement-panel-toggle'),
@@ -212,15 +206,41 @@ class _AchievementBodyState extends State<AchievementBody> {
 
   Widget _regions(BuildContext context) {
     final controller = widget.controller;
-    return MapPickerCard(
-      title:
-          controller.selectedEntity?.displayName(
-            controller.worldviewManager.currentWorldview.id,
-          ) ??
-          context.tr('achievement.region_list.country_title'),
-      icon: Icons.public_rounded,
-      headerBuilder: _header,
-      child: AchievementRegionList(controller: controller),
+    final title =
+        controller.selectedEntity?.displayName(
+          controller.worldviewManager.currentWorldview.id,
+        ) ??
+        context.tr('achievement.region_list.country_title');
+    return AppDialogSurface(
+      child: Column(
+        children: [
+          _toggleGesture(
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: StyleConstants.overlayBarHorizontalInset,
+                vertical: CapsuleBarConstants.barBottomInset,
+              ),
+              child: CapsuleBarContent(
+                showOnlyBackButton: false,
+                title: title,
+                onBack: controller.requestBack,
+                onMoreTap: controller.toggleCollapsed,
+                moreIcon: Tooltip(
+                  key: const ValueKey('achievement-panel-toggle'),
+                  message: context.tr('achievement.collapse'),
+                  child: const Icon(Icons.keyboard_arrow_down_rounded),
+                ),
+              ),
+            ),
+          ),
+          Divider(
+            height: 0.5,
+            thickness: 0.5,
+            color: context.appColors.lineColor,
+          ),
+          Expanded(child: AchievementRegionList(controller: controller)),
+        ],
+      ),
     );
   }
 
@@ -256,7 +276,7 @@ class _AchievementBodyState extends State<AchievementBody> {
     return AppDialogSurface(
       child: Column(
         children: [
-          _header(
+          _overviewHeader(
             Padding(
               padding: const EdgeInsets.only(
                 top: 24,

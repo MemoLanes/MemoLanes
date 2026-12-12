@@ -3,6 +3,8 @@ import { CanvasMeshLayer } from "../../static/layers/canvas-mesh-layer";
 import { JOURNEY_LAYER_ID } from "../../static/layers/journey-layer-interface";
 import { createAchievementRegionOverlay } from "../../static/achievement-region-overlay";
 import { FlutterBridge } from "../../static/flutter-bridge";
+import { getFogStyle } from "../../static/fog-style";
+import { createPolarCameraConstrain } from "../../static/polar-camera-policy";
 import {
   createMapContainer,
   createMapControllerFixture,
@@ -67,7 +69,20 @@ async function readPixelsAt(map, points) {
 
 export async function checkAchievementRevealPixels(check) {
   const reports = [];
-  for (const type of ["mercator", "globe"]) {
+  for (const [type, palette] of [
+    ["mercator", "dark"],
+    ["mercator", "light"],
+    ["globe", "dark"],
+    ["globe", "light"],
+  ]) {
+    const fog = getFogStyle(palette).rgba;
+    const base = [208, 216, 224, 255];
+    const fogged = (opacity) => [
+      ...base
+        .slice(0, 3)
+        .map((v, i) => Math.round(v * (1 - opacity) + 255 * fog[i] * opacity)),
+      255,
+    ];
     const container = createMapContainer(360, 240);
     const map = new MapLibreMap({
       container,
@@ -83,7 +98,7 @@ export async function checkAchievementRevealPixels(check) {
           {
             id: "background",
             type: "background",
-            paint: { "background-color": "#304050" },
+            paint: { "background-color": "#d0d8e0" },
           },
         ],
       },
@@ -93,54 +108,75 @@ export async function checkAchievementRevealPixels(check) {
     const assertPixel = (actual, expected, label) =>
       check(
         actual.every((v, i) => Math.abs(v - expected[i]) <= 1),
-        `${type}: ${label}: expected ${expected}, got ${actual}`,
+        `${type} ${palette}: ${label}: expected ${expected}, got ${actual}`,
       );
     const params = window.EXTERNAL_PARAMS;
     window.EXTERNAL_PARAMS = { ...params, cgi_endpoint: "." };
     try {
       await waitForIdle(map);
-      map.addLayer(
-        new CanvasMeshLayer(
-          map,
-          JOURNEY_LAYER_ID,
-          [0, 0, 0, 0.5],
-          [0, 0, 0, 0],
-          {
-            registerRefreshCallback() {},
-            unregisterRefreshCallback() {},
-          },
-        ),
+      const layer = new CanvasMeshLayer(
+        map,
+        JOURNEY_LAYER_ID,
+        fog,
+        [0, 0, 0, 0],
+        {
+          registerRefreshCallback() {},
+          unregisterRefreshCallback() {},
+        },
       );
+      map.addLayer(layer);
       const set = createAchievementRegionOverlay(map);
       const box = feature("box", -18, -15, 18, 15);
       box.geometry.coordinates.push(
-        feature("hole", 4, -4, 9, 4).geometry.coordinates[0].slice().reverse(),
+        feature("hole", 2, -7, 14, 7).geometry.coordinates[0].slice().reverse(),
       );
+      const probes = project([-8, 0], [8, 0], [27, 0]);
+      const [baseline] = await readPixelsAt(map, probes);
+      assertPixel(baseline, fogged(fog[3]), "original fog");
       set(box);
       const boundary = map.project([-18, 0]);
-      const [core, hole, outside, edge, shoulder] = await readPixelsAt(map, [
-        ...project([0, 0], [6, 0], [24, 0]),
-        { x: boundary.x + 3, y: boundary.y },
-        { x: boundary.x + 9, y: boundary.y },
+      const [core, hole, outside, ...edge] = await readPixelsAt(map, [
+        ...probes,
+        ...Array.from({ length: 21 }, (_, i) => ({
+          x: boundary.x + i - 10,
+          y: boundary.y,
+        })),
       ]);
-      check(
-        shoulder[2] - outside[2] < (core[2] - outside[2]) * 0.6,
-        `${type}: the coast is not traced by a bright shoulder (${outside}, ${shoulder}, ${core})`,
-      );
-      assertPixel(
-        core,
-        [33, 44, 54, 255],
-        "selection reduces existing fog without tinting the basemap",
-      );
-      assertPixel(hole, [24, 32, 40, 255], "a hole remains unchanged");
+      assertPixel(core, baseline, "the selected interior keeps one fog layer");
       assertPixel(
         outside,
-        [24, 32, 40, 255],
-        "the unselected fog remains unchanged",
+        fogged(1 - (1 - fog[3]) ** 2),
+        "two fog layers outside",
       );
+      assertPixel(hole, outside, "holes receive the exterior fog");
+      const reds = edge.map((pixel) => pixel[0]);
+      const stops = [
+        [10, 0],
+        [0, 0.5],
+        [-10, 1],
+      ];
+      // Positive offsets point inside along both the western and northern edges.
+      const north = map.project([-8, 15]);
+      const northPixels = await readPixelsAt(
+        map,
+        stops.map(([offset]) => ({
+          x: north.x,
+          y: north.y + offset,
+        })),
+      );
+      stops.forEach(([offset, expected], index) => {
+        for (const red of [reds[10 + offset], northPixels[index][0]]) {
+          const strength = (core[0] - red) / (core[0] - outside[0]);
+          check(
+            Math.abs(strength - expected) <= 0.05,
+            `${type} ${palette}: expected ${expected} extra fog at ${offset}px inside, got ${strength}`,
+          );
+        }
+      });
       check(
-        edge[2] > outside[2] && edge[2] < core[2],
-        `${type}: the lift tapers inside the boundary (${edge})`,
+        reds.every((v, i) => i === 0 || v >= reds[i - 1] - 1) &&
+          reds.filter((v) => v > outside[0] + 1 && v < core[0] - 1).length >= 3,
+        `${type} ${palette}: fog feathers smoothly across the coast (${reds})`,
       );
 
       const thin = feature("thin", -11, -0.45, 11, 0.45);
@@ -157,8 +193,8 @@ export async function checkAchievementRevealPixels(check) {
         { x: 1, y: 120 },
       ]);
       check(
-        narrow[2] > outside[2] && narrow[2] < core[2],
-        `${type}: a narrow component keeps some lift (${narrow})`,
+        narrow[0] > outside[0] && narrow[0] <= core[0] + 1,
+        `${type}: a narrow island remains visible (${narrow})`,
       );
       assertPixel(
         clipped,
@@ -171,15 +207,11 @@ export async function checkAchievementRevealPixels(check) {
         map,
         project([0, 0], [0, 0.3]),
       );
-      assertPixel(
-        stripCore,
-        outside,
-        "a one-CSS-pixel strip does not become a bright line at DPR 3",
-      );
-      assertPixel(
-        stripOutside,
-        outside,
-        "thin selections do not brighten outside their edge",
+      check(
+        stripCore[0] <= core[0] + 1 &&
+          stripOutside[0] >= outside[0] - 1 &&
+          Math.abs(stripCore[0] - stripOutside[0]) < (core[0] - outside[0]) / 2,
+        `${type}: a one-CSS-pixel strip stays soft at DPR 3 (${stripCore}, ${stripOutside})`,
       );
 
       map.jumpTo({ center: [180, 0] });
@@ -201,30 +233,60 @@ export async function checkAchievementRevealPixels(check) {
           `the joined dateline pieces have no inner seam (${JSON.stringify({ i, positions, dateline, visible: map.coveringTiles({ tileSize: 512 }).map((t) => [t.canonical.x, t.canonical.y, t.wrap]) })})`,
         ),
       );
+      map.jumpTo({ center: [0, 0] });
+      const [front] = await readPixelsAt(map, project([0, 0]));
+      assertPixel(
+        front,
+        outside,
+        "an off-screen selection still doubles the fog",
+      );
       if (type === "globe") {
-        map.jumpTo({ center: [0, 0] });
-        const [front] = await readPixelsAt(map, project([0, 0]));
-        assertPixel(
-          front,
-          outside,
-          "geometry behind the globe cannot brighten its front",
-        );
-        map.jumpTo({ center: [20, 87], zoom: 2 });
-        set(feature("south", -15, -37, 15, -17));
-        const poles = project([45, 87], [-85, 87]);
-        const [polarBase, unselectedBase] = await readPixelsAt(map, poles);
+        map.setTransformConstrain(createPolarCameraConstrain(0, 14));
+        map.jumpTo({ center: [0, 87], zoom: 2 });
         set(feature("polar", 0, 73, 90, 90));
-        const [polar, unselected] = await readPixelsAt(map, poles);
-        check(
-          polar[2] > polarBase[2],
-          `the polar cap follows the selected meridians (${polarBase} → ${polar})`,
+        const [polar, unselected] = await readPixelsAt(
+          map,
+          project([16, 87], [-16, 87]),
         );
+        assertPixel(polar, core, "selected polar meridians retain one layer");
         assertPixel(
           unselected,
-          unselectedBase,
-          "the other side of the pole remains unchanged",
+          outside,
+          "other polar meridians have two layers",
         );
+        map.setTransformConstrain(null);
+        map.jumpTo({ center: [0, 0], zoom: 2 });
       }
+
+      // The equatorial track is a transparent opening in the fog texture.
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 512;
+      const ctx = canvas.getContext("2d");
+      const rgb = fog.slice(0, 3).map((v) => Math.round(v * 255));
+      ctx.fillStyle = `rgba(${rgb.join(",")}, ${fog[3]})`;
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.clearRect(0, 254, 512, 4);
+      layer.setMercator(canvas, [0, 0, 1, 1, 0]);
+      set(box);
+      const [inTrack, inHole, outTrack, nearby] = await readPixelsAt(map, [
+        ...probes,
+        map.project([27, 6]),
+      ]);
+      assertPixel(inTrack, base, "the selected track stays unchanged");
+      assertPixel(inHole, baseline, "the overlay covers tracks in holes");
+      assertPixel(outTrack, baseline, "the overlay covers exterior tracks");
+      assertPixel(
+        nearby,
+        outside,
+        "the texture outside the track gets two layers",
+      );
+      set(null);
+      const [restored, originalTrack] = await readPixelsAt(
+        map,
+        project([27, 6], [27, 0]),
+      );
+      assertPixel(restored, baseline, "clearing restores the original fog");
+      assertPixel(originalTrack, base, "clearing preserves the track");
 
       map.setStyle(
         { version: 8, projection: { type }, sources: {}, layers: [] },
@@ -240,7 +302,7 @@ export async function checkAchievementRevealPixels(check) {
         "an empty style remains transparent",
       );
       reports.push(
-        `Achievement ${type} fog reveal: boundaries, holes, islands, and seams`,
+        `Achievement ${type} ${palette} fog: feathered overlay covers exterior tracks`,
       );
     } finally {
       map.remove();

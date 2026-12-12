@@ -16,6 +16,10 @@ const tileSize = 512;
 const maxZoom = 24;
 const tileCacheSize = 64;
 const maximumMaskPixels = 2_000_000;
+const gridStep = 2;
+export const maskFeatherRadiusPx = 10;
+// Keep a 4 px margin for smoothing beyond both ends of the transition.
+export const maskDistanceRangePx = maskFeatherRadiusPx + 4;
 
 const masks = new WeakMap<MapLibreMap, AchievementRegionMask>();
 
@@ -81,47 +85,50 @@ void main() {
   gl_Position = vec4(2.0 * v_uv - 1.0, 0.0, 1.0);
 }`;
 
-// The coast is not the edge of the glow. Seed light well inside the shape,
-// then diffuse it in screen space without blurring the actual map.
-const seedFragment = `#version 300 es
-precision highp float;
-in vec2 v_uv;
-uniform sampler2D u_source;
-uniform vec2 u_cssPixel;
-out vec4 color;
-float coverage(vec2 offset) {
-  return texture(u_source, v_uv + offset * u_cssPixel).r;
-}
-float ring(float r) {
-  float d = r * 0.70710678;
-  return (coverage(vec2(r,0)) + coverage(vec2(-r,0)) +
-    coverage(vec2(0,r)) + coverage(vec2(0,-r)) +
-    coverage(vec2(d,d)) + coverage(vec2(-d,-d)) +
-    coverage(vec2(d,-d)) + coverage(vec2(-d,d))) / 8.0;
-}
-void main() {
-  float center = coverage(vec2(0));
-  float interior = center > 0.0 ? smoothstep(0.67, 0.98, 0.5 * (ring(8.0) + ring(16.0))) : 0.0;
-  color = vec4(center * mix(0.22, 1.0, interior), 0.0, 0.0, 1.0);
-}`;
-
-const blurFragment = `#version 300 es
+const filterFragment = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_source;
 uniform vec2 u_step;
 out vec4 color;
 void main() {
-  float value = 0.0;
-  float total = 0.0;
-  for (int i = -6; i <= 6; i++) {
-    float x = float(i);
-    const float sigma = 8.0 / 3.0;
-    float weight = exp(-0.5 * x*x / (sigma*sigma));
-    value += weight * texture(u_source, v_uv + x * u_step).r;
-    total += weight;
+  float sum = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      sum += texture(u_source, v_uv + vec2(x, y) * u_step).r;
+    }
   }
-  color = vec4(value / total, 0.0, 0.0, 1.0);
+  color = vec4(sum / 9.0, 0.0, 0.0, 1.0);
+}`;
+
+// Bounded Euclidean distance transform. First find the nearest opposite
+// sample in each row, then minimize dx² + dy² across the surrounding rows.
+const distanceFragment = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_source;
+uniform vec2 u_step;
+out vec4 color;
+void main() {
+  const int radius = ${maskDistanceRangePx / gridStep};
+  const float farthest = float(radius + 1);
+  bool horizontal = u_step.x > 0.0;
+  float side = sign(texture(u_source, v_uv).r - 0.5);
+  float nearest2 = farthest * farthest;
+  for (int i = -radius; i <= radius; i++) {
+    float sampleSide = texture(u_source, v_uv + float(i) * u_step).r - 0.5;
+    float dx = 0.0;
+    if (side * sampleSide > 0.0) {
+      if (horizontal) continue;
+      dx = round(abs(sampleSide) * 2.0 * farthest);
+    }
+    nearest2 = min(nearest2, dx * dx + float(i * i));
+  }
+  // R8 encodes the side of the edge as well as distance. The boundary is
+  // halfway between the last inside and first outside sample.
+  float d = sqrt(nearest2);
+  float normalized = horizontal ? d / farthest : (d - 0.5) / float(radius);
+  color = vec4(0.5 + 0.5 * side * normalized, 0.0, 0.0, 1.0);
 }`;
 
 type MaskTarget = {
@@ -174,16 +181,12 @@ function deleteMaskTarget(
   gl.deleteTexture(target.texture);
 }
 
-function screenProgram(
-  gl: WebGL2RenderingContext,
-  fragment: string,
-  offset: string,
-) {
+function screenProgram(gl: WebGL2RenderingContext, fragment: string) {
   const program = createProgram(gl, screenVertex, fragment);
   return {
     program,
     source: gl.getUniformLocation(program, "u_source"),
-    offset: gl.getUniformLocation(program, offset),
+    offset: gl.getUniformLocation(program, "u_step"),
   };
 }
 
@@ -255,11 +258,11 @@ export class AchievementRegionMask implements CustomLayerInterface {
   private readonly meshes = new Map<number, ReturnType<typeof createMesh>>();
   private tileCanvas?: CanvasRenderingContext2D;
   private target?: MaskTarget;
-  private glowTarget?: MaskTarget;
-  private glowScratch?: MaskTarget;
-  private seed?: ReturnType<typeof screenProgram>;
-  private blur?: ReturnType<typeof screenProgram>;
-  private hasCoverage = false;
+  private feathered?: MaskTarget;
+  private scratch?: MaskTarget;
+  private filter?: ReturnType<typeof screenProgram>;
+  private distance?: ReturnType<typeof screenProgram>;
+  private regionTexture: WebGLTexture | null = null;
 
   constructor(id: string, feature: AchievementRegionFeature) {
     this.id = id;
@@ -287,7 +290,7 @@ export class AchievementRegionMask implements CustomLayerInterface {
   }
 
   textureFor(gl: WebGLRenderingContext) {
-    return this.hasCoverage && this.gl === gl ? this.glowTarget?.texture : null;
+    return this.gl === gl ? this.regionTexture : null;
   }
 
   private release = (): void => {
@@ -302,17 +305,17 @@ export class AchievementRegionMask implements CustomLayerInterface {
         gl.deleteBuffer(indexBuffer);
       }
       deleteMaskTarget(gl, this.target);
-      deleteMaskTarget(gl, this.glowTarget);
-      deleteMaskTarget(gl, this.glowScratch);
-      if (this.seed) gl.deleteProgram(this.seed.program);
-      if (this.blur) gl.deleteProgram(this.blur.program);
+      deleteMaskTarget(gl, this.feathered);
+      deleteMaskTarget(gl, this.scratch);
+      if (this.filter) gl.deleteProgram(this.filter.program);
+      if (this.distance) gl.deleteProgram(this.distance.program);
     }
     this.tileTextures.clear();
     this.programs.clear();
     this.meshes.clear();
-    this.target = this.glowTarget = this.glowScratch = this.gl = undefined;
-    this.seed = this.blur = undefined;
-    this.hasCoverage = false;
+    this.target = this.feathered = this.scratch = this.gl = undefined;
+    this.filter = this.distance = undefined;
+    this.regionTexture = null;
   };
 
   private tileTexture(
@@ -385,34 +388,31 @@ export class AchievementRegionMask implements CustomLayerInterface {
     return (this.target = createMaskTarget(gl, width, height));
   }
 
-  private drawGlow(
+  private featherMask(
     gl: WebGL2RenderingContext,
     raw: MaskTarget,
     canvas: HTMLCanvasElement,
-  ): void {
+  ): WebGLTexture | null {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    if (!w || !h) return;
-    const width = Math.min(raw.width, w);
-    const height = Math.min(raw.height, h);
+    if (!w || !h) return null;
+    const width = Math.min(raw.width, Math.ceil(w / gridStep));
+    const height = Math.min(raw.height, Math.ceil(h / gridStep));
     if (
-      this.glowTarget?.width !== width ||
-      this.glowTarget.height !== height ||
-      !this.glowScratch
+      this.feathered?.width !== width ||
+      this.feathered.height !== height ||
+      !this.scratch
     ) {
-      deleteMaskTarget(gl, this.glowTarget);
-      deleteMaskTarget(gl, this.glowScratch);
-      this.glowTarget = createMaskTarget(gl, width, height);
-      this.glowScratch = this.glowTarget
+      deleteMaskTarget(gl, this.feathered);
+      deleteMaskTarget(gl, this.scratch);
+      this.feathered = createMaskTarget(gl, width, height);
+      this.scratch = this.feathered
         ? createMaskTarget(gl, width, height)
         : undefined;
     }
-    if (!this.glowTarget || !this.glowScratch) {
-      this.hasCoverage = false;
-      return;
-    }
-    const seed = (this.seed ??= screenProgram(gl, seedFragment, "u_cssPixel"));
-    const blur = (this.blur ??= screenProgram(gl, blurFragment, "u_step"));
+    if (!this.feathered || !this.scratch) return null;
+    const filter = (this.filter ??= screenProgram(gl, filterFragment));
+    const distance = (this.distance ??= screenProgram(gl, distanceFragment));
     gl.bindVertexArray(null);
     gl.viewport(0, 0, width, height);
     const pass = (
@@ -429,13 +429,17 @@ export class AchievementRegionMask implements CustomLayerInterface {
       gl.uniform2f(shader.offset, dx, dy);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
-    pass(raw, this.glowTarget, seed, 1 / w, 1 / h);
-    pass(this.glowTarget, this.glowScratch, blur, 3 / w, 0);
-    pass(this.glowScratch, this.glowTarget, blur, 0, 3 / h);
+    // Work on a 2 CSS pixel grid, independent of the display pixel ratio.
+    pass(raw, this.scratch, filter, 1 / (3 * width), 1 / (3 * height));
+    pass(this.scratch, this.feathered, distance, 1 / width, 0);
+    pass(this.feathered, this.scratch, distance, 0, 1 / height);
+    // Soften ridges at inlets and narrow islands before applying the opacity curve.
+    pass(this.scratch, this.feathered, filter, 1.5 / width, 1.5 / height);
+    return this.feathered.texture;
   }
 
   prerender(gl: WebGL2RenderingContext, args: CustomRenderMethodInput): void {
-    this.hasCoverage = false;
+    this.regionTexture = null;
     if (!this.map || !this.map.getLayer(JOURNEY_LAYER_ID) || gl.isContextLost())
       return;
     if (this.gl !== gl) {
@@ -467,6 +471,7 @@ export class AchievementRegionMask implements CustomLayerInterface {
       gl.useProgram(shader.program);
       gl.uniform1i(shader.tile, 0);
       const globe = variant === "globe";
+      let hasCoverage = false;
       for (const tile of this.map.coveringTiles({
         tileSize,
         maxzoom: maxZoom,
@@ -496,9 +501,13 @@ export class AchievementRegionMask implements CustomLayerInterface {
         gl.bindTexture(gl.TEXTURE_2D, source);
         gl.bindVertexArray(mesh.vao);
         gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
-        this.hasCoverage = true;
+        hasCoverage = true;
       }
-      if (this.hasCoverage) this.drawGlow(gl, raw, this.map.getCanvas());
+      // When the selection is offscreen the entire viewport is outside.
+      // The cleared texture already has the correct coverage in that case.
+      this.regionTexture = hasCoverage
+        ? this.featherMask(gl, raw, this.map.getCanvas())
+        : raw.texture;
     } finally {
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
