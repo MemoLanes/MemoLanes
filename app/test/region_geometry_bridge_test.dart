@@ -73,8 +73,5 @@ void main() {
     final geometry = await achievement.regionGeometry(entityId: indonesia);
     expect(geometry?.entityId, indonesia);
     expect(geometry?.worldview, achievement.Worldview.iso);
-    // A tap in Jakarta must resolve to the same country as its outline.
-    final path = await achievement.regionPathAt(lng: 106.83, lat: -6.18);
-    expect(path, contains(indonesia));
   });
 }

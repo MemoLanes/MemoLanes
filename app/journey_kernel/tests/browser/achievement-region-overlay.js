@@ -116,11 +116,12 @@ export async function checkAchievementRevealPixels(check) {
     try {
       await waitForIdle(map);
       const refreshes = new Set();
+      const paints = new Set();
       const layer = new JourneyCanvasLayer(
         map,
         {
-          registerTileBufferCallback() {},
-          unregisterTileBufferCallback() {},
+          registerTileBufferCallback: (callback) => paints.add(callback),
+          unregisterTileBufferCallback: (callback) => paints.delete(callback),
           registerRefreshCallback(callback) {
             refreshes.add(callback);
           },
@@ -277,14 +278,13 @@ export async function checkAchievementRevealPixels(check) {
       }
 
       // The equatorial track is a transparent opening in the fog texture.
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 512;
-      const ctx = canvas.getContext("2d");
-      const rgb = fog.slice(0, 3).map((v) => Math.round(v * 255));
-      ctx.fillStyle = `rgba(${rgb.join(",")}, ${fog[3]})`;
-      ctx.fillRect(0, 0, 512, 512);
-      ctx.clearRect(0, 254, 512, 4);
-      layer.meshLayer.setMercator(canvas, [0, 0, 1, 1, 0]);
+      const track = [];
+      for (let y = 254; y < 258; y++) {
+        for (let x = 0; x < 512; x++) track.push(x, y);
+      }
+      layer.redrawCanvas(0, 0, 1, 1, 0, 9, {
+        get_tile_pixels: () => new Uint16Array(track),
+      });
       set(box);
       const [inTrack, inHole, outTrack, nearby] = await readPixelsAt(map, [
         ...probes,
@@ -311,8 +311,8 @@ export async function checkAchievementRevealPixels(check) {
       const gl = map.getCanvas().getContext("webgl2");
       const oldMask = achievementFogMask(map, gl);
       check(
-        gl.isTexture(oldMask) && refreshes.size === 1,
-        "the old style owns a mask and a refresh listener",
+        gl.isTexture(oldMask) && refreshes.size === 1 && paints.size === 1,
+        "the old style owns a mask and both listeners",
       );
       map.setStyle(
         {
@@ -324,10 +324,15 @@ export async function checkAchievementRevealPixels(check) {
         { diff: false },
       );
       await waitForIdle(map);
-      layer.remove();
       check(
-        !gl.isTexture(oldMask) && refreshes.size === 0,
-        "replacing a style releases its mask and refresh listener",
+        !layer.isReadyForDisplay(),
+        "the replacement is not the old canvas",
+      );
+      layer.remove();
+      layer.remove(); // A later cleanup must still leave the new style alone.
+      check(
+        !gl.isTexture(oldMask) && refreshes.size === 0 && paints.size === 0,
+        "replacing a style releases its mask and both listeners",
       );
       check(
         map.getLayer(JOURNEY_LAYER_ID)?.type === "background",
@@ -361,7 +366,6 @@ export async function checkAchievementRegionCommands(check) {
     layers: [{ id: "basemap", type: "background" }],
   };
   const previous = window.EXTERNAL_PARAMS;
-  const previousTap = window.onMapTap;
   const previousView = window.onMapViewChanged;
   const { controller, map, container, dispose } = createMapControllerFixture({
     projection: "mercator",
@@ -377,39 +381,6 @@ export async function checkAchievementRegionCommands(check) {
     new FlutterBridge(controller).initialize();
     await waitForIdle(map);
     const baseline = map.getLayersOrder().join();
-    const start = window.getCurrentMapView();
-    const taps = [];
-    window.onMapTap = { postMessage: (value) => taps.push(JSON.parse(value)) };
-    const tap = () => {
-      for (const type of ["pointerdown", "pointerup"])
-        map.getCanvas().dispatchEvent(
-          new PointerEvent(type, {
-            pointerId: 1,
-            clientX: 180,
-            clientY: 120,
-          }),
-        );
-    };
-    window.setMapTapEnabled(21, 1, true);
-    tap();
-    window.setMapTapEnabled(21, 2, true);
-    window.setMapTapEnabled(21, 1, false);
-    window.setMapTapEnabled(20, 3, false);
-    tap();
-    await new Promise((resolve) => setTimeout(resolve, 550));
-    check(
-      taps.length === 1 &&
-        taps[0].document === 21 &&
-        taps[0].lease === 2 &&
-        Math.abs(taps[0].lng) < 1e-5 &&
-        Math.abs(taps[0].lat) < 1e-5,
-      "only the new tab receives a tap at its map coordinates",
-    );
-    check(
-      window.getCurrentMapView() === start && !regionMask(map),
-      "opening Achievements does not select a region or move the camera",
-    );
-
     const request = (generation, revision, lng, document = 21, fit = true) =>
       window.applyAchievementRegionCommand({
         document,
@@ -474,7 +445,7 @@ export async function checkAchievementRegionCommands(check) {
       "retry and style restoration preserve the manual camera and polygon",
     );
     request(4, 3, -60);
-    request(5, 3, null);
+    request(5, null, null);
     await waitForIdle(map);
     check(
       !regionMask(map) && map.getLayersOrder().join() === baseline,
@@ -488,7 +459,7 @@ export async function checkAchievementRegionCommands(check) {
         window.getCurrentMapView() === cleared,
       "a recovered document restores the drawing and padding without refitting",
     );
-    request(7, 3, null);
+    request(7, null, null);
     container.style.height = "80px";
     map.resize();
     request(8, 3, -60);
@@ -503,9 +474,9 @@ export async function checkAchievementRegionCommands(check) {
       Math.abs(map.getCenter().lng + 60) < 0.01 && !!regionMask(map),
       "a previously cleared revision can fit after a pending resize",
     );
-    request(9, 3, null);
+    request(9, null, null);
     window.flyToView({ lng: 55, lat: 4, zoom: 7 });
-    request(10, 3, null);
+    request(10, null, null);
     await waitForIdle(map);
     check(
       Math.abs(map.getCenter().lng - 55) < 0.01 && !regionMask(map),
@@ -525,6 +496,11 @@ export async function checkAchievementRegionCommands(check) {
     check(
       !!mask && regionMask(map) === mask && map.isMoving(),
       "collapsing the card keeps the mask visible while refitting",
+    );
+    const screenshot = await window.captureMapScreenshot(true);
+    check(
+      !map.isMoving() && screenshot.startsWith("data:image/png;base64,"),
+      "an immediate screenshot waits for the collapsed region to finish fitting",
     );
     await waitForIdle(map);
     check(regionMask(map) === mask, "a refit reuses the same region mask");
@@ -555,10 +531,9 @@ export async function checkAchievementRegionCommands(check) {
       !map.getLayer(JOURNEY_LAYER_ID),
       "loss retires the old journey layer",
     );
-    return "Achievement map taps, camera fitting, reveal, replacement and cleanup";
+    return "Achievement camera fitting, reveal, screenshot and cleanup";
   } finally {
     dispose();
-    window.onMapTap = previousTap;
     window.onMapViewChanged = previousView;
     window.EXTERNAL_PARAMS = previous;
   }
@@ -665,6 +640,23 @@ export async function checkAchievementGlobeTransition(check) {
     }
     await select(uk, open);
     await select(china, open);
+    const beforeBack = window.getCurrentMapView();
+    const point = map.project([116.4, 39.9]);
+    window.applyAchievementRegionCommand({
+      document: 33,
+      generation: ++generation,
+      revision: generation,
+      featureGeoJson: null,
+      bounds: null,
+      padding: { top: 24, right: 24, bottom: 24, left: 24 },
+    });
+    await waitForIdle(map);
+    check(
+      !regionMask(map) &&
+        window.getCurrentMapView() === beforeBack &&
+        map.project([116.4, 39.9]).dist(point) < 0.01,
+      "back from China clears the mask without shifting the visible map",
+    );
     const initialHeight = await select(nz, open);
     const largerHeight = await select(nz, closed);
     check(
@@ -674,7 +666,7 @@ export async function checkAchievementGlobeTransition(check) {
     window.applyAchievementRegionCommand({
       document: 33,
       generation: ++generation,
-      revision: 0,
+      revision: null,
       featureGeoJson: null,
       bounds: null,
       padding: open,
@@ -683,7 +675,7 @@ export async function checkAchievementGlobeTransition(check) {
     check(
       !regionMask(map) &&
         Object.values(map.getPadding()).every((value) => value === 0),
-      "clearing the region restores normal navigation",
+      "leaving Achievements restores normal navigation",
     );
     return "Achievement globe transitions preserve apparent scale and card clearance";
   } finally {
@@ -737,6 +729,17 @@ export async function checkPolarAchievementRegion(check) {
     window.applyAchievementRegionCommand({
       ...request,
       generation: 2,
+      featureGeoJson: null,
+      bounds: null,
+    });
+    check(
+      !regionMask(map) && map.getPadding().bottom === padding.bottom,
+      "back from a polar region preserves the viewport",
+    );
+    window.applyAchievementRegionCommand({
+      ...request,
+      generation: 3,
+      revision: null,
       featureGeoJson: null,
       bounds: null,
     });

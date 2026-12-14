@@ -39,34 +39,27 @@ class Fixture {
     },
   );
 
-  AchievementRegionExplorerController controller({
-    Future<List<GeoEntityId>> Function({
-          required double lng,
-          required double lat,
-        })
-        locate =
-        regionPathAt,
-  }) => AchievementRegionExplorerController(
-    worldviewManager: manager,
-    locate: locate,
-    loadRoot: () {
-      final pending = Completer<Map<GeoEntityId, RegionEntity>>();
-      rootPending.add(pending);
-      return pending.future;
-    },
-    loadChildren: (id) {
-      expect(id, b);
-      final pending = Completer<Map<GeoEntityId, RegionEntity>>();
-      childPending.add(pending);
-      return pending.future;
-    },
-    loadGeometry: (id) {
-      geometryRequests.add(id);
-      final pending = Completer<RegionGeometry?>();
-      geometryPending[id] = pending;
-      return pending.future;
-    },
-  );
+  AchievementRegionExplorerController controller() =>
+      AchievementRegionExplorerController(
+        worldviewManager: manager,
+        loadRoot: () {
+          final pending = Completer<Map<GeoEntityId, RegionEntity>>();
+          rootPending.add(pending);
+          return pending.future;
+        },
+        loadChildren: (id) {
+          expect(id, b);
+          final pending = Completer<Map<GeoEntityId, RegionEntity>>();
+          childPending.add(pending);
+          return pending.future;
+        },
+        loadGeometry: (id) {
+          geometryRequests.add(id);
+          final pending = Completer<RegionGeometry?>();
+          geometryPending[id] = pending;
+          return pending.future;
+        },
+      );
 
   Future<void> initialize() async {
     final init = manager.initialize();
@@ -181,68 +174,13 @@ void main() {
     },
   );
 
-  test(
-    'map taps open the nearest matching list and back restores its parent',
-    () async {
-      final f = Fixture();
-      await f.initialize();
-      const east = GeoEntityId(field0: 4);
-      const west = GeoEntityId(field0: 5);
-      final provinces = {
-        east: row('East', children: true),
-        west: row('West', children: true),
-      };
-      var path = [leaf, east, b];
-      final reads = <GeoEntityId>[];
-      final c = AchievementRegionExplorerController(
-        worldviewManager: f.manager,
-        locate: ({required lng, required lat}) async => path,
-        loadRoot: () async => f.root,
-        loadChildren: (id) async => id == b ? provinces : f.child,
-        loadGeometry: (id) async {
-          reads.add(id);
-          return geometry(id);
-        },
-      );
-      addTearDown(c.dispose);
-      c.refresh();
-      await flush();
-      await c.selectAt(lng: 1, lat: 1);
-      await flush();
-      expect(c.parent, b);
-      expect(c.rows, provinces);
-      c.select(east);
-      await flush();
-      expect(c.parent, east);
-      expect(c.rows, f.child);
-      path = [west, b];
-      await c.selectAt(lng: 2, lat: 1);
-      await flush();
-      expect(c.parent, west);
-      expect(c.depth, 2);
-      expect(c.outline?.entityId, west);
-      expect(c.cameraRevision, 3);
-      expect(c.requestBack(), isTrue);
-      expect(c.parent, b);
-      expect(c.rows, provinces);
-      expect(c.outline?.entityId, b);
-      expect(reads, [b, east, west]);
-      expect(c.requestBack(), isTrue);
-      expect(c.showingRegions, isFalse);
-      expect(c.outline, isNull);
-    },
-  );
-
   test('a cached flag tap waits for the list unless superseded', () async {
     final f = Fixture();
     await f.initialize();
     final c = f.controller();
     addTearDown(c.dispose);
     c.refresh();
-    var publishedTap = c.tapRevision;
-    c.addListener(() => publishedTap = c.tapRevision);
     c.select(b);
-    expect(publishedTap, c.tapRevision);
     c.showCountryRanking();
     f.rootPending.last.complete(f.root);
     await flush();
@@ -256,110 +194,6 @@ void main() {
     await flush();
     expect(c.selectedId, a);
     expect(f.geometryRequests, [a]);
-  });
-
-  test(
-    'card navigation cancels delayed map picks and picks awaiting rows',
-    () async {
-      final f = Fixture();
-      await f.initialize();
-      final pending = Completer<List<GeoEntityId>>();
-      final c = f.controller(
-        locate: ({required lng, required lat}) => pending.future,
-      );
-      addTearDown(c.dispose);
-      c.refresh();
-      f.rootPending.last.complete(f.root);
-      await flush();
-      final beforeCollapse = c.tapRevision;
-      c.toggleCollapsed();
-      expect(c.tapRevision, greaterThan(beforeCollapse));
-      final lookup = c.selectAt(lng: 1, lat: 1);
-      final tap = c.tapRevision;
-      expect(c.requestBack(), isTrue);
-      expect(c.tapRevision, greaterThan(tap));
-      pending.complete([leaf, b]);
-      await lookup;
-      expect(c.selectedId, isNull);
-
-      c.select(b);
-      await c.selectAt(lng: 1, lat: 1);
-      expect(c.requestBack(), isTrue);
-      f.childPending.last.complete(f.child);
-      await flush();
-      expect(c.selectedId, isNull);
-      expect(c.showingRegions, isFalse);
-      expect(f.geometryRequests, [b]);
-
-      c.select(b);
-      await c.selectAt(lng: 1, lat: 1);
-      f.childPending.last.complete(f.child);
-      await flush();
-      expect(c.selectedId, leaf);
-      expect(f.geometryRequests, [b, b, leaf]);
-    },
-  );
-
-  test('foreign map picks survive a loading child and replace the root selection in one fit', () async {
-    final f = Fixture();
-    await f.initialize();
-    final lookups = <Completer<List<GeoEntityId>>>[];
-    final c = f.controller(
-      locate: ({required lng, required lat}) {
-        final reply = Completer<List<GeoEntityId>>();
-        lookups.add(reply);
-        return reply.future;
-      },
-    );
-    addTearDown(c.dispose);
-    c.openRoot();
-    f.rootPending.last.complete(f.root);
-    await flush();
-    c.changeSort(AchievementRegionSort.coverage);
-    c.select(b);
-    f.geometryPending[b]!.complete(geometry(b));
-    await flush();
-    const locked = GeoEntityId(field0: 77);
-    for (final path in [
-      <GeoEntityId>[],
-      [locked],
-      [locked, b],
-    ]) {
-      final pending = c.selectAt(lng: 10, lat: 10);
-      lookups.last.complete(path);
-      await pending;
-      expect(c.depth, 1);
-    }
-    final stale = c.selectAt(lng: 10, lat: 10);
-    final firstLookup = lookups.last;
-    final pick = c.selectAt(lng: -120, lat: 38);
-    f.childPending.last.complete(f.child);
-    await flush();
-    expect(c.selectedId, b);
-    final revision = c.cameraRevision;
-    lookups.last.complete([locked, a]);
-    await pick;
-    expect(c.depth, 0);
-    expect(c.selectedId, a);
-    expect(c.sortMode, AchievementRegionSort.coverage);
-    expect(c.outline, isNull);
-    expect(c.cameraRevision, revision);
-    firstLookup.complete([leaf, b]);
-    await stale;
-    f.geometryPending[a]!.complete(geometry(a));
-    await flush();
-    expect(c.outline?.entityId, a);
-    expect(c.cameraRevision, revision + 1);
-    expect(f.geometryRequests, [b, a]);
-    expect(c.canGoBack, isFalse);
-
-    final beforeCardPick = c.selectAt(lng: -120, lat: 38);
-    c.select(b);
-    lookups.last.complete([a]);
-    await beforeCardPick;
-    expect(c.selectedId, b);
-    f.geometryPending[b]!.complete(geometry(b));
-    await flush();
   });
 
   test('browsing the ranking preserves the camera across loading, sorting and a late selection', () async {

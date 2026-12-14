@@ -246,7 +246,7 @@ class _AchievementBodyState extends State<AchievementBody> {
         constraints: const BoxConstraints(minHeight: 55),
         child: Row(
           children: [
-            const SizedBox(width: 24),
+            const SizedBox(width: achievementHeaderInset),
             Expanded(child: heading),
             IconButton(
               key: const ValueKey('achievement-panel-toggle'),
@@ -264,11 +264,7 @@ class _AchievementBodyState extends State<AchievementBody> {
 
   Widget _regions(BuildContext context) {
     final controller = widget.controller;
-    final title =
-        controller.selectedEntity?.displayName(
-          controller.worldviewManager.currentWorldview.id,
-        ) ??
-        context.tr('achievement.region_list.country_title');
+    final hasSelection = controller.selectedEntity != null;
     return Column(
       children: [
         _toggleGesture(
@@ -279,7 +275,10 @@ class _AchievementBodyState extends State<AchievementBody> {
             ),
             child: CapsuleBarContent(
               showOnlyBackButton: false,
-              title: title,
+              title: hasSelection
+                  ? null
+                  : context.tr('achievement.region_list.country_title'),
+              showTitleBackground: !hasSelection,
               onBack: controller.requestBack,
               onMoreTap: controller.toggleCollapsed,
               moreIcon: Tooltip(
@@ -290,11 +289,12 @@ class _AchievementBodyState extends State<AchievementBody> {
             ),
           ),
         ),
-        Divider(
-          height: 0.5,
-          thickness: 0.5,
-          color: context.appColors.lineColor,
-        ),
+        if (!hasSelection)
+          Divider(
+            height: 0.5,
+            thickness: 0.5,
+            color: context.appColors.lineColor,
+          ),
         Expanded(child: AchievementRegionList(controller: controller)),
       ],
     );

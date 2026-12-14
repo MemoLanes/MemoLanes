@@ -26,7 +26,6 @@ import 'package:memolanes/common/component/map_controls/map_copyright_button.dar
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/log.dart';
-import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/loading_manager.dart';
@@ -50,6 +49,7 @@ void main() async {
 
       final gpsManager = GpsManager();
       final updateNotifier = UpdateNotifier();
+      final achievementStatsStore = AchievementStatsStore();
 
       runApp(
         _appRoot(
@@ -58,7 +58,7 @@ void main() async {
               // Do NOT use `create: (_) => gpsManager` here
               ChangeNotifierProvider.value(value: gpsManager),
               ChangeNotifierProvider.value(value: updateNotifier),
-              ChangeNotifierProvider(create: (_) => AchievementStatsStore()),
+              ChangeNotifierProvider.value(value: achievementStatsStore),
               ChangeNotifierProvider(create: (_) => AppThemeController()),
             ],
             child: const MyApp(),
@@ -183,7 +183,7 @@ class _MyHomePageState extends State<MyHomePage> {
     super.initState();
     _journeys.addListener(_onOverlayChanged);
     _screenshotSubscription = listenForSystemScreenshots(() {
-      if (_selectedIndex <= 2) {
+      if (_selectedIndex <= 3) {
         unawaited(_mapBodyKey.currentState?.takeScreenshot());
       }
     });
@@ -229,7 +229,6 @@ class _MyHomePageState extends State<MyHomePage> {
     _regions?.dispose();
     _regions = index == 3
         ? (AchievementRegionExplorerController(
-            worldviewManager: WorldviewManager.instance,
             loadRoot: context.read<AchievementStatsStore>().loadCountryRows,
           )..addListener(_onOverlayChanged))
         : null;

@@ -90,16 +90,14 @@ export class JourneyCanvasLayer implements JourneyLayer {
     this.journeyTileProvider.registerTileBufferCallback(this._repaintCallback);
   }
 
-  private ownsLayer(): boolean {
-    return (
-      !!this.installedLayer &&
-      this.map.getLayer(this.layerId) === this.installedLayer
-    );
+  private get replaced(): boolean {
+    return this.map.getLayer(this.layerId) !== this.installedLayer;
   }
 
   isReadyForDisplay(): boolean {
+    if (this.replaced) return false;
     return (
-      this.ownsLayer() &&
+      !!this.map.getLayer(this.layerId) &&
       this.meshLayer.isReadyForDisplay() &&
       (this.journeyTileProvider.getViewRange() === null || this.canvasPrepared)
     );
@@ -147,19 +145,17 @@ export class JourneyCanvasLayer implements JourneyLayer {
 
   remove(): void {
     this.canvasPrepared = false;
-    if (this.ownsLayer()) {
-      this.map.removeLayer(this.layerId);
-    } else {
-      // A full style replacement can detach our mesh without calling onRemove.
-      this.meshLayer.onRemove();
+    if (this.map.getLayer(this.layerId)) {
+      if (!this.replaced) this.map.removeLayer(this.layerId);
     }
+    // A full style replacement can detach our mesh without calling onRemove.
+    this.meshLayer.onRemove();
     this.installedLayer = undefined;
 
-    if (this._repaintCallback) {
+    if (this.journeyTileProvider && this._repaintCallback) {
       this.journeyTileProvider.unregisterTileBufferCallback(
         this._repaintCallback,
       );
-      this._repaintCallback = undefined;
     }
     this.raster = undefined;
   }

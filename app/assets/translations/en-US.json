@@ -60,6 +60,8 @@
     "generating": "Preparing screenshot…",
     "content_options": "Image content",
     "journey_info_option": "Journey info",
+    "region_info_option": "Region info",
+    "include_region_info": "Include region name and exploration stats",
     "logo_option": "Watermark",
     "include_journey_info": "Include journey information",
     "logo_unavailable": "Could not load the watermark. You can save without it.",

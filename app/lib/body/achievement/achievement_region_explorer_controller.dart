@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/body/achievement/achievement_region_sort.dart';
+import 'package:memolanes/body/achievement/shared/achievement_common.dart'
+    show RegionAreaSummary;
 import 'package:memolanes/body/achievement/shared/achievement_region_rows.dart';
-import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/achievement/region.dart' show RegionEntity;
 import 'package:memolanes/src/rust/api/achievement.dart' as achievement;
@@ -18,19 +19,17 @@ class _RegionLevel {
   AchievementRegionSort sort = AchievementRegionSort.area;
   Object? error;
   Future<RegionRows>? request;
-  ({int tap, List<achievement.GeoEntityId> path})? pendingPick;
 }
 
 /// Keeps the region hierarchy and the shared map's selection in sync.
 class AchievementRegionExplorerController extends ChangeNotifier {
   AchievementRegionExplorerController({
-    required this.worldviewManager,
+    WorldviewManager? worldviewManager,
     required this._loadRoot,
     this._loadChildren = loadAchievementRegionChildren,
     this._loadGeometry,
-    this._locate = achievement.regionPathAt,
-  }) {
-    worldviewManager.activating.addListener(openRoot);
+  }) : worldviewManager = worldviewManager ?? WorldviewManager.instance {
+    this.worldviewManager.activating.addListener(openRoot);
   }
 
   final WorldviewManager worldviewManager;
@@ -38,11 +37,6 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   final Future<RegionRows> Function(achievement.GeoEntityId) _loadChildren;
   final Future<achievement.RegionGeometry?> Function(achievement.GeoEntityId)?
   _loadGeometry;
-  final Future<List<achievement.GeoEntityId>> Function({
-    required double lng,
-    required double lat,
-  })
-  _locate;
   final _levels = [_RegionLevel()];
   _RegionLevel get _level => _levels.last;
   bool _showCountryList = false;
@@ -50,7 +44,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   int _selectionGeneration = 0;
   bool get _activating => worldviewManager.activating.value;
   bool _disposed = false;
-  int _tapRevision = 0;
+  achievement.GeoEntityId? _pendingCountry;
   Future<void>? _geometryRepair;
 
   RegionRows get rows => _level.rows;
@@ -64,18 +58,28 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   bool isGeometryLoading = false;
   int cameraRevision = 0;
 
-  /// Delayed map gestures are valid only for the same navigation state.
-  int get tapRevision => _tapRevision;
   bool get collapsed => _collapsed;
   bool get showingRegions => _showCountryList || selectedId != null;
-  bool get canGoBack => depth > 0;
   achievement.GeoEntityId? get parent => _level.parent;
   int get depth => _levels.length - 1;
   RegionEntity? get selectedEntity =>
-      rows[selectedId] ?? (canGoBack ? _levels[depth - 1].rows[parent] : null);
+      rows[selectedId] ?? (depth > 0 ? _levels[depth - 1].rows[parent] : null);
+
+  bool get canTakeScreenshot =>
+      collapsed && outline != null && selectedEntity != null;
+
+  RegionAreaSummary? get selectedSummary {
+    final entity = selectedEntity;
+    if (entity == null) return null;
+    return RegionAreaSummary.fromEntity(
+      entity,
+      worldviewManager.currentWorldview.id,
+      showFlag: false,
+    );
+  }
 
   void toggleCollapsed() {
-    _tapRevision++;
+    _pendingCountry = null;
     _collapsed = !_collapsed;
     if (outline != null) cameraRevision++;
     notifyListeners();
@@ -86,7 +90,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       toggleCollapsed();
       return true;
     }
-    _tapRevision++;
+    _pendingCountry = null;
     if (!showingRegions) return false;
     if (selectedId == null) {
       _showCountryList = false;
@@ -110,7 +114,6 @@ class AchievementRegionExplorerController extends ChangeNotifier {
 
   /// Browsing never selects a default region or moves the camera.
   void openRoot() {
-    _tapRevision++;
     _levels
       ..clear()
       ..add(_RegionLevel());
@@ -131,64 +134,32 @@ class AchievementRegionExplorerController extends ChangeNotifier {
 
   void select(achievement.GeoEntityId id) {
     if (_disposed || _activating) return;
-    _tapRevision++;
+    _pendingCountry = null;
     // The focused parent is not a row in its own subdivisions list.
     if (id == selectedId) {
       _focus(id);
       return;
     }
-    // Invalidate delayed map taps even while a cached flag awaits its rows.
-    if (!_pick(_level, [id])) notifyListeners();
-  }
-
-  bool _pick(_RegionLevel level, List<achievement.GeoEntityId> path) {
-    final id = path.where(level.rows.containsKey).firstOrNull;
-    if (id == null) {
-      // A cached flag or a map tap can arrive before the list is ready.
-      if (level.request != null && path.isNotEmpty) {
-        level.pendingPick = (tap: _tapRevision, path: path);
-      }
-      return false;
+    final row = rows[id];
+    if (row == null) {
+      // The overview can show cached flags before the country list arrives.
+      if (parent == null && isLoading) _pendingCountry = id;
+      return;
     }
     // Open the new list immediately. Its rows and the map outline can
     // arrive independently, without an intermediate camera move.
-    if (level != _level) {
-      _levels.removeRange(_levels.indexOf(level) + 1, _levels.length);
-    }
-    if (level.rows[id]!.hasChildren) {
+    if (row.hasChildren) {
       _levels.add(_RegionLevel(id));
       _loadRows(_level);
     }
     _focus(id);
-    return true;
   }
 
   void showCountryRanking() {
     if (parent != null) return;
-    _tapRevision++;
     _showCountryList = true;
     _clearSelection();
     notifyListeners();
-  }
-
-  Future<void> selectAt({required double lng, required double lat}) async {
-    if (_disposed || _activating) return;
-    if (rows.isEmpty && !canGoBack && !isLoading) return;
-    final tap = ++_tapRevision;
-    try {
-      final path = await _locate(lng: lng, lat: lat);
-      if (_disposed || tap != _tapRevision) return;
-      // Use the closest open list that contains the tap, so selecting a
-      // neighboring province doesn't take a detour through its country.
-      final level = _levels.lastWhere(
-        (level) => level.parent == null || path.contains(level.parent),
-      );
-      _pick(level, path);
-    } catch (error, stack) {
-      if (!_disposed) {
-        log.error('Looking up tapped achievement region: $error', stack);
-      }
-    }
   }
 
   void _focus(achievement.GeoEntityId? id) {
@@ -218,6 +189,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
 
   void _clearSelection() {
     _selectionGeneration++;
+    _pendingCountry = null;
     selectedId = null;
     outline = null;
     geometryError = null;
@@ -227,7 +199,6 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   void retrySelectedGeometry() {
     final id = selectedId;
     if (_activating || id == null || geometryError == null) return;
-    _tapRevision++;
     _readGeometry(id, repair: true);
     notifyListeners();
   }
@@ -302,18 +273,20 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       level.error = error;
     }
     level.request = null;
-    final pick = level.pendingPick;
-    level.pendingPick = null;
-    if (level.error == null) {
-      if (pick != null && pick.tap == _tapRevision && _pick(level, pick.path)) {
+    if (parent == null && _pendingCountry != null) {
+      final country = _pendingCountry!;
+      _pendingCountry = null;
+      if (level.error == null && level.rows.containsKey(country)) {
+        select(country);
         return;
       }
+    }
+    if (level.error == null) {
       // A refresh can remove a previously visited region. Drop any levels
       // below it so that back navigation cannot resurrect stale statistics.
       final index = _levels.indexOf(level);
       final id = index < depth ? _levels[index + 1].parent : selectedId;
       if (id != null && id != parent && !level.rows.containsKey(id)) {
-        _tapRevision++;
         _levels.removeRange(index + 1, _levels.length);
         _focus(parent);
         return;

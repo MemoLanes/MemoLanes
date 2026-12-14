@@ -14,6 +14,7 @@ import 'package:memolanes/common/map_webview_resources.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/src/rust/api/achievement.dart' show RegionGeometry;
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/utils.dart' as rust_utils show MapBounds;
 import 'package:pointer_interceptor/pointer_interceptor.dart';
@@ -21,7 +22,6 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 typedef MapView = ({double lng, double lat, double zoom});
-typedef MapCoordinate = ({double lng, double lat});
 typedef MapBounds = rust_utils.MapBounds;
 
 typedef BaseMapJavaScriptMessageHandler = void Function(String message);
@@ -50,18 +50,19 @@ class BaseMapWebview extends StatefulWidget {
   final MapBounds? flyToBounds;
   final MapView? flyToView;
 
-  /// A selected achievement owns its fit until cleared or the viewport changes.
-  final int? cameraRevision;
-  final String? achievementRegionGeoJson;
-  final bool achievementRegionLoading;
+  /// An empty outline clears the mask. Leaving achievements also releases the
+  /// viewport padding. The journey camera is independent of region fits.
+  final ({
+    int revision,
+    RegionGeometry? outline,
+    bool loading,
+    EdgeInsets padding,
+  })?
+  achievementRegion;
   final TrackingMode trackingMode;
   final bool isEditor;
   final void Function()? onMapMoved;
   final VoidCallback? onMapTap;
-  final ValueChanged<MapCoordinate>? onCoordinateTap;
-
-  /// Invalidate delayed single taps even when navigation keeps the same camera.
-  final int? mapTapRevision;
   final void Function(MapView)? onRoughMapViewUpdate;
   final void Function(int)? onMapZoomChanged;
   final List<BaseMapJavaScriptChannel> extraJavaScriptChannels;
@@ -76,15 +77,11 @@ class BaseMapWebview extends StatefulWidget {
     this.overlayPanel,
     this.flyToBounds,
     this.flyToView,
-    this.cameraRevision,
-    this.achievementRegionGeoJson,
-    this.achievementRegionLoading = false,
+    this.achievementRegion,
     this.trackingMode = TrackingMode.off,
     this.isEditor = false,
     this.onMapMoved,
     this.onMapTap,
-    this.onCoordinateTap,
-    this.mapTapRevision,
     this.onRoughMapViewUpdate,
     this.onMapZoomChanged,
     this.extraJavaScriptChannels = const [],
@@ -106,7 +103,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   bool _mapSyncScheduled = false;
   AppLayout? _mapLayout;
   int _mapDocument = 0;
-  int _mapTapLease = 0;
   int _regionGeneration = 0;
   bool _userMovedRegion = false;
 
@@ -115,10 +111,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       widget.boundsPadding ??
       const EdgeInsets.all(24);
 
-  MapBounds? get _cameraBounds => widget.cameraRevision != null
-      ? null
-      : widget.flyToBounds ??
-            (widget.overlayPanel != null ? widget.initialMapBounds : null);
+  MapBounds? get _cameraBounds =>
+      widget.flyToBounds ??
+      (widget.overlayPanel != null ? widget.initialMapBounds : null);
 
   // Bounds and panel measurements must belong to the same completed layout.
   // Coalesce a target change and a physical viewport change into one move.
@@ -158,9 +153,11 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       throw StateError('Map layout is unavailable');
     }
     final logicalSize = box.size;
+    final waitForCamera = widget.achievementRegion?.outline != null;
     final result = await controller
         .callAsyncJavaScript(
-          functionBody: 'return await window.captureMapScreenshot();',
+          functionBody:
+              'return await window.captureMapScreenshot($waitForCamera);',
         )
         .timeout(const Duration(seconds: 20));
     final value = result?.value;
@@ -229,21 +226,13 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   @override
   void didUpdateWidget(BaseMapWebview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((oldWidget.onMapTap != null) != (widget.onMapTap != null) ||
-        oldWidget.onCoordinateTap != widget.onCoordinateTap ||
-        oldWidget.mapTapRevision != widget.mapTapRevision) {
-      _mapTapLease++;
+    if ((oldWidget.onMapTap != null) != (widget.onMapTap != null)) {
       unawaited(_syncMapTapListener());
     }
     // An in-flight replacement is not a clear. Keep the current viewport
     // until the next boundary is ready, even when loading takes several frames.
-    if (!widget.achievementRegionLoading &&
-        (oldWidget.achievementRegionLoading ||
-            oldWidget.cameraRevision != widget.cameraRevision ||
-            (widget.cameraRevision != null &&
-                oldWidget.boundsPadding != widget.boundsPadding) ||
-            oldWidget.achievementRegionGeoJson !=
-                widget.achievementRegionGeoJson)) {
+    if (widget.achievementRegion != oldWidget.achievementRegion &&
+        widget.achievementRegion?.loading != true) {
       _userMovedRegion = false;
       unawaited(_syncAchievementRegion());
     }
@@ -256,12 +245,12 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
 
     if (oldWidget.mapRendererProxy != widget.mapRendererProxy ||
-        (widget.flyToView != null && oldWidget.flyToView != widget.flyToView) ||
-        (_cameraBounds != null &&
-            (oldWidget.flyToBounds != widget.flyToBounds ||
-                oldWidget.initialMapBounds != widget.initialMapBounds ||
-                oldWidget.boundsPadding != widget.boundsPadding ||
-                oldWidget.overlayPanel != widget.overlayPanel))) {
+        oldWidget.flyToBounds != widget.flyToBounds ||
+        (widget.overlayPanel != null &&
+            oldWidget.initialMapBounds != widget.initialMapBounds) ||
+        oldWidget.flyToView != widget.flyToView ||
+        oldWidget.boundsPadding != widget.boundsPadding ||
+        oldWidget.overlayPanel != widget.overlayPanel) {
       _scheduleMapSync();
     }
   }
@@ -269,38 +258,14 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   Future<void> _syncMapTapListener() async {
     if (!mounted || !_readyForDisplay) return;
     try {
-      final enabled = widget.onMapTap != null || widget.onCoordinateTap != null;
       await runJavaScript(
-        'window.setMapTapEnabled?.($_mapDocument, $_mapTapLease, $enabled);',
+        'window.setMapTapEnabled?.(${widget.onMapTap != null});',
       );
     } catch (error, stackTrace) {
       log.error(
         '[base_map_webview] Updating map tap listener failed: $error',
         stackTrace,
       );
-    }
-  }
-
-  void _handleMapTap(Object? data) {
-    if (data is! String) return;
-    final dynamic payload;
-    try {
-      payload = jsonDecode(data);
-    } on FormatException {
-      return;
-    }
-    // Single taps are delayed to distinguish a double tap. Don't dispatch a
-    // pending gesture to a different tab, selection or document.
-    if (payload is! Map ||
-        payload['document'] != _mapDocument ||
-        payload['lease'] != _mapTapLease) {
-      return;
-    }
-    widget.onMapTap?.call();
-    final lng = payload['lng'];
-    final lat = payload['lat'];
-    if (lng is num && lat is num && lng.isFinite && lat.abs() <= 90) {
-      widget.onCoordinateTap?.call((lng: lng.toDouble(), lat: lat.toDouble()));
     }
   }
 
@@ -313,8 +278,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           'north': bounds.north,
         };
 
-  Map<String, double> get _paddingParams {
-    final padding = _boundsPadding;
+  static Map<String, double> _paddingParams(EdgeInsets padding) {
     return {
       'top': padding.top,
       'right': padding.right,
@@ -330,20 +294,17 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if (controller == null || !_readyForDisplay) return;
     final document = _mapDocument;
     final generation = ++_regionGeneration;
-    final revision = widget.cameraRevision;
-    final feature = revision == null ? null : widget.achievementRegionGeoJson;
+    final region = widget.achievementRegion;
+    final outline = region?.outline;
     // An acknowledgement only means JS accepted the command. A reload can
     // interrupt its animation, so refit unless the user moved the camera.
-    final bounds = feature != null && !_userMovedRegion
-        ? widget.flyToBounds
-        : null;
     final command = jsonEncode({
       'document': document,
       'generation': generation,
-      'revision': revision ?? 0,
-      'featureGeoJson': feature,
-      'bounds': _boundsParams(bounds),
-      'padding': _paddingParams,
+      'revision': region?.revision,
+      'featureGeoJson': outline?.featureGeojson,
+      'bounds': _boundsParams(_userMovedRegion ? null : outline?.bounds),
+      'padding': _paddingParams(region?.padding ?? EdgeInsets.zero),
     });
     bool isCurrent() =>
         mounted && document == _mapDocument && generation == _regionGeneration;
@@ -362,7 +323,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     } catch (error, stackTrace) {
       if (!isCurrent()) return;
       log.error('[base_map_webview] Region sync failed: $error', stackTrace);
-      if (feature == null && retryClear) {
+      if (outline == null && retryClear) {
         unawaited(_syncAchievementRegion(retryClear: false));
       }
     }
@@ -379,7 +340,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     _pendingMapDataSync = false;
     final view = widget.flyToView;
     final boundsJson = jsonEncode(_boundsParams(_cameraBounds));
-    final paddingJson = jsonEncode(_paddingParams);
+    final paddingJson = jsonEncode(_paddingParams(_boundsPadding));
     final viewJson = view == null
         ? 'null'
         : jsonEncode({'lng': view.lng, 'lat': view.lat, 'zoom': view.zoom});
@@ -483,50 +444,62 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if (!mounted) return;
     _webViewController = controller;
 
+    WebMessageListener mapListener(
+      String name, {
+      bool Function(WebMessage?)? accept,
+      required OnPostMessageCallback onPostMessage,
+    }) => WebMessageListener(
+      jsObjectName: name,
+      allowedOriginRules: {'*'},
+      onPostMessage: (message, origin, isMainFrame, reply) {
+        if (!mounted || !isMainFrame || accept?.call(message) == false) return;
+        onPostMessage(message, origin, isMainFrame, reply);
+      },
+    );
+
     // Add web message listeners (JS channels) before loading the page.
     // These create window.channelName.postMessage(str) objects on the JS side,
     // matching the calling convention of webview_flutter's addJavaScriptChannel.
     await Future.wait([
       if (widget.onMapAttributionChanged != null)
         controller.addWebMessageListener(
-          WebMessageListener(
-            jsObjectName: 'onMapAttributionChanged',
-            allowedOriginRules: {'*'},
+          mapListener(
+            'onMapAttributionChanged',
             onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-              if (!mounted || !isMainFrame) return;
               widget.onMapAttributionChanged?.call(message?.data == 'true');
             },
           ),
         ),
       controller.addWebMessageListener(
-        WebMessageListener(
-          jsObjectName: 'onMapTap',
-          allowedOriginRules: {'*'},
+        mapListener(
+          'onMapTap',
+          accept: (_) => _readyForDisplay,
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted || !_readyForDisplay || !isMainFrame) return;
-            _handleMapTap(message?.data);
+            widget.onMapTap?.call();
           },
         ),
       ),
       controller.addWebMessageListener(
-        WebMessageListener(
-          jsObjectName: 'onMapMoved',
-          allowedOriginRules: {'*'},
+        mapListener(
+          'onMapMoved',
+          accept: (_) => _readyForDisplay,
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted || !isMainFrame || !_readyForDisplay) return;
-            if (widget.cameraRevision != null) _userMovedRegion = true;
+            if (widget.achievementRegion?.outline != null) {
+              _userMovedRegion = true;
+            }
             widget.onMapMoved?.call();
           },
         ),
       ),
       controller.addWebMessageListener(
-        WebMessageListener(
-          jsObjectName: 'readyForDisplay',
-          allowedOriginRules: {'*'},
+        mapListener(
+          'readyForDisplay',
+          // A late message from the previous page must not finish a reload.
+          // Early platform errors can arrive before the document ID is set.
+          accept: (message) =>
+              !_readyForDisplay &&
+              (message?.data == '$_mapDocument' || message?.data == ''),
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted || !isMainFrame || _readyForDisplay) return;
-            final document = int.tryParse(message?.data?.toString() ?? '');
-            if (document != null && document != _mapDocument) return;
             final recoveredAfterReload = _webGlRecoveryReloadInProgress;
             _webGlRecoveryReloadInProgress = false;
             _updateLocationMarker();
@@ -535,7 +508,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
             });
             unawaited(_syncMapTapListener());
             if (_pendingMapDataSync) unawaited(_syncMapDataAndCamera());
-            if (widget.cameraRevision != null) {
+            if (widget.achievementRegion?.outline != null) {
               unawaited(_syncAchievementRegion());
             }
             if (recoveredAfterReload) {
@@ -547,22 +520,18 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         ),
       ),
       controller.addWebMessageListener(
-        WebMessageListener(
-          jsObjectName: 'onWebGLContextEvent',
-          allowedOriginRules: {'*'},
+        mapListener(
+          'onWebGLContextEvent',
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted) return;
             final data = message?.data;
             _handleWebGlContextEvent(data is String ? data : data.toString());
           },
         ),
       ),
       controller.addWebMessageListener(
-        WebMessageListener(
-          jsObjectName: 'onMapViewChanged',
-          allowedOriginRules: {'*'},
+        mapListener(
+          'onMapViewChanged',
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted) return;
             final data = message?.data;
             if (data is String) {
               _handleMapViewPush(data);
@@ -571,11 +540,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         ),
       ),
       controller.addWebMessageListener(
-        WebMessageListener(
-          jsObjectName: 'onMapZoomChanged',
-          allowedOriginRules: {'*'},
+        mapListener(
+          'onMapZoomChanged',
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (!mounted) return;
             final data = message?.data;
             if (data is String) {
               _handleMapZoomPush(data);
@@ -624,8 +591,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     final lngParam = mapView?.lng.toString() ?? 'null';
     final latParam = mapView?.lat.toString() ?? 'null';
     final zoomParam = mapView?.zoom.toString() ?? 'null';
-    // Region bounds are applied with their outline when the bridge is ready.
-    final bounds = _cameraBounds ?? widget.initialMapBounds;
+    final bounds = widget.flyToBounds ?? widget.initialMapBounds;
     final boundsPadding = _boundsPadding;
 
     debugPrint('Injecting lng: $lngParam');
@@ -892,13 +858,12 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
             return NavigationActionPolicy.CANCEL;
           },
           onLoadStart: (controller, url) {
-            if (!mounted) return;
-            _mapDocument++;
-            if (_readyForDisplay) setState(() => _readyForDisplay = false);
-            widget.onMapAttributionChanged?.call(false);
+            if (mounted) widget.onMapAttributionChanged?.call(false);
           },
           onLoadStop: (controller, url) {
             if (!mounted) return;
+            _mapDocument++;
+            if (_readyForDisplay) setState(() => _readyForDisplay = false);
             debugPrint('Page finished loading: $url');
             _injectApiEndpoint();
           },

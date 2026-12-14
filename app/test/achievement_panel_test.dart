@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/achievement_body.dart';
@@ -12,7 +10,6 @@ import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/body/achievement/shared/achievement_region_rows.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
-import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
 import 'package:memolanes/common/component/capsule_style_bar_content.dart';
@@ -20,10 +17,11 @@ import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
-import 'package:memolanes/theme/app_theme.dart';
+import 'package:memolanes/theme/app_colors.dart';
 import 'package:provider/provider.dart';
 
 import 'support/achievement_region_fixtures.dart';
+import 'support/localized_test_app.dart';
 import 'support/no_location_gps.dart';
 
 const _country = GeoEntityId(field0: 1);
@@ -32,6 +30,7 @@ const _locked = GeoEntityId(field0: 3);
 const _header = ValueKey('achievement-panel-header');
 const _toggle = ValueKey('achievement-panel-toggle');
 const _fade = ValueKey('achievement-top-fade');
+const _bottomFade = ValueKey('achievement-bottom-fade');
 
 class _Api implements RustLibApi {
   @override
@@ -118,32 +117,7 @@ Future<AchievementRegionExplorerController> _pumpPanel(
       ),
     ),
   );
-  const loader = AppTranslationLoader();
-  await tester.runAsync(() async {
-    await loader.load('assets/translations', locale);
-    await tester.pumpWidget(
-      EasyLocalization(
-        supportedLocales: [locale],
-        startLocale: locale,
-        path: 'assets/translations',
-        assetLoader: loader,
-        saveLocale: false,
-        child: Builder(
-          builder: (context) => MaterialApp(
-            theme: AppTheme.light,
-            localizationsDelegates: [
-              ...GlobalMaterialLocalizations.delegates,
-              ...context.localizationDelegates,
-            ],
-            supportedLocales: context.supportedLocales,
-            locale: context.locale,
-            home: shell,
-          ),
-        ),
-      ),
-    );
-    await tester.pump(const Duration(seconds: 1));
-  });
+  await pumpLocalizedApp(tester, shell, locale: locale);
   await tester.pumpAndSettle();
   return controller;
 }
@@ -151,12 +125,7 @@ Future<AchievementRegionExplorerController> _pumpPanel(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-          const MethodChannel('plugins.flutter.io/shared_preferences'),
-          (call) async => call.method == 'getAll' ? <String, Object>{} : null,
-        );
-    await EasyLocalization.ensureInitialized();
+    await initializeTestLocalization();
     RustLib.initMock(api: _Api());
   });
   tearDownAll(RustLib.dispose);
@@ -314,6 +283,44 @@ void main() {
   );
 
   testWidgets(
+    'bottom fade softens clipped rows and vanishes at the end of the list',
+    (tester) async {
+      final controller = await _pumpPanel(tester);
+      final fade = find.byKey(_bottomFade);
+      final position = Scrollable.of(tester.element(find.text('Explored Area')))
+          .position;
+      LinearGradient gradient() {
+        final box = tester.widget<DecoratedBox>(fade);
+        return (box.decoration as BoxDecoration).gradient! as LinearGradient;
+      }
+
+      expect(gradient().begin, Alignment.bottomCenter);
+      expect(gradient().colors.first.a, 1);
+      expect(gradient().colors.last.a, 0);
+      expect(
+        tester.getBottomLeft(fade).dy,
+        tester.getBottomLeft(find.byType(AchievementScrollFade)).dy,
+      );
+      position.jumpTo(
+        position.maxScrollExtent - tester.getSize(fade).height / 2,
+      );
+      await tester.pumpAndSettle();
+      expect(gradient().colors.first.a, .5);
+      await tester.dragFrom(tester.getCenter(fade), const Offset(0, -80));
+      await tester.pumpAndSettle();
+      expect(fade, findsNothing);
+      expect(position.extentAfter, 0);
+      controller.showCountryRanking();
+      await tester.pumpAndSettle();
+      expect(
+        fade,
+        findsNothing,
+        reason: 'the short country list fits the card',
+      );
+    },
+  );
+
+  testWidgets(
     'region lists fade below the fixed summary and reset on navigation',
     (tester) async {
       final controller = await _pumpPanel(
@@ -331,6 +338,7 @@ void main() {
       final sort = find.byType(AchievementRegionSortControl);
       final listTop = tester.getTopLeft(find.byType(AchievementScrollFade)).dy;
       expect(fade, findsNothing);
+      expect(find.byKey(_bottomFade), findsOneWidget);
       expect(
         listTop,
         greaterThan(tester.getBottomLeft(find.byKey(_header)).dy),
@@ -426,6 +434,11 @@ void main() {
     expect(find.text('1'), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
     expect(tester.getCenter(flags.first).dx, tester.getCenter(flags.last).dx);
+    expect(find.byType(AchievementProgressLine), findsNothing);
+    final area = tester.getRect(find.text('12345.67'));
+    final rate = tester.getRect(find.text('12.500%'));
+    expect(rate.left, greaterThan(tester.getTopRight(find.text('km²')).dx));
+    expect(rate.center.dy, inInclusiveRange(area.top, area.bottom));
     await tester.tap(find.text('解锁率'));
     await tester.pumpAndSettle();
     expect(
@@ -437,6 +450,91 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.showingRegions, isFalse);
   });
+
+  testWidgets(
+    'region details keep the back button above the left-aligned summary',
+    (tester) async {
+      final controller = await _pumpPanel(
+        tester,
+        size: const Size(320, 480),
+        locale: const Locale('zh', 'CN'),
+        loadRoot: () async => {
+          _country: regionRow(
+            'country.CAN',
+            children: true,
+            area: 25000000,
+            total: 250000000000,
+          ),
+        },
+      );
+      controller.select(_country);
+      await tester.pumpAndSettle();
+      void checkHeader(Finder name) {
+        final bar = tester.widget<CapsuleBarContent>(
+          find.byType(CapsuleBarContent),
+        );
+        expect(bar.title, isNull);
+        expect(bar.showTitleBackground, isFalse);
+        final header = tester.getRect(find.byKey(_header));
+        final back = tester.getCenter(find.byIcon(Icons.arrow_back_ios_new));
+        final toggle = tester.getCenter(find.byKey(_toggle));
+        expect(back.dx - header.left, lessThan(48));
+        expect(header.right - toggle.dx, lessThan(48));
+        expect(back.dy, toggle.dy);
+        expect(
+          tester.getTopLeft(name).dy - header.bottom,
+          greaterThanOrEqualTo(8),
+        );
+        expect(tester.getTopLeft(name).dx, header.left + 24);
+      }
+
+      expect(find.byType(AchievementProgressLine), findsNothing);
+      final name = find.text('加拿大');
+      checkHeader(name);
+      final visited = find.text('25.00 km²');
+      final total = find.text(' / 25.00 万 km²');
+      final rate = find.text('0.010%');
+      final left = tester.getTopLeft(name).dx;
+      expect(tester.getTopLeft(visited).dx, left);
+      expect(tester.getTopLeft(rate).dx, left);
+      expect(rate.hitTestable(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(name).dy,
+        lessThan(tester.getTopLeft(visited).dy),
+      );
+      expect(
+        tester.getTopLeft(total).dx,
+        greaterThanOrEqualTo(tester.getTopRight(visited).dx),
+      );
+      expect(
+        tester.getBottomLeft(visited).dy,
+        lessThan(tester.getTopLeft(rate).dy),
+      );
+
+      final colors = tester.element(name).appColors;
+      final primary = tester.widget<Text>(visited).style!;
+      expect(primary.color, colors.deepGreen);
+      expect(
+        primary.fontWeight!.value,
+        greaterThanOrEqualTo(FontWeight.w700.value),
+      );
+      for (final field in [total, rate]) {
+        final secondary = tester.widget<Text>(field).style!;
+        expect(secondary.color, colors.mutedInkColor);
+        expect(secondary.fontSize, lessThan(primary.fontSize!));
+      }
+
+      controller.select(_province);
+      await tester.pumpAndSettle();
+      checkHeader(find.text('Ontario').first);
+      expect(find.text('10.00 m²'), findsOneWidget);
+      expect(find.text(' / 20.00 m²'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
+      await tester.pumpAndSettle();
+      expect(name, findsOneWidget);
+      expect(rate, findsOneWidget);
+    },
+  );
 
   testWidgets('loading, error and empty country lists use the same card', (
     tester,
@@ -513,7 +611,9 @@ void main() {
       await tester.tap(find.byKey(_toggle));
       await tester.pumpAndSettle();
       expect(controller.collapsed, collapsed);
+      expect(controller.canTakeScreenshot, collapsed);
       if (collapsed) {
+        expect(controller.selectedSummary?.name, 'Ontario');
         expect(find.text('Expand all'), findsOneWidget);
         expect(find.text('Ontario'), findsNothing);
       }
@@ -530,9 +630,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.outline?.entityId, _country);
     expect(find.text('Ontario'), findsOneWidget);
+    final beforeBack = controller.cameraRevision;
     await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
     await tester.pumpAndSettle();
     expect(find.text('Countries & Regions'), findsOneWidget);
+    expect(controller.cameraRevision, beforeBack);
     expect(controller.outline, isNull);
     expect(controller.parent, isNull);
   });
@@ -550,6 +652,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.collapsed, isTrue);
     expect(find.byKey(_toggle).hitTestable(), findsOneWidget);
+    expect(controller.canTakeScreenshot, isFalse);
     expect(controller.outline, isNull);
     expect(tester.takeException(), isNull);
   });
@@ -565,6 +668,19 @@ void main() {
     expect(controller.outline?.entityId, _country);
     expect(controller.parent, _country);
     expect(find.text('Ontario'), findsOneWidget);
+    expect(find.text('50.000%').first.hitTestable(), findsOneWidget);
+    final back = find.byIcon(Icons.arrow_back_ios_new);
+    final backPosition = tester.getCenter(back);
+    await tester.ensureVisible(find.text('Ontario'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(back), backPosition);
+    await tester.tap(find.text('Ontario'));
+    await tester.pumpAndSettle();
+    expect(controller.selectedId, _province);
+    expect(find.text('Ontario').first.hitTestable(), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(controller.selectedId, _country);
     final layout = AppLayoutScope.of(tester.element(find.byKey(_header)));
     final padding = layout.achievementFitPadding(false);
     expect(

@@ -6,13 +6,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:provider/provider.dart';
 
+import 'support/fake_preferences.dart';
+import 'support/localized_test_app.dart';
 import 'support/no_location_gps.dart';
 
 const _bounds = MapBounds(west: 120, south: 30, east: 121, north: 31);
 const _feature = '{"type":"Feature","id":1,"properties":{},"geometry":null}';
+const _outline = RegionGeometry(
+  entityId: GeoEntityId(field0: 1),
+  worldview: Worldview.iso,
+  bounds: _bounds,
+  featureGeojson: _feature,
+);
 
 class _Renderer extends Fake implements api.MapRendererProxy {}
 
@@ -116,30 +125,28 @@ class _Fixture {
 
   Future<void> show({
     int? revision,
-    int? tapRevision,
+    bool hasRegion = true,
     bool loading = false,
     double bottom = 300,
     VoidCallback? recordTap,
-    ValueChanged<MapCoordinate>? coordinateTap,
     MapBounds? journey,
   }) async {
-    await tester.pumpWidget(
-      ChangeNotifierProvider<GpsManager>.value(
-        value: gps,
-        child: MaterialApp(
-          home: BaseMapWebview(
-            mapRendererProxy: renderer,
-            cameraRevision: revision,
-            mapTapRevision: tapRevision,
-            achievementRegionGeoJson: revision == null ? null : _feature,
-            achievementRegionLoading: loading,
-            flyToBounds: revision == null ? journey : _bounds,
-            boundsPadding: EdgeInsets.only(bottom: bottom),
-            onMapTap: recordTap,
-            onCoordinateTap: coordinateTap,
-          ),
-        ),
-      ),
+    final map = BaseMapWebview(
+      mapRendererProxy: renderer,
+      achievementRegion: revision == null
+          ? null
+          : (
+              revision: revision,
+              outline: hasRegion && !loading ? _outline : null,
+              loading: loading,
+              padding: EdgeInsets.only(bottom: bottom),
+            ),
+      flyToBounds: journey,
+      onMapTap: recordTap,
+    );
+    await pumpLocalizedApp(
+      tester,
+      ChangeNotifierProvider<GpsManager>.value(value: gps, child: map),
     );
     await tester.pumpAndSettle();
   }
@@ -150,58 +157,63 @@ class _Fixture {
   }
 
   Future<void> reload(int document) async {
-    webView.platform.params.onLoadStart!(native, WebUri('about:blank'));
+    webView.platform.params.onLoadStop!(native, WebUri('about:blank'));
     controller.push('readyForDisplay', document);
     await tester.pumpAndSettle();
   }
 }
 
 void main() {
-  testWidgets('entering Achievements keeps the map and retires old taps', (
-    tester,
-  ) async {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(initializeTestLocalization);
+
+  testWidgets('only Record handles taps on the shared map', (tester) async {
     final map = _Fixture(tester);
     var taps = 0;
-    final points = <MapCoordinate>[];
     await map.show(recordTap: () => taps++);
     await map.connect();
     final state = tester.state(find.byType(InAppWebView));
     final bridge = map.controller;
-    bridge.push('onMapTap', {'document': 0, 'lease': 0});
+    bridge.push('onMapTap');
     expect(taps, 1);
     bridge.scripts.clear();
-    await map.show(coordinateTap: points.add);
+    await map.show(); // Opening the overview has no region or camera request.
     expect(tester.state(find.byType(InAppWebView)), same(state));
-    expect(bridge.scripts.single, contains('setMapTapEnabled?.(0, 1, true)'));
-    const point = {'document': 0, 'lease': 1, 'lng': 120, 'lat': 30.5};
-    bridge.push('onMapTap', {...point, 'lease': 0});
-    bridge.push('onMapTap', {...point, 'document': -1});
-    bridge.push('onMapTap', {...point, 'lat': 91});
-    bridge.push('onMapTap', point);
-    expect(points, [(lng: 120.0, lat: 30.5)]);
+    expect(bridge.scripts, contains(contains('setMapTapEnabled?.(false)')));
+    expect(bridge.commands, isEmpty);
+    await map.show(revision: 1);
+    bridge.push('onMapTap');
     expect(taps, 1);
+    expect(bridge.commands, hasLength(1));
+
+    await map.show(recordTap: () => taps++);
+    expect(bridge.scripts, contains(contains('setMapTapEnabled?.(true)')));
+    bridge.push('onMapTap');
+    expect(taps, 2);
   });
 
-  testWidgets(
-    'changing list levels retires a delayed tap without moving the camera',
-    (tester) async {
-      final map = _Fixture(tester);
-      final points = <MapCoordinate>[];
-      await map.show(revision: 1, tapRevision: 1, coordinateTap: points.add);
-      await map.connect();
-      await map.show(revision: 1, tapRevision: 2, coordinateTap: points.add);
-      const point = {'document': 0, 'lng': 121, 'lat': 31};
-      map.controller.push('onMapTap', {...point, 'lease': 0});
-      expect(points, isEmpty);
-      map.controller.push('onMapTap', {...point, 'lease': 1});
-      expect(points, [(lng: 121.0, lat: 31.0)]);
-      expect(map.controller.commands, hasLength(1));
-    },
-  );
+  testWidgets('back clears only the mask until the tab changes', (
+    tester,
+  ) async {
+    final map = _Fixture(tester);
+    await map.show(revision: 1);
+    await map.connect();
+    await map.show(revision: 1, hasRegion: false);
+    final commands = map.controller.commands;
+    expect(commands, hasLength(2));
+    expect(commands.last['revision'], 1);
+    expect(commands.last['featureGeoJson'], isNull);
+    expect(commands.last['bounds'], isNull);
+    await map.show();
+    expect(commands, hasLength(3));
+    expect(commands.last['revision'], isNull);
+    expect(commands.last['bounds'], isNull);
+  });
 
   testWidgets('selection, padding changes and reloads respect manual panning', (
     tester,
   ) async {
+    await FakePreferences().install();
     final map = _Fixture(tester);
     final commands = map.controller.commands;
     await map.show(revision: 1);
@@ -249,13 +261,13 @@ void main() {
     final commands = map.controller.commands;
     await map.show(revision: 1);
     await map.connect();
-    await map.show(loading: true);
+    await map.show(revision: 1, loading: true);
     expect(commands, hasLength(1));
     await map.show(revision: 2);
     expect(commands.map((command) => command['revision']), [1, 2]);
 
     // A missing boundary or leaving the tab must still clear the old mask.
-    await map.show(loading: true);
+    await map.show(revision: 2, loading: true);
     await map.show();
     expect(commands, hasLength(3));
     expect(commands.last['featureGeoJson'], isNull);

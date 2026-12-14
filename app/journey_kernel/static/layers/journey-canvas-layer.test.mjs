@@ -45,19 +45,17 @@ function fixture(t, bg, fg) {
     },
     triggerRepaint() {},
   };
-  const callbacks = new Set();
-  const provider = {
-    getViewRange: () => [0, 0, 1, 1, 4],
-    registerTileBufferCallback: (callback) => callbacks.add(callback),
-    unregisterTileBufferCallback: (callback) => callbacks.delete(callback),
-  };
+  const provider = { getViewRange: () => [0, 0, 1, 1, 4] };
   const layer = new JourneyCanvasLayer(map, provider, "canvas-test", bg, fg);
+  provider.registerTileBufferCallback = () => {};
+  provider.unregisterTileBufferCallback = () => {};
   layer.initialize();
   return {
-    map,
     layer,
-    callbacks,
     allocations: () => allocations,
+    detachLayer() {
+      map.removeLayer();
+    },
     pixel: (x, y) =>
       Array.from(
         output.data.slice(
@@ -90,7 +88,7 @@ test("display readiness requires an attached layer and a prepared canvas", (t) =
   f.draw([]);
   assert.equal(f.layer.isReadyForDisplay(), true);
 
-  f.map.removeLayer();
+  f.detachLayer();
   assert.equal(f.layer.isReadyForDisplay(), false);
 });
 
@@ -101,21 +99,6 @@ test("remove resets display readiness", (t) => {
 
   f.layer.remove();
   assert.equal(f.layer.isReadyForDisplay(), false);
-  assert.equal(f.map.getLayer(), undefined);
-  assert.equal(f.callbacks.size, 0);
-});
-
-test("a replacement style can reuse the layer name without transferring ownership", (t) => {
-  const f = fixture(t);
-  f.draw([]);
-  assert.equal(f.callbacks.size, 1);
-  const replacement = { id: "canvas-test", type: "background" };
-  f.map.removeLayer();
-  f.map.addLayer(replacement);
-  assert.equal(f.layer.isReadyForDisplay(), false);
-  f.layer.remove();
-  assert.equal(f.map.getLayer(), replacement);
-  assert.equal(f.callbacks.size, 0);
 });
 
 test("feather keeps solid track cores and untouched fog outside one cell", (t) => {

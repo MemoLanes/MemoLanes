@@ -4,18 +4,17 @@ import 'dart:ui' as ui;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/map/screenshot/screenshot_composition.dart';
 import 'package:memolanes/body/map/screenshot/screenshot_preview_page.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/log.dart';
-import 'package:memolanes/src/rust/journey_header.dart';
 
 Future<void> showMapScreenshotPreview(
   BuildContext context, {
   required BaseMapWebviewState? map,
   required bool Function() isActive,
-  DateTimeRange? timeRange,
-  JourneyHeader? journey,
+  ScreenshotInfo? info,
 }) async {
   final loading = GlobalLoadingManager.instance;
   if (loading.isLoading || loading.isNavigationBlocked) {
@@ -38,8 +37,7 @@ Future<void> showMapScreenshotPreview(
       builder: (_) => ScreenshotPreviewPage(
         map: screenshot.image,
         logicalSize: screenshot.logicalSize,
-        timeRange: timeRange,
-        journey: journey,
+        info: info,
       ),
     );
     final saved = await Navigator.of(context).push(route);

@@ -38,7 +38,8 @@ interface MapView {
 interface AchievementRegionCommand {
   document: number;
   generation: number;
-  revision: number;
+  /** Null when leaving Achievements. A missing feature only clears the mask. */
+  revision: number | null;
   featureGeoJson: string | null;
   bounds: MapBounds | null;
   padding: MapPadding;
@@ -55,11 +56,7 @@ declare global {
     readyForDisplay?: FlutterMessageChannel;
     onMapMoved?: FlutterMessageChannel;
     onMapTap?: FlutterMessageChannel;
-    setMapTapEnabled?: (
-      document: number,
-      lease: number,
-      enabled: boolean,
-    ) => void;
+    setMapTapEnabled?: (enabled: boolean) => void;
     applyAchievementRegionCommand?: (
       command: AchievementRegionCommand,
     ) => false | { document: number; generation: number };
@@ -74,7 +71,7 @@ declare global {
       flyto?: boolean,
     ) => void;
     getCurrentMapView?: () => string;
-    captureMapScreenshot?: () => Promise<string>;
+    captureMapScreenshot?: (waitForCamera?: boolean) => Promise<string>;
     getMapAttribution?: () => string | null;
     refreshMapData?: () => Promise<boolean | null>;
     flyToBounds?: (bounds: MapBounds, padding: MapPadding) => void;
@@ -298,12 +295,12 @@ export class FlutterBridge {
       else reveal();
     };
     const refitAfterResize = () => {
-      if (!selection) return;
+      if (!selection?.featureGeoJson) return;
       // Wait for resize's own moveend. A newer command may already have
       // fitted this size, even if the previous padding also fit on screen.
       queueMicrotask(() => {
         if (
-          !selection ||
+          !selection?.featureGeoJson ||
           (canvas.clientWidth === fittedWidth &&
             canvas.clientHeight === fittedHeight)
         )
@@ -344,14 +341,16 @@ export class FlutterBridge {
       // stop() emits moveend synchronously. Retire the previous reveal first.
       this.map.off("moveend", reveal);
       this.locationFollowController.cancel();
-      this.mapController.cancelCamera({ keepPadding: featureGeoJson !== null });
+      // Back to the country list only removes the mask. Resetting absolute
+      // padding would visibly move the globe away from the card.
+      this.mapController.cancelCamera({ keepPadding: revision !== null });
       // Refitting the same region as the card collapses keeps its mask live.
       if (drawnFeature !== null && drawnFeature !== featureGeoJson) {
         setRegion?.(null);
         drawnFeature = null;
       }
-      selection = featureGeoJson === null ? undefined : command;
-      if (selection) fit();
+      selection = revision === null ? undefined : command;
+      if (featureGeoJson) fit();
       return { document, generation };
     };
   }
@@ -362,33 +361,15 @@ export class FlutterBridge {
   setupFlutterCallableMethods(): void {
     const documentId = window.EXTERNAL_PARAMS?.achievement_map_document;
     let stopObservingTaps: (() => void) | undefined;
-    let tapLease = -1;
-    window.setMapTapEnabled = (document, lease, enabled) => {
-      if (document !== documentId || lease <= tapLease) return;
-      tapLease = lease;
-      stopObservingTaps?.();
-      stopObservingTaps = enabled
-        ? observeSingleMapTap(this.map, (event) => {
-            const rect = this.map.getCanvas().getBoundingClientRect();
-            const point = new maplibregl.Point(
-              event.clientX - rect.left,
-              event.clientY - rect.top,
-            );
-            const coordinate = this.map.unproject(point);
-            // Outside a globe, unproject returns the nearest horizon point.
-            const onSurface = point.dist(this.map.project(coordinate)) < 2;
-            return () =>
-              window.onMapTap?.postMessage(
-                JSON.stringify({
-                  document,
-                  lease,
-                  ...(onSurface
-                    ? { lng: coordinate.lng, lat: coordinate.lat }
-                    : {}),
-                }),
-              );
-          })
-        : undefined;
+    window.setMapTapEnabled = (enabled) => {
+      if (enabled) {
+        stopObservingTaps ??= observeSingleMapTap(this.map, () => {
+          window.onMapTap?.postMessage("");
+        });
+      } else {
+        stopObservingTaps?.();
+        stopObservingTaps = undefined;
+      }
     };
     this.map.once("remove", () => stopObservingTaps?.());
     if (typeof documentId === "number")
@@ -424,7 +405,11 @@ export class FlutterBridge {
 
     // Refresh map data - allows Flutter to trigger a data refresh
     window.refreshMapData = () => this.mapController.refreshMapData();
-    window.captureMapScreenshot = () => this.mapController.captureScreenshot();
+    window.captureMapScreenshot = async (waitForCamera = false) => {
+      // The camera can still be fitting the region after the card closes.
+      if (waitForCamera && this.map.isMoving()) await this.map.once("moveend");
+      return this.mapController.captureScreenshot();
+    };
 
     // Focus a journey within the visible area above its Flutter detail card.
     window.flyToBounds = (bounds, padding) => this.fitBounds(bounds, padding);

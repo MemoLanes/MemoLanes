@@ -23,8 +23,7 @@ use geo_data_format::{
 use memolanes_core::{
     api::achievement::{
         activate_geo_data, get_explored_area, get_explored_area_by_layer, region_detail,
-        region_level_view, region_levels, region_path_at, AchievementLayer, GeoEntityId,
-        RegionKind, Worldview,
+        region_level_view, region_levels, AchievementLayer, GeoEntityId, RegionKind, Worldview,
     },
     api::api,
     api::import::JourneyInfo,
@@ -352,34 +351,6 @@ async fn api_achievement_explored_area_and_region_contract() {
     );
     // Geo is now installed, so the seeded journeys light up region reads.
     assert!(!region_levels().unwrap().is_empty(), "geo → region levels");
-
-    // Map picks follow the same installed hierarchy that supplies the cards.
-    let countries = region_level_view(Default, RegionKind::Admin0)
-        .unwrap()
-        .entries;
-    let china = countries
-        .iter()
-        .find(|(_, row)| row.iso_a3_eh.as_deref() == Some("CHN"))
-        .unwrap()
-        .0;
-    let provinces = region_detail(*china, Default).unwrap().unwrap().children;
-    let hangzhou = region_path_at(120.155, 30.274).unwrap();
-    let jinan = region_path_at(117.12, 36.65).unwrap();
-    assert!(hangzhou.contains(china) && jinan.contains(china));
-    let province =
-        |path: &[GeoEntityId]| *path.iter().find(|id| provinces.contains_key(id)).unwrap();
-    assert_ne!(province(&hangzhou), province(&jinan));
-    assert_eq!(hangzhou, region_path_at(480.155, 30.274).unwrap());
-    assert!(region_path_at(-30.0, 0.0).unwrap().is_empty());
-    for lat in [-90.0, 90.0] {
-        // All meridians meet in the same block at a pole.
-        assert_eq!(
-            region_path_at(0.0, lat).unwrap(),
-            region_path_at(90.0, lat).unwrap()
-        );
-    }
-    assert!(region_path_at(f64::NAN, 0.0).is_err());
-    assert!(region_path_at(0.0, 91.0).is_err());
 
     // --- Unknown-entity contract: with geo installed, an id the asset doesn't
     // know (not "geo absent") must answer empty rather than error. ---
