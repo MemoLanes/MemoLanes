@@ -332,8 +332,7 @@
     "expand": "Expand all",
     "area_units": {
       "square_meters": "m²",
-      "square_kilometers": "km²",
-      "ten_thousand_square_kilometers": "×10k km²"
+      "square_kilometers": "km²"
     },
     "overview": {
       "title": "Total explored area"

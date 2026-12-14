@@ -73,6 +73,8 @@ class FormattedArea {
   String get text => '$value $unit';
 }
 
+final _compactEnglishArea = NumberFormat.compact(locale: 'en');
+
 FormattedArea formatArea(
   BuildContext context,
   double km2, {
@@ -96,7 +98,8 @@ FormattedArea formatArea(
     );
   }
 
-  if (km2 >= 99999.5) {
+  final language = context.locale.languageCode;
+  if (language == 'zh' && km2 >= 99999.5) {
     return FormattedArea(
       value: formatValue(km2 / 10000),
       unit: context.tr('achievement.area_units.ten_thousand_square_kilometers'),
@@ -104,7 +107,9 @@ FormattedArea formatArea(
   }
 
   return FormattedArea(
-    value: formatValue(km2),
+    value: language == 'en' && km2 >= 1000
+        ? _compactEnglishArea.format(km2)
+        : formatValue(km2),
     unit: context.tr('achievement.area_units.square_kilometers'),
   );
 }

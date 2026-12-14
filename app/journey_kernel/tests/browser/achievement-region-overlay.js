@@ -642,20 +642,50 @@ export async function checkAchievementGlobeTransition(check) {
     await select(china, open);
     const beforeBack = window.getCurrentMapView();
     const point = map.project([116.4, 39.9]);
-    window.applyAchievementRegionCommand({
-      document: 33,
-      generation: ++generation,
-      revision: generation,
-      featureGeoJson: null,
-      bounds: null,
-      padding: { top: 24, right: 24, bottom: 24, left: 24 },
-    });
-    await waitForIdle(map);
+    const revision = generation;
+    async function showList(padding) {
+      window.applyAchievementRegionCommand({
+        document: 33,
+        generation: ++generation,
+        revision,
+        featureGeoJson: null,
+        bounds: null,
+        padding,
+      });
+      await waitForIdle(map);
+    }
+    await showList(open);
     check(
       !regionMask(map) &&
         window.getCurrentMapView() === beforeBack &&
         map.project([116.4, 39.9]).dist(point) < 0.01,
       "back from China clears the mask without shifting the visible map",
+    );
+    const smallGlobe = globeZoom();
+    await showList(closed);
+    check(
+      !regionMask(map) &&
+        map.getPadding().bottom === closed.bottom &&
+        map.project([116.4, 39.9]).y > point.y + 80 &&
+        globeZoom() > smallGlobe + 0.5,
+      "collapsing the list moves China down and enlarges it without a mask",
+    );
+    await showList(open);
+    check(
+      !regionMask(map) && map.project([116.4, 39.9]).dist(point) < 1,
+      "expanding the list restores the unobstructed view above it",
+    );
+    map.fire("dragstart");
+    map.jumpTo({ center: [10, 25], zoom: 3 });
+    const manualCenter = map.getCenter();
+    const manualZoom = map.getZoom();
+    await showList(closed);
+    check(
+      !regionMask(map) &&
+        map.getPadding().bottom === closed.bottom &&
+        map.getCenter().distanceTo(manualCenter) < 1 &&
+        Math.abs(map.getZoom() - manualZoom) < 0.001,
+      "collapsing after a manual pan keeps the user's center and zoom",
     );
     const initialHeight = await select(nz, open);
     const largerHeight = await select(nz, closed);

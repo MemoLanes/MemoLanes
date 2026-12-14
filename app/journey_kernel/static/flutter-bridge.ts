@@ -84,6 +84,7 @@ export class FlutterBridge {
   private map: maplibregl.Map;
   private locationMarker: maplibregl.Marker;
   private locationFollowController: LocationFollowController;
+  private lastRegionBounds: MapBounds | null = null;
 
   constructor(mapController: MapController) {
     this.mapController = mapController;
@@ -106,6 +107,8 @@ export class FlutterBridge {
    * Notify Flutter that the map has been moved by user
    */
   notifyMapMoved(): void {
+    // Resizing the list must not undo a manual pan or zoom.
+    this.lastRegionBounds = null;
     if (window.onMapMoved) {
       window.onMapMoved.postMessage("");
     }
@@ -270,9 +273,9 @@ export class FlutterBridge {
       setRegion(JSON.parse(selection.featureGeoJson));
       drawnFeature = selection.featureGeoJson;
     };
-    const fit = () => {
+    const fit = (bounds: MapBounds | null) => {
       if (!selection) return;
-      const { bounds, padding } = selection;
+      const { padding } = selection;
       // Flutter can report its new padding before the native WebView resizes.
       fittedWidth = canvas.clientWidth;
       fittedHeight = canvas.clientHeight;
@@ -307,7 +310,7 @@ export class FlutterBridge {
           return;
         this.map.off("moveend", reveal);
         this.mapController.cancelCamera({ keepPadding: true });
-        fit();
+        fit(selection.bounds);
       });
     };
     this.map.on("resize", refitAfterResize);
@@ -349,8 +352,19 @@ export class FlutterBridge {
         setRegion?.(null);
         drawnFeature = null;
       }
+      const wasShowingList = selection?.featureGeoJson === null;
       selection = revision === null ? undefined : command;
-      if (featureGeoJson) fit();
+      if (!selection) {
+        this.lastRegionBounds = null;
+      } else if (featureGeoJson) {
+        this.lastRegionBounds = selection.bounds;
+        fit(selection.bounds);
+      } else if (wasShowingList) {
+        // Back keeps the camera still. A later card resize can reuse the
+        // previous fit without bringing back its mask.
+        if (this.lastRegionBounds) fit(this.lastRegionBounds);
+        else this.map.easeTo({ padding });
+      }
       return { document, generation };
     };
   }

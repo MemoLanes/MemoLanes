@@ -451,6 +451,31 @@ void main() {
     expect(controller.showingRegions, isFalse);
   });
 
+  testWidgets('English region totals use K and M before the area unit', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(
+      tester,
+      loadRoot: () async => {
+        _country: regionRow(
+          'country.CHN',
+          children: true,
+          area: 25000000,
+          total: 9600000000000,
+        ),
+      },
+      subdivisions: {_province: regionRow('Province', total: 250000000000)},
+    );
+    controller.select(_country);
+    await tester.pumpAndSettle();
+    expect(find.text('25.00 km²'), findsOneWidget);
+    expect(find.text(' / 9.6M km²'), findsOneWidget);
+
+    controller.select(_province);
+    await tester.pumpAndSettle();
+    expect(find.text(' / 250K km²'), findsOneWidget);
+  });
+
   testWidgets(
     'region details keep the back button above the left-aligned summary',
     (tester) async {
