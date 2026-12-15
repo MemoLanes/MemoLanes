@@ -1,5 +1,5 @@
 use criterion::{criterion_group, criterion_main, Criterion};
-use memolanes_core::{
+use memolanes_app::{
     gps_processor::SegmentGapRule, import_data, journey_bitmap::area, journey_bitmap::JourneyBitmap,
 };
 

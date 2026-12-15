@@ -356,9 +356,9 @@ impl OpaqueMldxReader {
     /// `journey_ids = Some(set)` means import only journeys whose id is in `set`.
     pub fn import_journeys(&self, journey_ids: Option<HashSet<String>>) -> Result<()> {
         let mut mldx_reader = self.reader.lock().unwrap();
-        get()
-            .storage
-            .with_db_txn(|txn| mldx_reader.import(txn, journey_ids.as_ref()))?;
+        get().storage.with_db_txn(|txn| {
+            crate::archive::import(&mut mldx_reader, txn, journey_ids.as_ref())
+        })?;
         Ok(())
     }
 }

@@ -1,9 +1,9 @@
 pub mod test_utils;
-use memolanes_core::journey_bitmap::{
+use memolanes_app::journey_bitmap::{
     BitmapPlane, Block, BlockKey, Tile, TileKey, BITMAP_WIDTH, BITMAP_WIDTH_OFFSET,
     MERCATOR_MAX_LATITUDE, POLAR_MAP_WIDTH_OFFSET, TILE_WIDTH, TILE_WIDTH_OFFSET,
 };
-use memolanes_core::{
+use memolanes_app::{
     import_data, journey_bitmap::area, journey_bitmap::JourneyBitmap, renderer::*,
 };
 

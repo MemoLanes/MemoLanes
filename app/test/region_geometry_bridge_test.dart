@@ -30,9 +30,9 @@ void main() {
         (await Directory('${root.path}/$name').create()).path;
 
     final libraryName = switch (Platform.operatingSystem) {
-      'macos' => 'libmemolanes_core.dylib',
-      'linux' => 'libmemolanes_core.so',
-      'windows' => 'memolanes_core.dll',
+      'macos' => 'libmemolanes_app.dylib',
+      'linux' => 'libmemolanes_app.so',
+      'windows' => 'memolanes_app.dll',
       final os => throw UnsupportedError('Unsupported Flutter test host: $os'),
     };
     // Flutter test places the build hook's library outside Cargo's target directory.

@@ -8,7 +8,7 @@ use tempdir::TempDir;
 
 pub mod test_utils;
 
-use memolanes_core::{
+use memolanes_app::{
     achievement::attribution,
     geo::GeoIndex,
     journey_bitmap::{Block, BlockKey, JourneyBitmap, TileKey},

@@ -165,7 +165,7 @@ fn seam_overlap_degrees() -> f64 {
 
 /// Inclusive pixel bounds of all edits in one source tile.
 #[derive(Clone, Copy)]
-pub(crate) struct DirtyRect {
+pub struct DirtyRect {
     min_x: u16,
     min_y: u16,
     max_x: u16,
@@ -174,7 +174,7 @@ pub(crate) struct DirtyRect {
 
 impl DirtyRect {
     const LAST: u16 = (1 << ALL_OFFSET) - 1;
-    pub(crate) const FULL: Self = Self {
+    pub const FULL: Self = Self {
         min_x: 0,
         min_y: 0,
         max_x: Self::LAST,
@@ -199,7 +199,7 @@ impl DirtyRect {
     }
 
     /// Child tile coordinates are relative to the source tile.
-    pub(crate) fn overlaps_child(self, x: i64, y: i64, zoom_delta: i16) -> bool {
+    pub fn overlaps_child(self, x: i64, y: i64, zoom_delta: i16) -> bool {
         let shift = ALL_OFFSET - zoom_delta;
         (i64::from(self.min_x) >> shift..=i64::from(self.max_x) >> shift).contains(&x)
             && (i64::from(self.min_y) >> shift..=i64::from(self.max_y) >> shift).contains(&y)
@@ -229,7 +229,7 @@ impl<'a> BitmapEditor<'a> {
         self.finish_with_regions().into_keys().collect()
     }
 
-    pub(crate) fn finish_with_regions(self) -> HashMap<TileKey, DirtyRect> {
+    pub fn finish_with_regions(self) -> HashMap<TileKey, DirtyRect> {
         self.changed_tiles.unwrap_or_default()
     }
 

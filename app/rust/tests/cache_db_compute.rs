@@ -12,8 +12,8 @@
 pub mod test_utils;
 
 use chrono::{NaiveDate, Utc};
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     cache_db::{self, CacheDb, CacheEntry, LayerKind},
     journey_bitmap::JourneyBitmap,
     journey_data::JourneyData,
@@ -562,7 +562,7 @@ fn range_after_insert_and_invalidation() {
         .unwrap();
 
     cache_db
-        .invalidate(&[memolanes_core::cache_db::CacheEntry {
+        .invalidate(&[memolanes_app::cache_db::CacheEntry {
             date: date("2024-03-20"),
             kind: JourneyKind::DefaultKind,
         }])

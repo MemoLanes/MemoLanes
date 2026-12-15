@@ -1,5 +1,5 @@
-use memolanes_core::api::import::{self as import_api, ImportPreprocessor};
-use memolanes_core::import_data;
+use memolanes_app::api::import::{self as import_api, ImportPreprocessor};
+use memolanes_app::import_data;
 use std::fs;
 
 #[test]

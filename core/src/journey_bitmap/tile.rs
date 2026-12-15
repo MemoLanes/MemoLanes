@@ -127,7 +127,7 @@ impl Tile {
             .map(|(&key, block)| (key, block.as_mut()))
     }
 
-    pub(crate) fn range(
+    pub fn range(
         &self,
         keys: RangeInclusive<BlockKey>,
     ) -> impl Iterator<Item = (BlockKey, &Block)> {

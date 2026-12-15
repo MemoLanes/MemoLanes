@@ -15,7 +15,8 @@ use crate::journey_data::JourneyData;
 use crate::journey_date_picker::JourneyDatePicker;
 use crate::journey_header::{JourneyHeader, JourneyKind, JourneyType};
 use crate::journey_vector::{JourneyVector, TrackPoint};
-use crate::{gps, protos, raw_data, utils};
+use crate::{gps, raw_data, utils};
+use memolanes_core::protos::journey::Header;
 
 /* The main database, we are likely to store a lot of protobuf bytes in it,
 less relational stuff. Basically we will use it as a file system with better
@@ -539,8 +540,7 @@ impl Txn<'_> {
         while let Some(row) = rows.next()? {
             let header_bytes = row.get_ref(0)?.as_blob()?;
             let journey_type = JourneyType::of_int(row.get(1)?)?;
-            let header =
-                JourneyHeader::of_proto(protos::journey::Header::parse_from_bytes(header_bytes)?)?;
+            let header = JourneyHeader::of_proto(Header::parse_from_bytes(header_bytes)?)?;
             if header.journey_type != journey_type {
                 bail!(
                     "Invalid DB state, `journey_type` miss match. id: {}.",
@@ -635,9 +635,7 @@ impl Txn<'_> {
 
         match result {
             Some(header_bytes) => {
-                let header = JourneyHeader::of_proto(protos::journey::Header::parse_from_bytes(
-                    &header_bytes,
-                )?)?;
+                let header = JourneyHeader::of_proto(Header::parse_from_bytes(&header_bytes)?)?;
                 Ok(Some(header))
             }
             None => Ok(None),
@@ -872,8 +870,7 @@ fn migrate_to_2_0(tx: &Transaction) -> Result<()> {
         })?;
         rows.map(|row| -> Result<_> {
             let (id, header_bytes) = row?;
-            let header =
-                JourneyHeader::of_proto(protos::journey::Header::parse_from_bytes(&header_bytes)?)?;
+            let header = JourneyHeader::of_proto(Header::parse_from_bytes(&header_bytes)?)?;
             Ok((id, header.journey_kind.to_int()))
         })
         .collect::<Result<Vec<_>>>()?

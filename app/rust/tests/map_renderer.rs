@@ -1,5 +1,5 @@
 pub mod test_utils;
-use memolanes_core::{journey_bitmap::JourneyBitmap, renderer::*, utils::lng_lat_to_tile_x_y};
+use memolanes_app::{journey_bitmap::JourneyBitmap, renderer::*, utils::lng_lat_to_tile_x_y};
 
 #[macro_use]
 extern crate assert_float_eq;
@@ -63,7 +63,7 @@ fn no_op_update_preserves_version_and_real_update_invalidates_it() {
 
 #[test]
 fn validation_invalidates_cached_block_occupancy_for_lazy_and_decoded_tiles() {
-    use memolanes_core::journey_bitmap::{Block, BlockKey, Tile, TileKey};
+    use memolanes_app::journey_bitmap::{Block, BlockKey, Tile, TileKey};
 
     let key = TileKey::mercator(300, 200);
     let query = |renderer: &mut MapRenderer| {
@@ -108,7 +108,7 @@ fn validation_invalidates_cached_block_occupancy_for_lazy_and_decoded_tiles() {
 
 #[test]
 fn scoped_edits_invalidate_cached_tiles_and_area_across_mutation_paths() {
-    use memolanes_core::journey_bitmap::{Block, BlockKey, Tile, TileKey};
+    use memolanes_app::journey_bitmap::{Block, BlockKey, Tile, TileKey};
 
     let block_key = BlockKey::from_x_y(0, 0);
     let tile_with = |points: &[u8]| {
@@ -355,7 +355,7 @@ fn wrapped_world_requests_preserve_coordinates_and_see_source_updates() {
 fn fine_tile_cache_tracks_wide_brush_footprints_at_the_dateline_and_poles() {
     use bitmap_geometry::{polar_pixel_to_lng_lat, BitmapPlane, POLAR_DISK_RADIUS};
     use journey_kernel::tile_range::parse_tile_range_header;
-    use memolanes_core::utils::tile_y_to_lat;
+    use memolanes_app::utils::tile_y_to_lat;
 
     let check = |plane, x, y, (lng0, lat0), (lng1, lat1)| {
         let query = |renderer: &mut MapRenderer| {
@@ -454,7 +454,7 @@ fn polar_complex_gpx_renders_both_caps() {
     use image::{Rgba, RgbaImage};
     use journey_kernel::bitmap2d::BitMap2D;
     use journey_kernel::tile_range::decode_tile_range_response;
-    use memolanes_core::{import_data, journey_bitmap::BitmapPlane};
+    use memolanes_app::{import_data, journey_bitmap::BitmapPlane};
     use std::io::Cursor;
 
     let (raw_data, _) = import_data::gpx::load_gpx("./tests/data/polar_complex.gpx").unwrap();
@@ -520,7 +520,7 @@ fn polar_complex_gpx_renders_both_caps() {
 
 #[test]
 fn polar_updates_invalidate_versions_and_area_without_changing_mercator_tiles() {
-    use memolanes_core::journey_bitmap::BitmapPlane;
+    use memolanes_app::journey_bitmap::BitmapPlane;
     for (latitude, plane) in [
         (89.0, BitmapPlane::NorthPolar),
         (-89.0, BitmapPlane::SouthPolar),
@@ -578,7 +578,7 @@ fn polar_updates_invalidate_versions_and_area_without_changing_mercator_tiles() 
 
 #[test]
 fn plane_versions_and_render_cache_follow_plane_qualified_writes() {
-    use memolanes_core::journey_bitmap::BitmapPlane;
+    use memolanes_app::journey_bitmap::BitmapPlane;
     let mut renderer = MapRenderer::new(JourneyBitmap::new());
     let mercator = renderer.get_plane_version_string(BitmapPlane::Mercator);
     let north = renderer.get_plane_version_string(BitmapPlane::NorthPolar);
@@ -620,7 +620,7 @@ fn plane_versions_and_render_cache_follow_plane_qualified_writes() {
 #[test]
 fn regional_polar_tiles_preserve_native_pixels() {
     use journey_kernel::tile_range::decode_tile_range_response;
-    use memolanes_core::journey_bitmap::{BitmapPlane, MERCATOR_MAX_LATITUDE};
+    use memolanes_app::journey_bitmap::{BitmapPlane, MERCATOR_MAX_LATITUDE};
     for plane in [BitmapPlane::NorthPolar, BitmapPlane::SouthPolar] {
         let sign = if plane == BitmapPlane::NorthPolar {
             1.0
@@ -652,7 +652,7 @@ fn regional_polar_tiles_preserve_native_pixels() {
 #[test]
 fn equal_tile_coordinates_in_different_planes_keep_independent_caches() {
     use journey_kernel::tile_range::decode_tile_range_response;
-    use memolanes_core::journey_bitmap::{BitmapPlane, Block, BlockKey, Tile, TileKey};
+    use memolanes_app::journey_bitmap::{BitmapPlane, Block, BlockKey, Tile, TileKey};
 
     let mut renderer = MapRenderer::new(JourneyBitmap::new());
     let query = |renderer: &mut MapRenderer, plane: BitmapPlane| {

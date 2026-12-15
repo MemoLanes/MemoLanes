@@ -109,7 +109,7 @@ fn polar_only_bounds_follow_the_occupied_blocks() {
             (-bounds.north, -bounds.south)
         };
         assert!(near <= 89.0 && near > 88.99);
-        assert!(far >= 89.01 && far < 89.02);
+        assert!((89.01..89.02).contains(&far));
     }
 }
 

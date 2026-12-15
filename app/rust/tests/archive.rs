@@ -2,8 +2,8 @@ pub mod test_utils;
 
 use anyhow::Ok;
 use chrono::{DateTime, NaiveDate, Utc};
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     archive::{self, for_testing::creation_timestamp_sec, MldxReader},
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor, import_data,
@@ -49,7 +49,7 @@ fn add_bitmap_journey(main_db: &mut MainDb) {
                 start: None,
                 end: None,
                 created_at: None,
-                journey_kind: memolanes_core::journey_header::JourneyKind::DefaultKind,
+                journey_kind: memolanes_app::journey_header::JourneyKind::DefaultKind,
                 note: None,
                 journey_data: JourneyData::Bitmap(bitmap),
                 raw_data: None,
@@ -241,7 +241,9 @@ fn read_and_import_legacy_v1() {
 
     let temp_dir = TempDir::new("archive-import_legacy_v1").unwrap();
     let mut main_db = MainDb::open(temp_dir.path().to_str().unwrap()).unwrap();
-    let result = main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    let result = main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_eq!(result.imported_count, 1);
     assert_raw_data(&mut main_db, &header.id, None);
     assert_eq!(all_journeys(&mut main_db), vec![(header, data)]);
@@ -424,7 +426,7 @@ fn extension_fields_preserve_following_records_on_read_and_import() {
     let destination_dir = TempDir::new("archive-extension_destination").unwrap();
     let mut destination = MainDb::open(destination_dir.path().to_str().unwrap()).unwrap();
     let result = destination
-        .with_txn(|txn| reader.import(txn, None))
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
         .unwrap();
     assert_eq!(result.imported_count as usize, expected.len());
     for (header, data, attachment) in expected {
@@ -494,7 +496,9 @@ fn preview_does_not_read_raw_payload_but_full_reads_and_imports_validate_it() {
 
     let temp_dir = TempDir::new("archive-invalid_raw_data_import").unwrap();
     let mut main_db = MainDb::open(temp_dir.path().to_str().unwrap()).unwrap();
-    assert!(main_db.with_txn(|txn| reader.import(txn, None)).is_err());
+    assert!(main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .is_err());
     assert!(!main_db.with_txn(|txn| txn.has_journeys()).unwrap());
 }
 
@@ -558,7 +562,7 @@ fn export_preserves_mismatched_headers_and_import_repairs_them() {
             let destination_dir = TempDir::new("archive-repaired_destination").unwrap();
             let mut destination = MainDb::open(destination_dir.path().to_str().unwrap()).unwrap();
             let result = destination
-                .with_txn(|txn| reader.import(txn, None))
+                .with_txn(|txn| archive::import(&mut reader, txn, None))
                 .unwrap();
             assert_eq!(result.imported_count, 1);
             assert_eq!(
@@ -568,7 +572,7 @@ fn export_preserves_mismatched_headers_and_import_repairs_them() {
             assert_raw_data(&mut destination, &header.id, attachment.as_ref());
 
             let repeated = destination
-                .with_txn(|txn| reader.import(txn, None))
+                .with_txn(|txn| archive::import(&mut reader, txn, None))
                 .unwrap();
             assert_eq!(repeated.skipped_count, 1);
             assert_eq!(repeated.imported_count, 0);
@@ -607,7 +611,7 @@ fn import_compares_revisions_after_repairing_a_missing_attachment() {
 
     let mut reader = MldxReader::open(Cursor::new(bytes)).unwrap();
     let result = destination
-        .with_txn(|txn| reader.import(txn, None))
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
         .unwrap();
     assert_eq!(result.imported_count, 1);
     assert_eq!(result.overwritten_count, 1);
@@ -662,7 +666,9 @@ fn import_skips_same_revision_without_changing_raw_data() {
         true,
     );
     let mut reader = MldxReader::open(Cursor::new(archive_with_raw_data)).unwrap();
-    let result = main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    let result = main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_eq!(result.skipped_count, 1);
     assert_raw_data(&mut main_db, &header.id, None);
 
@@ -680,7 +686,9 @@ fn import_skips_same_revision_without_changing_raw_data() {
         .unwrap();
 
     let mut reader = MldxReader::open(Cursor::new(LEGACY_V1_ARCHIVE)).unwrap();
-    let result = main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    let result = main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_eq!(result.skipped_count, 1);
     assert_raw_data(&mut main_db, &header.id, Some(&raw_data));
     assert_eq!(
@@ -694,7 +702,9 @@ fn import_skips_same_revision_without_changing_raw_data() {
 
     let omitted_v2 = write_single_journey_archive_with_raw_data(header.clone(), data, None, true);
     let mut reader = MldxReader::open(Cursor::new(omitted_v2)).unwrap();
-    let result = main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    let result = main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_eq!(result.skipped_count, 1);
     assert_raw_data(&mut main_db, &header.id, Some(&raw_data));
 }
@@ -725,7 +735,9 @@ fn import_overwrites_raw_data_when_revision_differs() {
         false,
     );
     let mut reader = MldxReader::open(Cursor::new(omitted_archive)).unwrap();
-    main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_raw_data(&mut main_db, &local_header.id, None);
     assert_eq!(
         main_db
@@ -744,7 +756,9 @@ fn import_overwrites_raw_data_when_revision_differs() {
         true,
     );
     let mut reader = MldxReader::open(Cursor::new(replacement_archive)).unwrap();
-    main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_raw_data(&mut main_db, &local_header.id, Some(&replacement_raw_data));
     assert_eq!(
         main_db
@@ -830,7 +844,9 @@ fn archive_and_import() {
             Some(2)
         );
     }
-    main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_eq!(all_journeys_before, all_journeys(&mut main_db));
 }
 
@@ -875,7 +891,9 @@ fn import_skips_existing_journeys() {
 
     // analyze: existing journeys = skipped, deleted one = new; import only new
     let mut reader = MldxReader::open(File::open(&mldx_file_path).unwrap()).unwrap();
-    main_db.with_txn(|txn| reader.import(txn, None)).unwrap();
+    main_db
+        .with_txn(|txn| archive::import(&mut reader, txn, None))
+        .unwrap();
     assert_eq!(all_journeys_before, all_journeys(&mut main_db));
 }
 
@@ -903,7 +921,7 @@ fn import_selected_journeys_by_id() {
 
     let mut reader = MldxReader::open(File::open(&mldx_file_path).unwrap()).unwrap();
     let import_result = target_db
-        .with_txn(|txn| reader.import(txn, Some(&selected_ids)))
+        .with_txn(|txn| archive::import(&mut reader, txn, Some(&selected_ids)))
         .unwrap();
     assert_eq!(import_result.imported_count, 1);
     assert_eq!(

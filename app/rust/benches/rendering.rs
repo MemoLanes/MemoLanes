@@ -1,7 +1,7 @@
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use memolanes_core::import_data;
-use memolanes_core::renderer::map_renderer;
-use memolanes_core::utils::lng_lat_to_tile_x_y;
+use memolanes_app::import_data;
+use memolanes_app::renderer::map_renderer;
+use memolanes_app::utils::lng_lat_to_tile_x_y;
 
 fn tile_buffer_creation_benchmarks(c: &mut Criterion) {
     let mut group = c.benchmark_group("tile_buffer_creation");

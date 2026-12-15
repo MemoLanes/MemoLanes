@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "app/**"
+      - "core/**"
+      - "rust-toolchain.toml"
       - "tools/geo_rasterizer/**"
       - ".github/workflows/app.yml"
   push:
@@ -13,6 +15,8 @@ on:
       - main
     paths:
       - "app/**"
+      - "core/**"
+      - "rust-toolchain.toml"
       - "tools/geo_rasterizer/**"
       - ".github/workflows/app.yml"
   workflow_dispatch:
@@ -33,6 +37,21 @@ jobs:
       # ======== START SETUP ========
       - uses: actions/checkout@v5
 
+      - name: Check that Flutter uses the repository Rust version
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          def channel(path):
+              return tomllib.loads(Path(path).read_text())["toolchain"]["channel"]
+
+          root = channel("../rust-toolchain.toml")
+          app = channel("rust/rust-toolchain.toml")
+          if root != app:
+              raise SystemExit(f"Rust version mismatch: repository {root}, app/rust {app}")
+          PY
+
       # Detect whether geometry / geo format / rasterizer sources changed, so the
       # geo-only check/test steps run only when related files change. (The
       # rasterize step itself still runs every time so the registry guardrail
@@ -42,9 +61,10 @@ jobs:
         with:
           filters: |
             geo:
+              - 'rust-toolchain.toml'
               - 'tools/geo_rasterizer/**'
               - 'app/rust/geo_data_format/**'
-              - 'app/rust/bitmap_geometry/**'
+              - 'core/bitmap_geometry/**'
 
       - uses: extractions/setup-just@v4
 
@@ -54,16 +74,16 @@ jobs:
           flutter-version: '3.50'
           cache: true
 
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          components: rustfmt, clippy
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             app/rust/
             app/rust/geo_data_format/
-            app/rust/bitmap_geometry/
+            core/
+            core/bitmap_geometry/
             app/journey_kernel/
             tools/geo_rasterizer/
 
@@ -109,8 +129,8 @@ jobs:
             'tools/geo_rasterizer/admin2/**',
             'app/rust/geo_data_format/src/**',
             'app/rust/geo_data_format/Cargo.*',
-            'app/rust/bitmap_geometry/src/**',
-            'app/rust/bitmap_geometry/Cargo.*') }}
+            'core/bitmap_geometry/src/**',
+            'core/bitmap_geometry/Cargo.*') }}
 
       - name: Bitmap Geometry Check
         if: steps.changes.outputs.geo == 'true'

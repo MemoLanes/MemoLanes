@@ -1,5 +1,5 @@
 pub mod test_utils;
-use memolanes_core::{api::api, gps::RawGPSPoint, import_data};
+use memolanes_app::{api::api, gps::RawGPSPoint, import_data};
 use std::fs;
 use tempdir::TempDir;
 

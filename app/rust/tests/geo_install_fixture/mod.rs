@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use memolanes_core::main_db::NewJourney;
+use memolanes_app::main_db::NewJourney;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -10,11 +10,11 @@ use geo_data_format::{
     tile_index, write_geo_data, GeoEntity, GeoEntityId, GeoEntityKind, TileMembership, Worldview,
     CELLS_PER_TILE, NO_ENTITY, TILE_COUNT,
 };
-use memolanes_core::achievement::layer::AchievementLayer;
-use memolanes_core::journey_bitmap::{Block, BlockKey, JourneyBitmap, TileKey};
-use memolanes_core::journey_data::JourneyData;
-use memolanes_core::journey_header::JourneyKind;
-use memolanes_core::storage::Storage;
+use memolanes_app::achievement::layer::AchievementLayer;
+use memolanes_app::journey_bitmap::{Block, BlockKey, JourneyBitmap, TileKey};
+use memolanes_app::journey_data::JourneyData;
+use memolanes_app::journey_header::JourneyKind;
+use memolanes_app::storage::Storage;
 use tempdir::TempDir;
 
 pub const HASH_A: [u8; 32] = [0xA5; 32];
