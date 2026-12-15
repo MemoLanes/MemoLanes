@@ -1,8 +1,17 @@
+import 'dart:io';
+
 import 'package:code_assets/code_assets.dart';
 import 'package:flutter_rust_bridge_hooks/flutter_rust_bridge_hooks.dart';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
+    // The test recipes load Cargo's host library directly or skip native tests.
+    if (Platform.environment['CARGO_MEMOLANES_TEST'] == '1' &&
+        input.config.buildCodeAssets &&
+        input.config.code.targetOS == OS.current) {
+      return;
+    }
+
     // The native builder discovers source files from Cargo's dep-info, but
     // only tracks the root crate's manifest automatically.
     output.dependencies.addAll([

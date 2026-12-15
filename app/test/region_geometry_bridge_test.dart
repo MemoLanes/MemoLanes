@@ -1,3 +1,6 @@
+@Tags(['native'])
+library;
+
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -35,11 +38,11 @@ void main() {
       'windows' => 'memolanes_app.dll',
       final os => throw UnsupportedError('Unsupported Flutter test host: $os'),
     };
-    // Flutter test places the build hook's library outside Cargo's target directory.
+    final libraryDir = Platform.environment['CARGO_MEMOLANES_TEST'] == '1'
+        ? 'rust/target/debug'
+        : 'build/native_assets/${Platform.operatingSystem}';
     await RustLib.init(
-      externalLibrary: ExternalLibrary.open(
-        'build/native_assets/${Platform.operatingSystem}/$libraryName',
-      ),
+      externalLibrary: ExternalLibrary.open('$libraryDir/$libraryName'),
     );
     addTearDown(RustLib.dispose);
     await api.init(
