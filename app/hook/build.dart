@@ -3,6 +3,12 @@ import 'package:flutter_rust_bridge_hooks/flutter_rust_bridge_hooks.dart';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
+    // The native builder discovers source files from Cargo's dep-info, but
+    // only tracks the root crate's manifest automatically.
+    output.dependencies.addAll([
+      input.packageRoot.resolve('../core/Cargo.toml'),
+      input.packageRoot.resolve('../core/bitmap_geometry/Cargo.toml'),
+    ]);
     final cargoEnvironmentVariables = _cargoEnvironmentVariablesFor(input);
 
     await FlutterRustBridgeNativeAssetsBuilder(

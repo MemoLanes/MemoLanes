@@ -19,7 +19,7 @@
 
 pub mod test_utils;
 
-use memolanes_core::{
+use memolanes_app::{
     geo::{GeoIndex, GeoLookup},
     journey_bitmap::{BlockKey, TileKey},
 };

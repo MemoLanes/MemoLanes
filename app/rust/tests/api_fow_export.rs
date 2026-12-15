@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use memolanes_core::{
+use memolanes_app::{
     api::api::{self, ExportResult, ExportType},
     import_data,
     journey_bitmap::JourneyBitmap,

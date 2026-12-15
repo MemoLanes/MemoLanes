@@ -23,13 +23,13 @@
 
 pub mod test_utils;
 
-use memolanes_core::main_db::NewJourney;
+use memolanes_app::main_db::NewJourney;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 
 use chrono::NaiveDate;
 use geo_data_format::{GeoEntityId, GeoEntityKind, Worldview};
-use memolanes_core::{
+use memolanes_app::{
     achievement::layer::AchievementLayer,
     achievement::region::{self, region_levels, RegionKind},
     geo::{GeoIndex, GeoLookup},

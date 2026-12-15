@@ -1,8 +1,8 @@
 pub mod test_utils;
 
-use memolanes_core::flight_track_processor;
-use memolanes_core::gps::{Point, RawGPSPoint};
-use memolanes_core::{export_data, import_data};
+use memolanes_app::flight_track_processor;
+use memolanes_app::gps::{Point, RawGPSPoint};
+use memolanes_app::{export_data, import_data};
 use std::fs::File;
 
 fn raw_data(longitude: f64) -> RawGPSPoint {
@@ -115,7 +115,7 @@ fn real_flights_preserve_observations_and_roundtrip_through_gpx() {
 
 fn assert_preserved_points_and_spacing(
     raw: &[Vec<RawGPSPoint>],
-    result: &memolanes_core::journey_vector::JourneyVector,
+    result: &memolanes_app::journey_vector::JourneyVector,
 ) {
     let mut output = result
         .track_segments

@@ -1,8 +1,8 @@
 pub mod test_utils;
 use crate::test_utils::{draw_line1, draw_line2, draw_line3};
 use chrono::NaiveDate;
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     cache_db::LayerKind,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor::ProcessResult,
@@ -1092,7 +1092,7 @@ fn explored_area_per_layer_is_consistent() {
                 .with_journey_snapshot(|snapshot| {
                     let bitmap = snapshot.finalized_bitmap(&layer_kind, None)?;
                     Ok(
-                        memolanes_core::journey_bitmap::area::journey_bitmap_area_m2_rounded(
+                        memolanes_app::journey_bitmap::area::journey_bitmap_area_m2_rounded(
                             &bitmap, None,
                         ),
                     )

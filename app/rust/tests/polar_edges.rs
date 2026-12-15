@@ -2,7 +2,7 @@
 pub mod test_utils;
 
 use bitmap_geometry::{polar_pixel_area_cm2, MERCATOR_MAX_LATITUDE};
-use memolanes_core::journey_bitmap::{area::journey_bitmap_area_cm2, JourneyBitmap};
+use memolanes_app::journey_bitmap::{area::journey_bitmap_area_cm2, JourneyBitmap};
 
 fn line(a: (f64, f64), b: (f64, f64)) -> JourneyBitmap {
     let mut bitmap = JourneyBitmap::new();
@@ -80,7 +80,7 @@ fn tracks_ending_at_or_crossing_a_pole_preserve_dateline_aliases() {
 fn real_assets_resolve_exact_poles_and_dateline_aliases_in_every_worldview() {
     use bitmap_geometry::{project_polar_laea, BitmapPlane, BITMAP_WIDTH};
     use geo_data_format::Worldview;
-    use memolanes_core::{
+    use memolanes_app::{
         geo::{GeoIndex, GeoLookup},
         journey_bitmap::{BlockKey, TileKey},
     };

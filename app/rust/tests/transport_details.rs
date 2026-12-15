@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use memolanes_core::{
+use memolanes_app::{
     archive::{self, MldxReader},
     journey_data::JourneyData,
     journey_header::{JourneyHeader, JourneyKind, JourneyType},
@@ -182,7 +182,8 @@ fn unknown_fields_and_categories_survive_import_edit_export_and_reimport() {
         {
             let mut db = MainDb::open(directory.path().to_str().unwrap()).unwrap();
             let mut reader = MldxReader::open(encode(header.clone())).unwrap();
-            db.with_txn(|txn| reader.import(txn, None)).unwrap();
+            db.with_txn(|txn| archive::import(&mut reader, txn, None))
+                .unwrap();
         }
         let mut db = MainDb::open(directory.path().to_str().unwrap()).unwrap();
         db.with_txn(|txn| {
@@ -212,7 +213,8 @@ fn unknown_fields_and_categories_survive_import_edit_export_and_reimport() {
 
         let destination = TempDir::new("transport-details-reimport").unwrap();
         let mut db = MainDb::open(destination.path().to_str().unwrap()).unwrap();
-        db.with_txn(|txn| reader.import(txn, None)).unwrap();
+        db.with_txn(|txn| archive::import(&mut reader, txn, None))
+            .unwrap();
         let stored = db
             .with_txn(|txn| txn.get_journey_header(&header.id))
             .unwrap()

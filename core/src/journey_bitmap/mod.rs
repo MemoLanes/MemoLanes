@@ -6,14 +6,14 @@
 pub mod area;
 mod bounds;
 mod editor;
-pub(crate) mod geometry;
+mod geometry;
 mod serialization;
 mod storage;
 mod tile;
 
 pub use bounds::get_bounds_from_journey_bitmap;
 pub use editor::BitmapEditor;
-pub(crate) use editor::DirtyRect;
+pub use editor::DirtyRect;
 pub use geometry::{
     BitmapPlane, BITMAP_WIDTH, BITMAP_WIDTH_OFFSET, MAP_WIDTH, MAP_WIDTH_OFFSET,
     MERCATOR_MAX_LATITUDE, POLAR_MAP_WIDTH, POLAR_MAP_WIDTH_OFFSET, TILE_WIDTH, TILE_WIDTH_OFFSET,
@@ -73,7 +73,7 @@ impl TileSummary<'_> {
         self.0.contains_block(block_key)
     }
 
-    pub(crate) fn iter_blocks(&self) -> impl Iterator<Item = BlockKey> + '_ {
+    pub fn iter_blocks(&self) -> impl Iterator<Item = BlockKey> + '_ {
         self.0.iter_blocks()
     }
 }
@@ -142,7 +142,7 @@ impl JourneyBitmap {
         self.storage.contains_key(key)
     }
 
-    pub(crate) fn try_get_tile(&mut self, key: &TileKey) -> Result<Option<&Tile>> {
+    pub fn try_get_tile(&mut self, key: &TileKey) -> Result<Option<&Tile>> {
         self.storage.try_get_tile(key)
     }
 
@@ -150,10 +150,7 @@ impl JourneyBitmap {
         self.try_get_tile(key).expect("failed to read tile")
     }
 
-    pub(crate) fn try_get_tile_summary(
-        &mut self,
-        key: &TileKey,
-    ) -> Result<Option<TileSummary<'_>>> {
+    pub fn try_get_tile_summary(&mut self, key: &TileKey) -> Result<Option<TileSummary<'_>>> {
         Ok(self.storage.try_get_tile_summary(key)?.map(TileSummary))
     }
 

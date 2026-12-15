@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use geo_data_format::{
     write_geo_data, GeoEntity, GeoEntityId, GeoEntityKind, TileMembership, Worldview, TILE_COUNT,
 };
-use memolanes_core::{
+use memolanes_app::{
     achievement::layer::AchievementLayer,
     cache_db::{CacheDb, CacheDbV1},
     journey_bitmap::{Block, BlockKey, JourneyBitmap, TileKey},

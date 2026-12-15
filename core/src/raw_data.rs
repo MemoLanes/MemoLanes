@@ -19,7 +19,7 @@
 //! the format. The current API still returns all points in memory.
 //!
 //! EOF is valid only between point records. Incomplete lengths or payloads
-//! are errors. The filesystem CSV format is isolated in `crate::legacy_raw_data`.
+//! are errors. The app handles legacy CSV files separately.
 
 use std::io::Cursor;
 
@@ -51,11 +51,11 @@ pub struct SerializedJourneyRawData {
 }
 
 impl ExtendedRawGPSPoint {
-    pub(crate) fn serialize(&self) -> Result<Vec<u8>> {
+    pub fn serialize(&self) -> Result<Vec<u8>> {
         Ok(self.to_proto().write_to_bytes()?)
     }
 
-    pub(crate) fn deserialize(bytes: &[u8]) -> Result<Self> {
+    pub fn deserialize(bytes: &[u8]) -> Result<Self> {
         Ok(Self::of_proto(
             protos::raw_data::ExtendedRawGPSPointProto::parse_from_bytes(bytes)?,
         ))

@@ -1,8 +1,8 @@
 pub mod test_utils;
 
 use chrono::{DateTime, Datelike, NaiveDate};
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor::{self},
     import_data,

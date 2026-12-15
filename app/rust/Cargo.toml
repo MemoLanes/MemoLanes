@@ -1,15 +1,15 @@
 [package]
-name = "memolanes_core"
+name = "memolanes_app"
 version = "0.1.0"
 edition = "2021"
 
 
 [lib]
-name = "memolanes_core"
+name = "memolanes_app"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
-bitmap_geometry = { path = "bitmap_geometry" }
+memolanes_core = { path = "../../core" }
 journey_kernel = { path = "../journey_kernel" }
 geo_data_format = { path = "geo_data_format" }
 anyhow = { version = "1.0", features = ["backtrace"] }
@@ -24,18 +24,14 @@ sql_split = "0.1"
 zstd = "0.14"
 itertools = "0.15"
 strum = "0.28"
-strum_macros = "0.28"
 random-string = "1.1"
 zip = { version = "9.4", features = ["chrono"] }
-sha1 = "0.11"
 md-5 = "0.11"
 hex = "0.4"
-integer-encoding = "4.1"
 flate2 = "1.1"
 # https://github.com/georust/gpx/issues/105
 gpx = { git = "https://github.com/MemoLanes/gpx.git", branch = "relax-parsing" }
 kml = "0.14"
-lazy_static = "1.5"
 geo-types = "0.7"
 file-rotate = "0.8"
 serde_json = "1.0"
@@ -45,13 +41,13 @@ tokio = { version = "1.54", features = ["full"] }
 base64 = "0.23.1"
 serde_with = { version = "3.24", features = ["base64"] }
 quick-xml = "0.42"
-bitvec = "1.1.1"
 auto-context = "0.1.1"
 csv = "1.4"
 time= "0.3"
-either = "1.19.0"
 
 [dev-dependencies]
+bitmap_geometry = { path = "../../core/bitmap_geometry" }
+integer-encoding = "4.1"
 tempdir = "0.3"
 rand = "0.10"
 assert_float_eq = "1.2"
@@ -70,7 +66,6 @@ pollster = "1.0.1"
 qr2term = "0.3"
 
 [build-dependencies]
-protobuf-codegen = "3.7"
 cargo_toml = "1.0"
 geo_data_format = { path = "geo_data_format" }
 

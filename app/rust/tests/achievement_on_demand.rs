@@ -3,7 +3,7 @@
 //! and country→continent rollup. The `AchievementReader` adapter over them
 //! (including its no-worldview branch) is covered by `cache_db_v1.rs`.
 
-use memolanes_core::main_db::NewJourney;
+use memolanes_app::main_db::NewJourney;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 
@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 use geo_data_format::{
     write_geo_data, GeoEntity, GeoEntityId, GeoEntityKind, TileMembership, Worldview, TILE_COUNT,
 };
-use memolanes_core::{
+use memolanes_app::{
     achievement::{
         layer::AchievementLayer,
         on_demand::{explored_areas_from_snapshot, region_areas_from_snapshot},

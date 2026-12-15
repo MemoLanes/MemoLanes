@@ -5,7 +5,7 @@ use geo_data_format::{
     write_geo_data_planes, GeoEntity, GeoEntityId, GeoEntityKind, PlaneRaster, TileMembership,
     CELLS_PER_TILE, NO_ENTITY,
 };
-use memolanes_core::{
+use memolanes_app::{
     geo::{GeoIndex, GeoLookup},
     journey_bitmap::{BlockKey, TileKey},
 };
@@ -83,7 +83,7 @@ fn runtime_looks_up_all_planes_without_aliasing() {
 
 #[test]
 fn polar_boundary_attribution_uses_bit_positions_and_rolls_up_without_zero_area_visits() {
-    use memolanes_core::{
+    use memolanes_app::{
         achievement::attribution,
         journey_bitmap::{area::journey_bitmap_area_cm2, Block, JourneyBitmap},
     };

@@ -1,5 +1,5 @@
 use anyhow::Result;
-use memolanes_core::utils::db::{
+use memolanes_app::utils::db::{
     migrations_are_strictly_increasing, run_migrations, set_version_in_metadata, DbError,
     Migration, SchemaVersion,
 };

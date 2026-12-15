@@ -1,9 +1,9 @@
 use flate2::read::ZlibDecoder;
-use memolanes_core::export_data;
-use memolanes_core::import_data;
-use memolanes_core::journey_bitmap::{Block, BlockKey, JourneyBitmap, Tile, TileKey};
-use memolanes_core::renderer::MapRenderer;
-use memolanes_core::utils;
+use memolanes_app::export_data;
+use memolanes_app::import_data;
+use memolanes_app::journey_bitmap::{Block, BlockKey, JourneyBitmap, Tile, TileKey};
+use memolanes_app::renderer::MapRenderer;
+use memolanes_app::utils;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Cursor, Read};

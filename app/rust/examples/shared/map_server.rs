@@ -4,9 +4,9 @@ use actix_web::{
     web, App, HttpResponse, HttpResponseBuilder, HttpServer,
 };
 use anyhow::Result;
-use memolanes_core::build_info;
-use memolanes_core::renderer::internal_server::dispatch_request;
-use memolanes_core::renderer::MapRenderer;
+use memolanes_app::build_info;
+use memolanes_app::renderer::internal_server::dispatch_request;
+use memolanes_app::renderer::MapRenderer;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -196,9 +196,9 @@ async fn handle_preflight() -> HttpResponse {
 
 #[cfg(test)]
 mod tests {
-    use memolanes_core::journey_bitmap::JourneyBitmap;
-    use memolanes_core::renderer::internal_server::dispatch_request;
-    use memolanes_core::renderer::MapRenderer;
+    use memolanes_app::journey_bitmap::JourneyBitmap;
+    use memolanes_app::renderer::internal_server::dispatch_request;
+    use memolanes_app::renderer::MapRenderer;
     use std::collections::HashMap;
 
     #[test]

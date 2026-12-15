@@ -339,7 +339,7 @@ git-ignored build artifacts.
 ## Polar achievement coverage
 
 Projections and clipped pixel-area calculations are shared with the runtime
-through the std-only `app/rust/bitmap_geometry` crate.
+through the std-only `core/bitmap_geometry` crate.
 
 Geo assets contain three independent tile indices aligned with the journey
 bitmap grids: Mercator (512×512 tiles), north LAEA and south LAEA (128×128 each).

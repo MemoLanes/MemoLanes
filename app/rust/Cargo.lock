@@ -2471,7 +2471,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "memolanes_core"
+name = "memolanes_app"
 version = "0.1.0"
 dependencies = [
  "actix",
@@ -2482,14 +2482,12 @@ dependencies = [
  "auto-context",
  "base64",
  "bitmap_geometry",
- "bitvec",
  "cargo_toml",
  "chrono",
  "clap",
  "criterion",
  "csv",
  "ctrlc",
- "either",
  "env_logger",
  "file-rotate",
  "flate2",
@@ -2503,12 +2501,11 @@ dependencies = [
  "itertools 0.15.0",
  "journey_kernel",
  "kml",
- "lazy_static",
  "log",
  "md-5 0.11.0",
+ "memolanes_core",
  "pollster",
  "protobuf",
- "protobuf-codegen",
  "qr2term",
  "quick-xml 0.42.0",
  "rand 0.10.3",
@@ -2517,16 +2514,36 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
- "sha1",
  "sha2",
  "simplelog",
  "sql_split",
  "strum",
- "strum_macros",
  "tempdir",
  "time",
  "tokio",
  "uuid",
+ "zip 9.4.1",
+ "zstd 0.14.3",
+]
+
+[[package]]
+name = "memolanes_core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "auto-context",
+ "bitmap_geometry",
+ "bitvec",
+ "chrono",
+ "hex",
+ "integer-encoding",
+ "log",
+ "protobuf",
+ "protobuf-codegen",
+ "serde",
+ "sha1",
+ "strum",
+ "strum_macros",
  "zip 9.4.1",
  "zstd 0.14.3",
 ]

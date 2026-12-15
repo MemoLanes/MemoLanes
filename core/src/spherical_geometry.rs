@@ -3,14 +3,14 @@
 pub(crate) use bitmap_geometry::EARTH_RADIUS_METERS;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct UnitPoint {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) z: f64,
+pub struct UnitPoint {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
 }
 
 impl UnitPoint {
-    pub(crate) fn from_lng_lat(lng: f64, lat: f64) -> Self {
+    pub fn from_lng_lat(lng: f64, lat: f64) -> Self {
         let lng = lng.to_radians();
         let lat = lat.to_radians();
         Self {
@@ -19,7 +19,7 @@ impl UnitPoint {
             z: lat.sin(),
         }
     }
-    pub(crate) fn to_lng_lat(self) -> (f64, f64) {
+    pub fn to_lng_lat(self) -> (f64, f64) {
         (
             self.y.atan2(self.x).to_degrees(),
             self.z.atan2(self.x.hypot(self.y)).to_degrees(),
@@ -62,14 +62,14 @@ impl UnitPoint {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct GreatCircleArc {
+pub struct GreatCircleArc {
     start: UnitPoint,
     end: UnitPoint,
     tangent: UnitPoint,
     pub(crate) angle: f64,
 }
 impl GreatCircleArc {
-    pub(crate) fn new(start: UnitPoint, end: UnitPoint) -> Self {
+    pub fn new(start: UnitPoint, end: UnitPoint) -> Self {
         let angle = start.angle_to(end);
         let mut axis = start.cross(end);
         if axis.norm() < 1e-12 {
@@ -97,7 +97,7 @@ impl GreatCircleArc {
             angle,
         }
     }
-    pub(crate) fn at(self, t: f64) -> UnitPoint {
+    pub fn at(self, t: f64) -> UnitPoint {
         if t <= 0.0 {
             return self.start;
         }
@@ -148,7 +148,7 @@ impl GreatCircleArc {
 
     /// Interior arc fractions where `normal.dot(point) == offset`.
     /// Meridians use planes through the origin; parallels use horizontal planes.
-    pub(crate) fn plane_intersections(self, normal: UnitPoint, offset: f64) -> Vec<f64> {
+    pub fn plane_intersections(self, normal: UnitPoint, offset: f64) -> Vec<f64> {
         if self.angle < 1e-12 {
             return Vec::new();
         }

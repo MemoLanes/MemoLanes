@@ -1,7 +1,7 @@
 pub mod test_utils;
 
-use memolanes_core::{export_data, import_data};
-use memolanes_core::{
+use memolanes_app::{export_data, import_data};
+use memolanes_app::{
     gps::{Point, RawGPSPoint},
     gps_processor::{GpsPreprocessor, ProcessResult, SegmentGapRule},
 };

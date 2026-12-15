@@ -1,7 +1,7 @@
 use clap::Parser;
-use memolanes_core::import_data;
-use memolanes_core::journey_bitmap::JourneyBitmap;
-use memolanes_core::renderer::MapRenderer;
+use memolanes_app::import_data;
+use memolanes_app::journey_bitmap::JourneyBitmap;
+use memolanes_app::renderer::MapRenderer;
 mod shared;
 use shared::MapServer;
 

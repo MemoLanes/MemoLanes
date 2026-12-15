@@ -10,11 +10,9 @@ use crate::{
 };
 use anyhow::{Context, Ok, Result};
 use auto_context::auto_context;
-use flutter_rust_bridge::frb;
 use integer_encoding::*;
 
 #[derive(Debug, PartialEq, Clone)]
-#[frb(ignore)]
 pub enum JourneyData {
     Vector(JourneyVector),
     Bitmap(JourneyBitmap),
