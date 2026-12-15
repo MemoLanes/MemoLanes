@@ -89,11 +89,6 @@ flutter-test:
     @flutter test
     @echo "✅ Flutter tests completed"
 
-# Run Flutter tests that don't need the native Rust library.
-[group: 'utils']
-flutter-test-fast:
-    @CARGO_MEMOLANES_TEST=1 flutter test --exclude-tags native
-
 [group: 'utils']
 [working-directory: '../core']
 core-check:
@@ -250,7 +245,7 @@ test-app: rasterize-geo
     just rust-test
     # Keep the test feature set and expose the host library at target/debug.
     cd rust && cargo build --lib --tests --target-dir target
-    CARGO_MEMOLANES_TEST=1 just flutter-test
+    CARGO_MEMOLANES_TEST_LIB_DIR=rust/target/debug just flutter-test
     just journey-kernel-test
     @echo "✅ App tests completed"
 
