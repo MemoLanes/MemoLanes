@@ -155,7 +155,10 @@ jobs:
 
       - name: Rust Code Check
         working-directory: app
-        run: just rust-check
+        run: |
+          # build.rs watches .env, so a missing file forces Cargo to rebuild every time.
+          touch .env
+          just rust-check
       - name: Geo Tests
         if: steps.changes.outputs.geo == 'true'
         working-directory: app
