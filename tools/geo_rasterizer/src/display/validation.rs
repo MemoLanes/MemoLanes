@@ -13,8 +13,9 @@ use rayon::prelude::*;
 
 use super::{
     rings,
-    source::{valid_geometry, Prepared},
+    source::Prepared,
     topology::{polygon_from_vertices, ArcState, Graph, Precision, Shape, Vertex},
+    validate_outline,
 };
 use contacts::SourceContacts;
 use overlaps::changed_nesting;
@@ -71,7 +72,7 @@ fn validated_shape(
             .map(|rings| polygon_from_vertices(rings))
             .collect(),
     );
-    valid_geometry(&candidate)?;
+    validate_outline(&candidate, source.bounds)?;
     for (before, after) in source.geometry.0.iter().zip(&candidate.0) {
         // Check the actual covered set, not just area totals (which can
         // mask loss on one side with a gain on the other).
