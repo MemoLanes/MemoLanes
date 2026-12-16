@@ -242,9 +242,11 @@ test-geo: rasterize-geo
 [group: 'dev']
 test-app: rasterize-geo
     @echo "🧪 Running app tests"
-    just flutter-test
-    just journey-kernel-test
     just rust-test
+    # Keep the test feature set and expose the host library at target/debug.
+    cd rust && cargo build --lib --tests --target-dir target
+    CARGO_MEMOLANES_TEST_LIB_DIR=rust/target/debug just flutter-test
+    just journey-kernel-test
     @echo "✅ App tests completed"
 
 [group: 'dev']

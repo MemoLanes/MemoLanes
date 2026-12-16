@@ -8,7 +8,7 @@ mod topology;
 mod validation;
 
 use anyhow::{ensure, Result};
-use geo_data_format::{DisplayGeometry, DisplayRecord, GeoEntityId, Worldview};
+use geo_data_format::{DisplayBounds, DisplayGeometry, DisplayRecord, GeoEntityId, Worldview};
 use geo_types::{Coord, LineString, MultiPolygon, Polygon};
 
 // Only compensates for floating-point arithmetic on source coordinates.
@@ -53,13 +53,6 @@ pub fn build_display_records(
 pub(crate) fn validate_loaded_geometry(geometry: DisplayGeometry) -> Result<()> {
     let mut polygons = Vec::new();
     for polygon in geometry.polygons.into_degrees() {
-        ensure!(
-            polygon
-                .iter()
-                .flatten()
-                .all(|[x, y]| (-180.0..=180.0).contains(x) && (-90.0..=90.0).contains(y)),
-            "display coordinate outside longitude/latitude domain"
-        );
         let mut rings = polygon.into_iter().map(|ring| {
             LineString::from(ring.into_iter().map(|[x, y]| (x, y)).collect::<Vec<_>>())
         });
@@ -68,7 +61,20 @@ pub(crate) fn validate_loaded_geometry(geometry: DisplayGeometry) -> Result<()> 
             .ok_or_else(|| anyhow::anyhow!("display polygon has no exterior ring"))?;
         polygons.push(Polygon::new(exterior, rings.collect()));
     }
-    let polygons = MultiPolygon(polygons);
-    source::valid_geometry(&polygons)?;
-    bounds::validate_camera_bounds(&polygons, geometry.bounds)
+    validate_outline(&MultiPolygon(polygons), geometry.bounds)
+}
+
+// Check the same invariants on generated and decoded outlines. Publication
+// also compares every decoded record with the validated original.
+fn validate_outline(polygons: &MultiPolygon<f64>, bounds: DisplayBounds) -> Result<()> {
+    ensure!(
+        polygons
+            .iter()
+            .flat_map(rings)
+            .flat_map(|r| &r.0)
+            .all(|p| (-180.0..=180.0).contains(&p.x) && (-90.0..=90.0).contains(&p.y)),
+        "display coordinate outside longitude/latitude domain"
+    );
+    source::valid_geometry(polygons)?;
+    bounds::validate_camera_bounds(polygons, bounds)
 }

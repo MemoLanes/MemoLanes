@@ -119,7 +119,9 @@ jobs:
       - name: Cache generated geo assets
         uses: actions/cache@v5
         with:
-          path: app/assets/geo/geo_data_*.bin
+          path: |
+            app/assets/geo/geo_data_*.bin
+            app/assets/geo/geo_data_*.bin.validated
           key: >-
             geo-assets-combined-${{ hashFiles(
             'tools/geo_rasterizer/src/**',
@@ -153,7 +155,10 @@ jobs:
 
       - name: Rust Code Check
         working-directory: app
-        run: just rust-check
+        run: |
+          # build.rs watches .env, so a missing file forces Cargo to rebuild every time.
+          touch .env
+          just rust-check
       - name: Geo Tests
         if: steps.changes.outputs.geo == 'true'
         working-directory: app
