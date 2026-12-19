@@ -15,6 +15,8 @@ enum OnboardingStep {
 
   final int tab;
   final String translationKey;
+
+  bool get isJourneyStep => this == journeys || this == journeyRecord;
 }
 
 class OnboardingController extends ChangeNotifier {
@@ -22,13 +24,47 @@ class OnboardingController extends ChangeNotifier {
 
   final VoidCallback finish;
   int _index = 0;
-  Rect? _targetBounds;
-  bool _boundsNotificationScheduled = false;
-  bool _disposed = false;
+  final previewKey = GlobalKey();
+  final _targets = <OnboardingStep, GlobalKey>{};
 
+  GlobalKey keyFor(OnboardingStep step) =>
+      _targets.putIfAbsent(step, GlobalKey.new);
+
+  BuildContext? get _target => _targets[step]?.currentContext;
   int get index => _index;
   OnboardingStep get step => OnboardingStep.values[_index];
-  Rect? get targetBounds => _targetBounds;
+
+  // The shell lays out the full-size preview before the foreground overlay.
+  // Stay in preview coordinates so route transitions move both together.
+  Rect? get targetBounds {
+    final box = _target?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final preview = previewKey.currentContext!.findRenderObject()!;
+    Rect inPreview(RenderObject object) => MatrixUtils.transformRect(
+      object.getTransformTo(preview),
+      object.paintBounds,
+    );
+
+    var bounds = inPreview(box);
+    for (
+      var viewport = RenderAbstractViewport.maybeOf(box);
+      viewport != null;
+      viewport = RenderAbstractViewport.maybeOf(viewport.parent)
+    ) {
+      final clip = inPreview(viewport);
+      if (step.isJourneyStep &&
+          viewport is RenderViewport &&
+          viewport.axisDirection == AxisDirection.down) {
+        // After ensureVisible, the sliver's paint transform can be one frame
+        // behind. Alignment zero gives the item's top in list coordinates.
+        final contentTop = viewport.getOffsetToReveal(box, 0).offset;
+        final top = clip.top + (contentTop - viewport.offset.pixels);
+        bounds = Rect.fromLTWH(bounds.left, top, bounds.width, bounds.height);
+      }
+      bounds = bounds.intersect(clip);
+    }
+    return bounds.isEmpty || !bounds.isFinite ? null : bounds;
+  }
 
   void next() {
     if (_index == OnboardingStep.values.length - 1) {
@@ -52,117 +88,15 @@ class OnboardingController extends ChangeNotifier {
 
   void _goTo(int index) {
     _index = index;
-    _targetBounds = null;
+    refreshTarget();
+  }
+
+  void refreshTarget() {
+    // Scroll before the overlay lays out the new step.
+    final target = _target;
+    if (step.isJourneyStep && target != null) {
+      Scrollable.ensureVisible(target, alignment: 0.5);
+    }
     notifyListeners();
-  }
-
-  void _reportBounds(Rect? bounds) {
-    if (_disposed || bounds == _targetBounds) return;
-    _targetBounds = bounds;
-    if (_boundsNotificationScheduled) return;
-    // The preview reports its painted position. Update the overlay next frame.
-    _boundsNotificationScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _boundsNotificationScheduled = false;
-      if (!_disposed) notifyListeners();
-    });
-  }
-
-  @override
-  void dispose() {
-    _disposed = true;
-    super.dispose();
-  }
-}
-
-/// Measures a keyed control inside the preview, clipped to its scroll viewport.
-class OnboardingTarget extends SingleChildRenderObjectWidget {
-  const OnboardingTarget({
-    super.key,
-    required this.controller,
-    required this.target,
-    this.geometryChanges,
-    required super.child,
-  });
-
-  final OnboardingController controller;
-  final GlobalKey? target;
-  final Listenable? geometryChanges;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _OnboardingTargetBox(controller, target, geometryChanges);
-
-  @override
-  void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _OnboardingTargetBox).update(
-      controller,
-      target,
-      geometryChanges,
-    );
-  }
-}
-
-class _OnboardingTargetBox extends RenderProxyBox {
-  _OnboardingTargetBox(this._controller, this._target, this._geometryChanges);
-
-  OnboardingController _controller;
-  GlobalKey? _target;
-  Listenable? _geometryChanges;
-
-  void update(
-    OnboardingController controller,
-    GlobalKey? target,
-    Listenable? geometryChanges,
-  ) {
-    if (_controller == controller &&
-        _target == target &&
-        _geometryChanges == geometryChanges) {
-      return;
-    }
-    if (attached) _geometryChanges?.removeListener(markNeedsPaint);
-    _controller = controller;
-    _target = target;
-    _geometryChanges = geometryChanges;
-    if (attached) _geometryChanges?.addListener(markNeedsPaint);
-    markNeedsPaint();
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _geometryChanges?.addListener(markNeedsPaint);
-  }
-
-  @override
-  void detach() {
-    _geometryChanges?.removeListener(markNeedsPaint);
-    super.detach();
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    super.paint(context, offset);
-    final box = _target?.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.attached || !box.hasSize) {
-      _controller._reportBounds(null);
-      return;
-    }
-    var bounds = MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Offset.zero & box.size,
-    );
-    final viewport = RenderAbstractViewport.maybeOf(box);
-    if (viewport != null) {
-      bounds = bounds.intersect(
-        MatrixUtils.transformRect(
-          viewport.getTransformTo(null),
-          viewport.paintBounds,
-        ),
-      );
-    }
-    _controller._reportBounds(
-      bounds.isEmpty || !bounds.isFinite ? null : bounds,
-    );
   }
 }

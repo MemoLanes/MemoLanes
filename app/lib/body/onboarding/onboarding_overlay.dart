@@ -39,113 +39,93 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
   OnboardingController get controller => widget.controller;
 
   @override
-  void initState() {
-    super.initState();
-    // The overlay itself needs one layout before converting global targets.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
   void dispose() {
     _cardAnimation.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    builder: (context, _) {
-      final layout = AppLayoutScope.of(context);
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final box = context.findRenderObject() as RenderBox?;
-          final globalTarget = controller.targetBounds;
-          Rect? target;
-          if (box != null && box.hasSize && globalTarget != null) {
-            // The screenshot camera can sit in the Duo rail outside the safe area.
-            final targetClip = controller.step == OnboardingStep.mapScreenshot
-                ? Offset.zero & box.size
-                : layout.safeBounds;
-            final local = Rect.fromPoints(
-              box.globalToLocal(globalTarget.topLeft),
-              box.globalToLocal(globalTarget.bottomRight),
-            ).intersect(targetClip);
-            if (!local.isEmpty) target = local.inflate(6);
-          }
+  Widget build(BuildContext context) {
+    final layout = AppLayoutScope.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bounds = controller.targetBounds;
+        Rect? target;
+        if (bounds != null) {
+          // The screenshot camera can sit in the Duo rail outside the safe area.
+          final targetClip = controller.step == OnboardingStep.mapScreenshot
+              ? Offset.zero & constraints.biggest
+              : layout.safeBounds;
+          final local = bounds.intersect(targetClip);
+          if (!local.isEmpty) target = local.inflate(6);
+        }
 
-          final nav = layout.navigationBounds;
-          final vertical = layout.navigationAxis == Axis.vertical;
-          final navigation = nav.isEmpty
-              ? null
-              : Rect.fromLTWH(
-                  nav.left +
-                      (vertical ? 0 : nav.width / 5 * controller.step.tab),
-                  nav.top +
-                      (vertical ? nav.height / 5 * controller.step.tab : 0),
-                  vertical ? nav.width : nav.width / 5,
-                  vertical ? nav.height / 5 : nav.height,
-                );
-          // Introduce these whole pages through their navigation entries.
-          if (controller.step == OnboardingStep.achievements ||
-              controller.step == OnboardingStep.settings) {
-            target = navigation;
-          }
-          final placement = _SpotlightGeometry(
-            target: target,
-            navigation: navigation,
-            cardRegion: layout.regionFor(
-              target?.center ?? layout.controlRegion.center,
+        final nav = layout.navigationBounds;
+        final vertical = layout.navigationAxis == Axis.vertical;
+        final navigation = nav.isEmpty
+            ? null
+            : Rect.fromLTWH(
+                nav.left + (vertical ? 0 : nav.width / 5 * controller.step.tab),
+                nav.top + (vertical ? nav.height / 5 * controller.step.tab : 0),
+                vertical ? nav.width : nav.width / 5,
+                vertical ? nav.height / 5 : nav.height,
+              );
+        // Introduce these whole pages through their navigation entries.
+        if (controller.step == OnboardingStep.achievements ||
+            controller.step == OnboardingStep.settings) {
+          target = navigation;
+        }
+        final placement = _SpotlightGeometry(
+          target: target,
+          navigation: navigation,
+          cardRegion: layout.regionFor(
+            target?.center ?? layout.controlRegion.center,
+          ),
+          navigationBounds: nav,
+          skipRegion: layout.regionFor(layout.safeBounds.topLeft),
+        );
+
+        final content = CustomPaint(
+          painter: _SpotlightPainter(placement),
+          child: CustomMultiChildLayout(
+            delegate: _CoachLayout(
+              placement,
+              allowCompactPlacement: controller.step.isJourneyStep,
             ),
-            navigationBounds: nav,
-            skipRegion: layout.regionFor(layout.safeBounds.topLeft),
-          );
-
-          final content = CustomPaint(
-            painter: _SpotlightPainter(placement),
-            child: CustomMultiChildLayout(
-              delegate: _CoachLayout(
-                placement,
-                allowCompactPlacement:
-                    controller.step == OnboardingStep.journeys,
+            children: [
+              LayoutId(
+                id: 'skip',
+                child: AppButton(
+                  key: const ValueKey('onboarding-skip'),
+                  label: context.tr('onboarding.skip'),
+                  variant: AppButtonVariant.secondary,
+                  borderRadius: 24,
+                  fontSize: 13,
+                  labelMaxLines: 2,
+                  onPressed: controller.finish,
+                ),
               ),
-              children: [
-                LayoutId(
-                  id: 'skip',
-                  child: AppButton(
-                    key: const ValueKey('onboarding-skip'),
-                    label: context.tr('onboarding.skip'),
-                    variant: AppButtonVariant.secondary,
-                    borderRadius: 24,
-                    fontSize: 13,
-                    labelMaxLines: 2,
-                    onPressed: controller.finish,
+              LayoutId(
+                id: 'card',
+                child: AppDialogTransition(
+                  animation: _cardAnimation,
+                  child: _CoachCard(
+                    key: ValueKey(controller.index),
+                    controller: controller,
                   ),
                 ),
-                LayoutId(
-                  id: 'card',
-                  child: AppDialogTransition(
-                    animation: _cardAnimation,
-                    child: _CoachCard(
-                      key: ValueKey(controller.index),
-                      controller: controller,
-                      targetReady: target != null,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-          return BlockSemantics(
-            child: PointerInterceptor(
-              child: Listener(behavior: HitTestBehavior.opaque, child: content),
-            ),
-          );
-        },
-      );
-    },
-  );
+              ),
+            ],
+          ),
+        );
+        return BlockSemantics(
+          child: PointerInterceptor(
+            child: Listener(behavior: HitTestBehavior.opaque, child: content),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _GuideActions extends StatelessWidget {
@@ -222,14 +202,9 @@ class _GuideActions extends StatelessWidget {
 }
 
 class _CoachCard extends StatelessWidget {
-  const _CoachCard({
-    super.key,
-    required this.controller,
-    required this.targetReady,
-  });
+  const _CoachCard({super.key, required this.controller});
 
   final OnboardingController controller;
-  final bool targetReady;
 
   @override
   Widget build(BuildContext context) {
@@ -251,7 +226,7 @@ class _CoachCard extends StatelessWidget {
                 ),
               ),
               Text(
-                context.tr(targetReady ? '$prefix.body' : 'onboarding.waiting'),
+                context.tr('$prefix.body'),
                 style: AppTypography.body.copyWith(color: colors.inkColor),
               ),
             ],
