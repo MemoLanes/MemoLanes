@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/map/overlay/update_banner.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/map_controls/accuracy_display.dart';
 import 'package:memolanes/common/component/map_controls/layer_button.dart';
@@ -16,12 +17,14 @@ class NormalMapOverlay extends StatelessWidget {
     super.key,
     required this.trackingMode,
     required this.onTrackingPressed,
+    this.showUpdateBanner = false,
     this.recordingControls,
     this.mapControlsKey,
   });
 
   final TrackingMode trackingMode;
   final VoidCallback onTrackingPressed;
+  final bool showUpdateBanner;
 
   /// Replaces the recorder controls and omits the live REC indicator.
   final Widget? recordingControls;
@@ -51,6 +54,23 @@ class NormalMapOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final layout = AppLayoutScope.of(context);
     if (!layout.chromeReady) return const SizedBox.shrink();
+    final indicator = layout.recordingIndicatorOffset;
+    final controls = layout.mapControlsBounds;
+    final header = layout.headerBounds.intersect(layout.safeBounds);
+    var bannerLeft = indicator.dx;
+    var bannerRight = header.right - 18;
+    if (controls.top - indicator.dy < 64 && header.overlaps(controls)) {
+      if (controls.center.dx < header.center.dx) {
+        bannerLeft = controls.right + StyleConstants.mapControlSpacing;
+      } else {
+        bannerRight = controls.left - StyleConstants.mapControlSpacing;
+      }
+    }
+    final recording =
+        recordingControls == null &&
+        context.select<GpsManager, bool>(
+          (gps) => gps.recordingStatus == GpsRecordingStatus.recording,
+        );
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -66,19 +86,21 @@ class NormalMapOverlay extends StatelessWidget {
           ),
         ),
         Positioned.fromRect(
-          rect: layout.mapControlsBounds,
+          rect: controls,
           child: _buildMapControls(layout.mapControlsAxis),
         ),
         if (recordingControls == null)
           Positioned(
-            left: layout.recordingIndicatorOffset.dx,
-            top: layout.recordingIndicatorOffset.dy,
-            child: RecIndicator(
-              isRecording: context.select<GpsManager, bool>(
-                (gpsManager) =>
-                    gpsManager.recordingStatus == GpsRecordingStatus.recording,
-              ),
-            ),
+            left: indicator.dx,
+            top: indicator.dy,
+            child: RecIndicator(isRecording: recording),
+          ),
+        if (showUpdateBanner && !recording)
+          Positioned(
+            left: bannerLeft,
+            right: layout.size.width - bannerRight,
+            top: indicator.dy,
+            child: const Center(child: UpdateBanner()),
           ),
       ],
     );
