@@ -566,6 +566,13 @@
     },
     "data_attribution": "Map boundary data © OpenStreetMap contributors, via Overture Maps (ODbL)."
   },
+  "update": {
+    "available_title": "Update available",
+    "view": "View",
+    "view_changelog": "See what’s new",
+    "now": "Update now",
+    "not_now": "Not now"
+  },
   "privacy": {
     "url": "https://app.memolanes.com/en/privacy/",
     "setup_title": "First-time setup",

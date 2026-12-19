@@ -57,6 +57,17 @@ pub fn short_commit_hash() -> String {
     build_info::SHORT_COMMIT_HASH.to_string()
 }
 
+// Generate the shared Dart model even without a native update service.
+#[frb(unignore)]
+pub struct AppUpdate {
+    pub url: String,
+    pub build: Option<u32>,
+    pub version: Option<String>,
+    pub level: Option<String>,
+    pub message: HashMap<String, String>,
+    pub banner: HashMap<String, String>,
+}
+
 pub fn init(
     temp_dir: String,
     doc_dir: String,

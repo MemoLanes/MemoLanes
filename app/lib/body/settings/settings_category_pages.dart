@@ -21,6 +21,7 @@ import 'package:memolanes/common/component/common_export.dart';
 import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
+import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
@@ -38,7 +39,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 class JourneyRecordingSettingsPage extends StatefulWidget {
@@ -726,7 +726,7 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final updateNotifier = context.watch<UpdateNotifier>();
-    final updateUrl = updateNotifier.updateUrl;
+    final update = updateNotifier.update;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.about.title'),
@@ -773,14 +773,8 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
                   ],
                 ),
                 onTap: () async {
-                  if (updateUrl != null) {
-                    final url = Uri.parse(updateUrl);
-                    if (await canLaunchUrl(url)) {
-                      await launchUrl(
-                        url,
-                        mode: LaunchMode.externalApplication,
-                      );
-                    }
+                  if (update != null) {
+                    await showUpdateDialog(context, update);
                   } else if (context.mounted) {
                     Fluttertoast.showToast(
                       msg: context.tr(

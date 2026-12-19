@@ -9,6 +9,8 @@ import 'package:memolanes/body/first_launch_setup.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_lifecycle_service.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
+import 'package:memolanes/common/component/update_dialog.dart';
+import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/common/shortcut_handler_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
@@ -22,11 +24,12 @@ import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
 
 enum AppStartupStatus { ready, databaseVersionTooNew }
 
-void delayedInit(UpdateNotifier updateNotifier) {
-  Future.delayed(const Duration(milliseconds: 4000), () async {
+Future<void> delayedInit(UpdateNotifier updateNotifier) {
+  return Future.delayed(const Duration(milliseconds: 4000), () async {
     DeviceInfoPlugin deviceInfo = DeviceInfoPlugin();
     String? manufacturer;
     String? model;
@@ -82,7 +85,13 @@ void delayedInit(UpdateNotifier updateNotifier) {
       }
     }
 
-    doRepeatWork() async {}
+    Future<void> doRepeatWork() async {
+      try {
+        await updateNotifier.checkForUpdate();
+      } catch (error, stackTrace) {
+        log.error('Failed to check for updates: $error', stackTrace);
+      }
+    }
 
     await doRepeatWork();
     Timer.periodic(const Duration(minutes: 10), (_) async {
@@ -101,6 +110,11 @@ class AppBootstrap {
     uiReady: _uiReady.future,
   );
   static bool _didApplyInitialLocale = false;
+
+  static late final Future<void> _initialUpdateCheck;
+
+  static UpdateNotifier createUpdateNotifier() =>
+      UpdateNotifier(channel: 'oss');
 
   static Future<Locale> applyInitialLocale(BuildContext context) async {
     final locale = preferredAppLocale;
@@ -183,7 +197,7 @@ class AppBootstrap {
     );
     AppLifecycleService.instance.start();
 
-    delayedInit(updateNotifier);
+    _initialUpdateCheck = delayedInit(updateNotifier);
   }
 
   /// Runs the home page's startup UI in order, then releases pending shares.
@@ -219,5 +233,28 @@ class AppBootstrap {
     if (!context.mounted) return;
 
     if (!_uiReady.isCompleted) _uiReady.complete();
+  }
+
+  static Future<void> showStartupUpdateIfNeeded(
+    BuildContext context, {
+    required bool Function() isMapIdle,
+  }) async {
+    final updates = context.read<UpdateNotifier>();
+    if (!updates.canCheck) return;
+    await _initialUpdateCheck;
+    if (await _shareImport.hasStartupShare()) return;
+    if (!context.mounted ||
+        !isMapIdle() ||
+        context.read<GpsManager>().recordingStatus != GpsRecordingStatus.none ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.isCurrentOf(context) != true ||
+        GlobalLoadingManager.instance.isLoading) {
+      return;
+    }
+
+    final update = updates.update;
+    if (update != null && update.warningDue(updates.channel)) {
+      await showUpdateDialog(context, update);
+    }
   }
 }

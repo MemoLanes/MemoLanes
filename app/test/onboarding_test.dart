@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
+import 'package:memolanes/body/map/overlay/update_banner.dart';
 import 'package:memolanes/body/onboarding/onboarding_controller.dart';
 import 'package:memolanes/body/onboarding/onboarding_overlay.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart';
@@ -111,6 +112,22 @@ void main() {
           (call) async => call.method == 'getAll' ? <String, Object>{} : null,
         );
     await EasyLocalization.ensureInitialized();
+  });
+
+  testWidgets('startup and replay never show the map update banner', (
+    tester,
+  ) async {
+    await _pumpApp(tester);
+    for (final tour in [const OnboardingPage.overHomeMap(), _tour]) {
+      final result = tour.show(tester.element(find.byKey(_homeKey)));
+      await tester.pumpAndSettle();
+      expect(find.byType(UpdateBanner), findsNothing);
+      await _advanceTo(tester, OnboardingStep.mapControls);
+      expect(find.byType(UpdateBanner), findsNothing);
+      _controller(tester).finish();
+      await tester.pumpAndSettle();
+      expect(await result, isTrue);
+    }
   });
 
   testWidgets('the tour leaves the live journey page and its data alone', (

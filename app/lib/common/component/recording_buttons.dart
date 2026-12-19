@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/app_haptics.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/liquid_glass_surface.dart';
+import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/theme/app_colors.dart';
@@ -81,6 +83,18 @@ class _RecordingButtonsState extends State<RecordingButtons> {
               _startingJourney = true;
               try {
                 AppHaptics.heavy();
+                final updates = context.read<UpdateNotifier>();
+                await updates.cacheReady;
+                if (!context.mounted) return;
+                final update = updates.update;
+                if (update != null && update.beforeRecording) {
+                  final start = await showUpdateDialog(
+                    context,
+                    update,
+                    beforeRecording: true,
+                  );
+                  if (!start || !context.mounted) return;
+                }
                 final permissions = PermissionService();
                 if (!permissions.isStartupSheetCompleted) {
                   await tryShowPermissionSheetIfFirstTime();

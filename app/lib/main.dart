@@ -48,7 +48,7 @@ void main() async {
       }
 
       final gpsManager = GpsManager();
-      final updateNotifier = UpdateNotifier();
+      final updateNotifier = AppBootstrap.createUpdateNotifier();
       final achievementStatsStore = AchievementStatsStore();
 
       runApp(
@@ -193,6 +193,12 @@ class _MyHomePageState extends State<MyHomePage> {
       await AppBootstrap.completeUiStartup(
         context,
         showOnboarding: _showStartupTour,
+      );
+      if (!mounted) return;
+      await AppBootstrap.showStartupUpdateIfNeeded(
+        context,
+        isMapIdle: () =>
+            _selectedIndex == 0 && _recordOverlay == RecordOverlay.normal,
       );
     });
   }
@@ -381,14 +387,17 @@ class _MyHomePageState extends State<MyHomePage> {
         contentMode: _selectedIndex > 2
             ? AppNavigationContentMode.inset
             : AppNavigationContentMode.fullBleed,
-        navigationBuilder: (context, {required axis}) => BottomNavBar(
-          axis: axis,
-          selectedIndex: _selectedIndex,
-          onIndexChanged: _selectTab,
-          hasUpdateNotification: context
-              .watch<UpdateNotifier>()
-              .hasUpdateNotification,
-        ),
+        navigationBuilder: (context, {required axis}) {
+          final hasUpdate = context.select(
+            (UpdateNotifier n) => n.hasUpdateNotification(),
+          );
+          return BottomNavBar(
+            axis: axis,
+            selectedIndex: _selectedIndex,
+            onIndexChanged: _selectTab,
+            hasUpdateNotification: () => hasUpdate,
+          );
+        },
         bottomTrailingOverlay: _selectedIndex <= 2 && _hasMapAttribution
             ? MapCopyrightButton(
                 readAttribution: () async =>

@@ -101,6 +101,7 @@ void main() {
     handler.events.add(_media('early.mldx'));
     handler.initialShare.complete(null);
     await startup;
+    expect(await service.hasStartupShare(), isTrue);
   });
 
   testWidgets('retains a cold share and updates the pending confirmation', (
@@ -118,6 +119,7 @@ void main() {
     final startup = service.runBeforeStartupShare((_) async {
       fail('Startup UI must yield to a cold share');
     });
+    final hasShare = service.hasStartupShare();
     handler.initialShare.complete(_media('cold.mldx'));
     addTearDown(() async {
       await service.dispose();
@@ -133,9 +135,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(CommonDialog), findsNothing);
 
+    expect(await hasShare, isTrue);
     uiReady.complete();
     await tester.pumpAndSettle();
     expect(find.text('Receive cold.mldx?'), findsOneWidget);
+    expect(await service.hasStartupShare(), isTrue);
     handler.events.add(_media('latest.fwss'));
     await tester.pumpAndSettle();
     expect(find.text('Receive latest.fwss?'), findsOneWidget);
@@ -150,6 +154,7 @@ void main() {
         .onPressed();
     await tester.pumpAndSettle();
     expect(find.byType(CommonDialog), findsNothing);
+    expect(await service.hasStartupShare(), isTrue);
   });
 
   testWidgets('a late share interrupts the automatic tour and opens import', (
@@ -202,16 +207,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(tourPage, findsOneWidget);
     expect(find.byKey(_homeKey), findsOneWidget);
+    expect(await service.hasStartupShare(), isFalse);
 
     handler.events.add(SharedMedia(content: 'text without a file'));
     await tester.pump();
     expect(tourPage, findsOneWidget);
+    expect(await service.hasStartupShare(), isFalse);
 
     handler.events.add(_media('late.mldx'));
     await tester.pumpAndSettle();
     expect(tourPage, findsNothing);
     expect(saved, isEmpty);
     expect(find.text('Receive late.mldx?'), findsOneWidget);
+    expect(await service.hasStartupShare(), isTrue);
 
     tester
         .widget<CommonDialog>(find.byType(CommonDialog))

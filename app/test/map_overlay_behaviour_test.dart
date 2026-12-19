@@ -9,6 +9,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/duo_hardware_test_data.dart';
+import 'support/fake_preferences.dart';
+import 'support/no_location_gps.dart';
+
+import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/common/update_notifier.dart';
 
 import 'package:memolanes/body/journey/compact_journey_info_card.dart';
 import 'package:memolanes/body/journey/journey_body.dart';
@@ -18,15 +23,19 @@ import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
 import 'package:memolanes/body/map/overlay/journey_detail_card.dart';
 import 'package:memolanes/body/map/overlay/normal_map_overlay.dart';
+import 'package:memolanes/body/map/overlay/update_banner.dart';
 import 'package:memolanes/common/app_haptics.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/common/component/common_dialog.dart';
+import 'package:memolanes/common/component/recording_buttons.dart';
 import 'package:memolanes/common/component/app_calendar_mode_picker.dart';
 import 'package:memolanes/common/component/bottom_nav_bar.dart';
 import 'package:memolanes/common/component/liquid_glass_surface.dart';
 import 'package:memolanes/common/component/map_controls/layer_button.dart';
 import 'package:memolanes/common/component/map_controls/map_popup_surface.dart';
+import 'package:memolanes/common/component/map_controls/tracking_button.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/app_layout.dart';
@@ -57,12 +66,163 @@ void main() {
       'assets/translations',
       const Locale('en', 'US'),
     );
+    await FakePreferences().install();
+    PermissionService().markStartupSheetCompleted();
     RustLib.initMock(api: fixtureApi);
   });
   tearDownAll(() {
     wakelockPlusPlatformInstance = originalWakelock;
     AppHaptics.debugHapticsEnabledOverride = originalHaptics;
     RustLib.dispose();
+  });
+
+  const phone = _Viewport('phone', Size(375, 812), DuoBarEdge.unknown);
+  final reminder = api.AppUpdate(
+    url: 'https://app.memolanes.com/',
+    level: 'recording_reminder',
+    build: 140,
+    version: '0.14.0',
+    banner: const {'en-US': 'Recording fix available'},
+    message: {'en-US': 'Fixes **recording** on lock.', 'zh-CN': '长正文。' * 160},
+  );
+  final start = find.byType(StartJourneyButton);
+  final banner = find.text('Recording fix available');
+  Finder dialogText(String text) =>
+      find.descendant(of: find.byType(CommonDialog), matching: find.text(text));
+  final title = dialogText('Update available');
+
+  Future<_NoLocation> pumpRecorder(
+    WidgetTester tester, [
+    Future<api.AppUpdate?>? cache,
+  ]) async {
+    await _pumpScene(tester, phone, _OverlayMode.record, cachedUpdate: cache);
+    return tester.element(start).read<GpsManager>() as _NoLocation;
+  }
+
+  Future<void> tap(WidgetTester tester, Finder target) async {
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('map preview cannot start a journey', (tester) async {
+    var requests = 0;
+    await _pumpScene(
+      tester,
+      phone,
+      _OverlayMode.record,
+      cachedUpdate: Future.value(reminder),
+      fetchUpdate: ({required force}) async {
+        requests++;
+        return null;
+      },
+    );
+    final context = tester.element(start);
+    await tap(tester, banner);
+    expect(title, findsOneWidget);
+    expect(find.text('0.14.0', findRichText: true), findsOneWidget);
+    expect(find.text('See what’s new', findRichText: true), findsOneWidget);
+    expect(dialogText('Update now'), findsOneWidget);
+    expect(dialogText('Start new journey'), findsNothing);
+    await tap(tester, dialogText('Not now'));
+    expect(context.read<GpsManager>().recordingStatus, GpsRecordingStatus.none);
+    expect(requests, 0);
+    await context.read<UpdateNotifier>().checkForUpdate();
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    expect(banner, findsNothing);
+  });
+
+  testWidgets('only a new journey prompts, even on double tap', (tester) async {
+    final cache = Completer<api.AppUpdate?>();
+    final gps = await pumpRecorder(tester, cache.future);
+    await tester.tap(start);
+    await tester.tap(start);
+    await tester.pump();
+    expect(gps.starts, 0);
+    cache.complete(reminder);
+    await tester.pumpAndSettle();
+    expect(title, findsOneWidget);
+    expect(dialogText('Update now'), findsOneWidget);
+    expect(dialogText('Not now'), findsNothing);
+    await tester.tapAt(const Offset(6, 6));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(gps.starts, 0);
+
+    await tap(tester, start);
+    await tap(tester, dialogText('Start new journey'));
+    expect(gps.starts, 1);
+    expect(banner, findsNothing);
+    gps.setStatus(GpsRecordingStatus.paused);
+    await tester.pumpAndSettle();
+    await tap(tester, find.byIcon(Icons.play_arrow_rounded));
+    expect(gps.starts, 2);
+    expect(title, findsNothing);
+  });
+
+  testWidgets('manual start can retry after denial', (tester) async {
+    final gps = await pumpRecorder(tester);
+    gps.allowRecording = false;
+    await tap(tester, start);
+    expect(gps.recordingStatus, GpsRecordingStatus.none);
+    gps.allowRecording = true;
+    await tap(tester, start);
+    expect(gps.starts, 1);
+  });
+
+  testWidgets('long Chinese notes keep start visible', (tester) async {
+    const small = _Viewport(
+      'small',
+      Size(320, 568),
+      DuoBarEdge.unknown,
+      textScale: 1.5,
+    );
+    await _pumpScene(
+      tester,
+      small,
+      _OverlayMode.record,
+      locale: const Locale('zh', 'CN'),
+      cachedUpdate: Future.value(reminder),
+    );
+    expect(find.text('发现新版本'), findsOneWidget);
+    await tap(tester, start);
+    expect(dialogText('发现新版本'), findsOneWidget);
+    final confirm = dialogText('开始新旅程').hitTestable();
+    expect(confirm, findsOneWidget);
+    final changelog = find.text('查看更新内容', findRichText: true);
+    await tester.ensureVisible(changelog);
+    await tester.pumpAndSettle();
+    expect(changelog.hitTestable(), findsOneWidget);
+    expect(confirm, findsOneWidget);
+  });
+
+  testWidgets('large landscape text keeps controls usable', (tester) async {
+    const landscape = _Viewport(
+      'landscape',
+      Size(568, 320),
+      DuoBarEdge.unknown,
+      padding: EdgeInsets.symmetric(vertical: 24),
+      textScale: 2,
+    );
+    await _pumpScene(
+      tester,
+      landscape,
+      _OverlayMode.record,
+      cachedUpdate: Future.value(reminder),
+    );
+    final tracking = find.byType(TrackingButton);
+    final bannerBounds = tester.getRect(find.byType(UpdateBanner));
+    expect(bannerBounds.overlaps(tester.getRect(tracking)), isFalse);
+    expect(tracking.hitTestable(at: const Alignment(0, -.5)), findsOneWidget);
+    await tap(tester, start);
+    for (final target in [
+      find.textContaining('Fixes recording', findRichText: true),
+      dialogText('Start new journey'),
+    ]) {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      expect(target.hitTestable(), findsOneWidget);
+    }
   });
 
   testWidgets(
@@ -839,6 +999,8 @@ Future<AppLayout> _pumpScene(
   _Viewport viewport,
   _OverlayMode mode, {
   Widget Function(AppLayout)? overlayBuilder,
+  Future<api.AppUpdate?>? cachedUpdate,
+  UpdateFetcher? fetchUpdate,
   Locale locale = const Locale('en', 'US'),
   bool navigationVisible = true,
 }) async {
@@ -855,6 +1017,14 @@ Future<AppLayout> _pumpScene(
     viewInsets: EdgeInsets.only(bottom: viewport.keyboard),
     textScaler: TextScaler.linear(viewport.textScale),
   );
+  final updates = UpdateNotifier(
+    channel: 'store',
+    cached: cachedUpdate,
+    fetch:
+        fetchUpdate ??
+        ({required force}) async => fail('Unexpected update request'),
+  );
+  addTearDown(updates.dispose);
   late AppLayout lastLayout;
   await tester.runAsync(() async {
     await const AppTranslationLoader().load('assets/translations', locale);
@@ -896,6 +1066,7 @@ Future<AppLayout> _pumpScene(
                         ChangeNotifierProvider<GpsManager>(
                           create: (_) => _NoLocation(),
                         ),
+                        ChangeNotifierProvider.value(value: updates),
                         ChangeNotifierProvider(create: (_) => MainMapLayers()),
                       ],
                       child: Stack(
@@ -906,6 +1077,7 @@ Future<AppLayout> _pumpScene(
                           overlayBuilder?.call(layout) ??
                               switch (mode) {
                                 _OverlayMode.record => NormalMapOverlay(
+                                  showUpdateBanner: true,
                                   trackingMode: TrackingMode.off,
                                   onTrackingPressed: () {},
                                 ),
@@ -948,19 +1120,26 @@ Future<AppLayout> _pumpScene(
   return lastLayout;
 }
 
-class _NoLocation extends ChangeNotifier implements GpsManager {
-  GpsRecordingStatus _status = GpsRecordingStatus.none;
-  void setStatus(GpsRecordingStatus status) {
-    _status = status;
-    notifyListeners();
-  }
+class _NoLocation extends NoLocationGps {
+  @override
+  GpsRecordingStatus recordingStatus = GpsRecordingStatus.none;
+  int starts = 0;
+  bool allowRecording = true;
 
   @override
-  GpsRecordingStatus get recordingStatus => _status;
-  @override
-  Null get latestPosition => null;
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  Future<bool> changeRecordingState(GpsRecordingStatus to) async {
+    if (to == GpsRecordingStatus.recording) {
+      if (!allowRecording) return false;
+      starts++;
+    }
+    setStatus(to);
+    return true;
+  }
+
+  void setStatus(GpsRecordingStatus status) {
+    recordingStatus = status;
+    notifyListeners();
+  }
 }
 
 class _FixtureApi extends Fake implements RustLibApi {
