@@ -31,9 +31,20 @@ class FakePreferences extends MMKVPluginPlatform {
   }) async => rootDir;
 
   @override
-  Pointer<Void> Function(int, Pointer<Utf8>, int, int, int, int, int, int, int)
+  Pointer<Void> Function(
+    int,
+    Pointer<Utf8>,
+    int,
+    int,
+    int,
+    int,
+    int,
+    int,
+    int,
+    int,
+  )
   getDefaultMMKVFunc() =>
-      (_, _, _, _, _, _, _, _, _) => Pointer<Void>.fromAddress(1);
+      (_, _, _, _, _, _, _, _, _, _) => Pointer<Void>.fromAddress(1);
 
   @override
   int Function(Pointer<Void>, Pointer<Utf8>, int) encodeBoolFunc() =>
