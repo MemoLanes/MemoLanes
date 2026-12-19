@@ -72,14 +72,13 @@ Future<void> tryShowPermissionSheetIfFirstTime() async {
       return;
     }
 
-    // TODO: Show Always location as a separate permission item in the sheet.
-    if (isMotionUpgrade && await Permission.location.isGranted) {
-      final result = await Permission.locationAlways.request();
-      log.info('[PermissionFlow] v2 Always location request result=$result');
-      if (isInBackground()) return;
-    }
-
+    // Show the disclosure before requesting Always.
+    final needsAlwaysUpgrade =
+        isMotionUpgrade &&
+        await Permission.location.isGranted &&
+        !await Permission.locationAlways.isGranted;
     final needAny =
+        needsAlwaysUpgrade ||
         (isMotionUpgrade && !await permissions.motionPermission.isGranted) ||
         await permissions.needAnyPermission();
     if (isInBackground()) return;

@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:geolocator/geolocator.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
@@ -178,7 +182,8 @@ class PermissionService {
 
     final snapshot = PermissionSnapshot(
       location: PermissionTileStatus(
-        granted: hasLocation,
+        // The sheet recommends Always. Recording only needs When In Use.
+        granted: hasLocation && await Permission.locationAlways.isGranted,
         denied: !hasLocation && locationRequested && !locationPermanentlyDenied,
         permanentlyDenied: locationPermanentlyDenied,
       ),
@@ -247,7 +252,9 @@ class PermissionService {
   }
 
   /// GPS off → open system location page. No pre-request dialogs.
-  Future<List<PermissionEffect>> runLocationRequest() async {
+  Future<List<PermissionEffect>> runLocationRequest({
+    required Future<bool> Function(bool opensSettings) confirmBackground,
+  }) async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       log.info(
         '[PermissionService] runLocationRequest open location settings: '
@@ -297,12 +304,57 @@ class PermissionService {
       }
     }
 
+    final always = await Permission.locationAlways.status;
+    if (always.isGranted || always.isRestricted) return const [];
+
+    // On iOS, a second Always prompt is unavailable after a refusal.
+    final useAppSettings = always.isPermanentlyDenied;
+    final opensSettings =
+        useAppSettings ||
+        (Platform.isAndroid &&
+            (await DeviceInfoPlugin().androidInfo).version.sdkInt >= 30);
+    if (!await confirmBackground(opensSettings)) return const [];
+    if (useAppSettings) {
+      return const [PermissionEffect(openAppSettings: true)];
+    }
+
     // Declining Always access must not block recording.
-    final alwaysResult = await Permission.locationAlways.request();
+    final alwaysResult = defaultTargetPlatform == TargetPlatform.iOS
+        ? await _requestIosAlways()
+        : await Permission.locationAlways.request();
     log.info(
       '[PermissionService] runLocationRequest always result=$alwaysResult',
     );
     return const [];
+  }
+
+  Future<PermissionStatus> _requestIosAlways() async {
+    // The plugin can return When In Use before the Always alert appears.
+    // Observe focus before requesting so even a quick decision is captured.
+    final resumed = Completer<void>();
+    Timer? noAlert;
+    final listener = AppLifecycleListener(
+      onStateChange: (state) {
+        if (resumed.isCompleted) return;
+        noAlert?.cancel();
+        if (state == AppLifecycleState.resumed) resumed.complete();
+      },
+    );
+    try {
+      final result = await Permission.locationAlways.request();
+      if (!resumed.isCompleted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        if (result.isGranted) return result;
+        // Only bound the wait for an alert to appear. Once inactive, give
+        // the user as long as needed to decide, including keeping When In Use.
+        noAlert = Timer(const Duration(seconds: 2), () => resumed.complete());
+      }
+      await resumed.future;
+      return await Permission.locationAlways.status;
+    } finally {
+      noAlert?.cancel();
+      listener.dispose();
+    }
   }
 
   Future<List<PermissionEffect>> runBatteryRequest() async {
