@@ -102,6 +102,30 @@ Future<void> _advanceTo(WidgetTester tester, OnboardingStep step) async {
   expect(controller.step, step);
 }
 
+void _expectSpotlight(WidgetTester tester, OnboardingController controller) {
+  final step = controller.step;
+  final target = find.byKey(controller.keyFor(step));
+  var actual = tester.getRect(target);
+  if (step == OnboardingStep.journeyRecord) {
+    // Large text can make the sample row taller than the viewport.
+    final list = find
+        .ancestor(of: target, matching: find.byType(Scrollable))
+        .first;
+    actual = actual.intersect(tester.getRect(list));
+    expect(actual.isEmpty, isFalse);
+  }
+  expect(
+    find.byType(OnboardingOverlay),
+    paints..rrect(
+      rrect: RRect.fromRectAndRadius(
+        actual.inflate(6),
+        const Radius.circular(20),
+      ),
+    ),
+    reason: step.name,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -111,6 +135,116 @@ void main() {
           (call) async => call.method == 'getAll' ? <String, Object>{} : null,
         );
     await EasyLocalization.ensureInitialized();
+  });
+
+  for (final (size, textScale, day) in const [
+    (Size(360, 640), 1.0, 31),
+    (Size(844, 390), 1.0, 31),
+    (Size(320, 568), 1.3, 28),
+  ]) {
+    testWidgets(
+      'the coach card is in place on the first frame of each step at $size',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        await _pumpApp(tester, textScale: textScale);
+        final home = tester.element(find.byKey(_homeKey));
+        final tour = OnboardingPage.overHomeMap(
+          sampleDate: SimpleDate.raw(2026, 3, day),
+        );
+        final result = tour.show(home);
+        await tester.pump();
+        // The navigator lays out the incoming route offstage on its first frame.
+        expect(
+          find.text(home.tr('onboarding.recording.body'), skipOffstage: false),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+        final controller = _controller(tester);
+        for (final step in [
+          ...OnboardingStep.values.skip(1),
+          ...OnboardingStep.values.reversed.skip(1),
+        ]) {
+          if (step.index > controller.index) {
+            controller.next();
+          } else {
+            controller.previous();
+          }
+          await tester.pump();
+          expect(
+            find.text(home.tr('onboarding.${step.translationKey}.body')),
+            findsOneWidget,
+            reason: step.name,
+          );
+          final first = tester.getRect(_card);
+          if (step.isJourneyStep) {
+            _expectSpotlight(tester, controller);
+          }
+          await tester.pumpAndSettle();
+          expect(tester.getRect(_card), first, reason: step.name);
+        }
+        controller.finish();
+        await tester.pumpAndSettle();
+        expect(await result, isTrue);
+      },
+    );
+  }
+
+  testWidgets('the date and record reuse one journey preview', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(260, 420);
+    addTearDown(tester.view.reset);
+    await _pumpApp(tester, textScale: 2);
+    const tour = OnboardingPage.overHomeMap(
+      sampleDate: SimpleDate.raw(2026, 3, 1),
+    );
+    final result = tour.show(tester.element(find.byKey(_homeKey)));
+    await tester.pumpAndSettle();
+    await _advanceTo(tester, OnboardingStep.timeRange);
+    final calendar = find.byType(JourneyListCalendar, skipOffstage: false);
+    expect(calendar, findsOneWidget);
+    final state = tester.state(calendar);
+    final controller = _controller(tester);
+    for (final advance in [
+      controller.next,
+      controller.next,
+      controller.previous,
+    ]) {
+      advance();
+      await tester.pump();
+      expect(tester.state(calendar), same(state));
+      _expectSpotlight(tester, controller);
+    }
+    controller.finish();
+    await tester.pumpAndSettle();
+    expect(await result, isTrue);
+  });
+
+  testWidgets('rapid steps keep the spotlight on the selected date', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(260, 420);
+    addTearDown(tester.view.reset);
+    await _pumpApp(tester, textScale: 2);
+    const tour = OnboardingPage.overHomeMap(
+      sampleDate: SimpleDate.raw(2026, 3, 28),
+    );
+    final result = tour.show(tester.element(find.byKey(_homeKey)));
+    await tester.pumpAndSettle();
+    final controller = _controller(tester);
+    while (controller.step != OnboardingStep.journeys) {
+      controller.next();
+      await tester.pump();
+    }
+    _expectSpotlight(tester, controller);
+    final first = tester.getRect(_card);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(_card), first);
+    controller.finish();
+    await tester.pumpAndSettle();
+    expect(await result, isTrue);
   });
 
   testWidgets('the tour leaves the live journey page and its data alone', (
