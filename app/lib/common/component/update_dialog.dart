@@ -62,15 +62,15 @@ class _UpdateDialog extends StatelessWidget {
     );
 
     Future<void> download() async {
-      final uri = Uri.parse(update.url);
       try {
+        final uri = Uri.parse(update.url);
         if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
           dismiss();
         } else {
           log.warning('Could not open update link on ${uri.host}');
         }
       } catch (error, stack) {
-        log.error('Failed to open update link on ${uri.host}: $error', stack);
+        log.error('Failed to open update link: $error', stack);
       }
     }
 
