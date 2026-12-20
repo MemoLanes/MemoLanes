@@ -16,6 +16,9 @@ enum OnboardingStep {
   final int tab;
   final String translationKey;
 
+  // Preload the sample two steps early so its targets are ready.
+  bool get shouldMountJourneyPreview => index >= journeys.index - 2;
+
   bool get isJourneyStep => this == journeys || this == journeyRecord;
 }
 
@@ -40,30 +43,11 @@ class OnboardingController extends ChangeNotifier {
     final box = _target?.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
     final preview = previewKey.currentContext!.findRenderObject()!;
-    Rect inPreview(RenderObject object) => MatrixUtils.transformRect(
-      object.getTransformTo(preview),
-      object.paintBounds,
+    return _measureTargetBounds(
+      box,
+      preview,
+      isJourneyStep: step.isJourneyStep,
     );
-
-    var bounds = inPreview(box);
-    for (
-      var viewport = RenderAbstractViewport.maybeOf(box);
-      viewport != null;
-      viewport = RenderAbstractViewport.maybeOf(viewport.parent)
-    ) {
-      final clip = inPreview(viewport);
-      if (step.isJourneyStep &&
-          viewport is RenderViewport &&
-          viewport.axisDirection == AxisDirection.down) {
-        // After ensureVisible, the sliver's paint transform can be one frame
-        // behind. Alignment zero gives the item's top in list coordinates.
-        final contentTop = viewport.getOffsetToReveal(box, 0).offset;
-        final top = clip.top + (contentTop - viewport.offset.pixels);
-        bounds = Rect.fromLTWH(bounds.left, top, bounds.width, bounds.height);
-      }
-      bounds = bounds.intersect(clip);
-    }
-    return bounds.isEmpty || !bounds.isFinite ? null : bounds;
   }
 
   void next() {
@@ -92,11 +76,41 @@ class OnboardingController extends ChangeNotifier {
   }
 
   void refreshTarget() {
-    // Scroll before the overlay lays out the new step.
     final target = _target;
     if (step.isJourneyStep && target != null) {
       Scrollable.ensureVisible(target, alignment: 0.5);
     }
     notifyListeners();
   }
+}
+
+Rect? _measureTargetBounds(
+  RenderBox box,
+  RenderObject preview, {
+  required bool isJourneyStep,
+}) {
+  Rect inPreview(RenderObject object) => MatrixUtils.transformRect(
+    object.getTransformTo(preview),
+    object.paintBounds,
+  );
+
+  var bounds = inPreview(box);
+  for (
+    var viewport = RenderAbstractViewport.maybeOf(box);
+    viewport != null;
+    viewport = RenderAbstractViewport.maybeOf(viewport.parent)
+  ) {
+    final clip = inPreview(viewport);
+    if (isJourneyStep &&
+        viewport is RenderViewport &&
+        viewport.axisDirection == AxisDirection.down) {
+      // After ensureVisible, the sliver's paint transform can be one frame
+      // behind. Alignment zero gives the item's top in list coordinates.
+      final contentTop = viewport.getOffsetToReveal(box, 0).offset;
+      final top = clip.top + (contentTop - viewport.offset.pixels);
+      bounds = Rect.fromLTWH(bounds.left, top, bounds.width, bounds.height);
+    }
+    bounds = bounds.intersect(clip);
+  }
+  return bounds.isEmpty || !bounds.isFinite ? null : bounds;
 }

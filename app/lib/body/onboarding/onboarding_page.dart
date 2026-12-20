@@ -214,8 +214,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   children: [
                     ?widget.map,
                     ?_buildControls(step),
-                    // Allow the sample to load and lay out before the date step.
-                    if (step.index >= OnboardingStep.mapScreenshot.index)
+                    if (step.shouldMountJourneyPreview)
                       Offstage(
                         offstage: !step.isJourneyStep,
                         child: _journeyPreview,
