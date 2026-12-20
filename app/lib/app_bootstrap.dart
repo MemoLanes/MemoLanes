@@ -10,7 +10,6 @@ import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_lifecycle_service.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:memolanes/common/component/update_dialog.dart';
-import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/common/shortcut_handler_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
@@ -239,22 +238,10 @@ class AppBootstrap {
     BuildContext context, {
     required bool Function() isMapIdle,
   }) async {
-    final updates = context.read<UpdateNotifier>();
-    if (!updates.canCheck) return;
+    if (!context.read<UpdateNotifier>().canCheck) return;
     await _initialUpdateCheck;
     if (await _shareImport.hasStartupShare()) return;
-    if (!context.mounted ||
-        !isMapIdle() ||
-        context.read<GpsManager>().recordingStatus != GpsRecordingStatus.none ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
-        ModalRoute.isCurrentOf(context) != true ||
-        GlobalLoadingManager.instance.isLoading) {
-      return;
-    }
-
-    final update = updates.update;
-    if (update != null && updates.warningDue(update)) {
-      await showUpdateDialog(context, update);
-    }
+    if (!context.mounted || !isMapIdle()) return;
+    await showStartupWarning(context);
   }
 }

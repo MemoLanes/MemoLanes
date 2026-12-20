@@ -37,11 +37,22 @@ class UpdateBanner extends StatelessWidget {
 
     const padding = EdgeInsets.fromLTRB(8, 8, 14, 8);
     const iconSize = 30.0;
-    final textHeight =
-        MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
+    const iconGap = 9.0;
+    const dividerWidth = 19.0;
+    const chevronGap = 4.0;
+    const chevronSize = 17.0;
+    final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
+    final textHeight = fontSize * style.height!;
     final bounds = AppLayoutScope.of(context).updateBannerBoundsFor(
       padding.vertical + math.max(iconSize, textHeight.ceilToDouble()),
     );
+    // Leave at least six em for the title and action beside the fixed controls.
+    const controlsWidth =
+        iconSize + iconGap + dividerWidth + chevronGap + chevronSize;
+    if (bounds.width < padding.horizontal + controlsWidth + 6 * fontSize) {
+      return const SizedBox.shrink();
+    }
+
     final banner = PointerInterceptor(
       child: Material(
         elevation: 5,
@@ -74,7 +85,7 @@ class UpdateBanner extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 9),
+                const SizedBox(width: iconGap),
                 Flexible(
                   child: Text(
                     label,
@@ -88,7 +99,7 @@ class UpdateBanner extends StatelessWidget {
                 SizedBox(
                   height: 15,
                   child: VerticalDivider(
-                    width: 19,
+                    width: dividerWidth,
                     color: accent.withValues(alpha: .22),
                   ),
                 ),
@@ -96,8 +107,12 @@ class UpdateBanner extends StatelessWidget {
                   context.tr('update.view'),
                   style: style.copyWith(color: accent),
                 ),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right_rounded, size: 17, color: accent),
+                const SizedBox(width: chevronGap),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: chevronSize,
+                  color: accent,
+                ),
               ],
             ),
           ),

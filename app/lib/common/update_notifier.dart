@@ -12,21 +12,26 @@ class UpdateNotifier extends ChangeNotifier {
     this._ready,
     this._fetch,
   }) {
-    cacheReady = cached == null ? Future.value() : _readCache(cached);
+    _cacheReady = cached == null ? null : _readCache(cached);
   }
 
   final String channel;
   final Future<void>? _ready;
   final UpdateFetcher? _fetch;
   AppUpdate? _update;
-  late final Future<void> cacheReady;
+  late final Future<void>? _cacheReady;
   Future<void>? _pendingCheck;
+  bool _skipStartupWarning = false;
 
   AppUpdate? get update => _update;
   bool get canCheck => _fetch != null;
   bool get isChecking => _pendingCheck != null;
 
+  // A manual start takes priority even while GPS permissions are pending.
+  void skipStartupWarning() => _skipStartupWarning = true;
+
   bool warningDue(AppUpdate update) {
+    if (_skipStartupWarning) return false;
     if (update.level != 'warning' || update.build == null) return false;
     final version = MMKVUtil.getString(MMKVKey.lastViewedVersion);
     if (version != '$channel:${update.build}') return true;
@@ -64,7 +69,7 @@ class UpdateNotifier extends ChangeNotifier {
   Future<void> _check(UpdateFetcher fetch, bool force) async {
     try {
       await _ready;
-      await cacheReady;
+      await _cacheReady;
       _update = await fetch(force: force);
     } finally {
       _pendingCheck = null;

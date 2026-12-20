@@ -129,7 +129,8 @@ void main() {
       },
     );
     addTearDown(notifier.dispose);
-    await notifier.cacheReady;
+    await pumpEventQueue();
+    expect(notifier.update, warning);
     final events = <(bool, AppUpdate?)>[];
     notifier.addListener(
       () => events.add((notifier.isChecking, notifier.update)),

@@ -84,8 +84,7 @@ class _RecordingButtonsState extends State<RecordingButtons> {
               try {
                 AppHaptics.heavy();
                 final updates = context.read<UpdateNotifier>();
-                await updates.cacheReady;
-                if (!context.mounted) return;
+                updates.skipStartupWarning();
                 final update = updates.update;
                 if (update != null && update.beforeRecording) {
                   final start = await showUpdateDialog(
