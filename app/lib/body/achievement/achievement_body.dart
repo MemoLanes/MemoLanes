@@ -71,7 +71,7 @@ class _AchievementBodyState extends State<AchievementBody> {
   }
 
   void _refreshStats() {
-    context.read<AchievementStatsStore>().refresh();
+    context.read<AchievementStatsStore>().refreshAreaStats();
     widget.controller.refresh();
   }
 

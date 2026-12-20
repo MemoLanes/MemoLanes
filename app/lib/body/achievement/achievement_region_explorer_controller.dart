@@ -1,14 +1,12 @@
 import 'package:flutter/foundation.dart';
-import 'package:memolanes/body/achievement/achievement_region_sort.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart'
     show RegionAreaSummary;
-import 'package:memolanes/body/achievement/shared/achievement_region_rows.dart';
+import 'package:memolanes/common/achievement_regions.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/achievement/region.dart' show RegionEntity;
 import 'package:memolanes/src/rust/api/achievement.dart' as achievement;
 
-/// A list stays live when drilling down, so a refresh can finish on either
-/// side of a back navigation without restoring an older snapshot.
+/// Ancestors stay live so Back sees refreshes completed in a child.
 class _RegionLevel {
   _RegionLevel([this.parent]);
 
@@ -33,6 +31,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   }
 
   final WorldviewManager worldviewManager;
+  // The store already filters and ranks the root for the flag grid.
   final Future<RegionRows> Function() _loadRoot;
   final Future<RegionRows> Function(achievement.GeoEntityId) _loadChildren;
   final Future<achievement.RegionGeometry?> Function(achievement.GeoEntityId)?
@@ -95,21 +94,11 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     if (selectedId == null) {
       _showCountryList = false;
     } else if (selectedId == parent) {
-      // A leaf keeps its parent list in memory for Back. Only regions
-      // with subdivisions push another level.
+      // Only regions with subdivisions pushed another level.
       _levels.removeLast();
     }
     _focus(parent);
     return true;
-  }
-
-  static RegionRows _rank(RegionRows result, AchievementRegionSort mode) {
-    final ranked =
-        result.entries
-            .where((entry) => entry.value.visitedAreaM2 > BigInt.zero)
-            .toList()
-          ..sort((a, b) => mode.compare(a.value, b.value));
-    return Map.fromEntries(ranked);
   }
 
   /// Browsing never selects a default region or moves the camera.
@@ -135,19 +124,14 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   void select(achievement.GeoEntityId id) {
     if (_disposed || _activating) return;
     _pendingCountry = null;
-    // The focused parent is not a row in its own subdivisions list.
-    if (id == selectedId) {
-      _focus(id);
-      return;
-    }
+    if (id == selectedId) return;
     final row = rows[id];
     if (row == null) {
       // The overview can show cached flags before the country list arrives.
       if (parent == null && isLoading) _pendingCountry = id;
       return;
     }
-    // Open the new list immediately. Its rows and the map outline can
-    // arrive independently, without an intermediate camera move.
+    // Fetch subdivisions and the boundary independently.
     if (row.hasChildren) {
       _levels.add(_RegionLevel(id));
       _loadRows(_level);
@@ -163,12 +147,8 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   }
 
   void _focus(achievement.GeoEntityId? id) {
-    if (id == null) {
-      _clearSelection();
-    } else if (selectedId == id && (outline != null || isGeometryLoading)) {
-      if (outline != null) cameraRevision++;
-    } else {
-      _clearSelection();
+    _clearSelection();
+    if (id != null) {
       selectedId = id;
       if (id == parent && _level.parentOutline != null) {
         outline = _level.parentOutline;
@@ -183,7 +163,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   void changeSort(AchievementRegionSort mode) {
     if (_activating || sortMode == mode) return;
     _level.sort = mode;
-    _level.rows = _rank(rows, mode);
+    _level.rows = mode.rank(rows);
     notifyListeners();
   }
 
@@ -267,7 +247,9 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       final result = await request;
       if (!isCurrent()) return;
       level.hasStats = result.isNotEmpty;
-      level.rows = _rank(result, level.sort);
+      level.rows = parent == null && level.sort == AchievementRegionSort.area
+          ? result
+          : level.sort.rank(result);
     } catch (error) {
       if (!isCurrent()) return;
       level.error = error;
@@ -282,8 +264,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       }
     }
     if (level.error == null) {
-      // A refresh can remove a previously visited region. Drop any levels
-      // below it so that back navigation cannot resurrect stale statistics.
+      // A removed region invalidates its entire navigation subtree.
       final index = _levels.indexOf(level);
       final id = index < depth ? _levels[index + 1].parent : selectedId;
       if (id != null && id != parent && !level.rows.containsKey(id)) {

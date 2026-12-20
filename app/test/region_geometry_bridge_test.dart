@@ -22,9 +22,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    // Rust's process-wide storage holds the SQLite handles until test host
-    // exit. Windows cannot unlink those files in tearDown, so give them the
-    // same lifetime as the other generated Flutter test artifacts.
+    // Windows cannot delete SQLite files held by Rust until the test host exits.
     final root =
         await (Platform.isWindows ? Directory('build') : Directory.systemTemp)
             .createTemp('region_geometry_bridge');

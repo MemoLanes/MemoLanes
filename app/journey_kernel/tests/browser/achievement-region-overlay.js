@@ -564,6 +564,16 @@ export async function checkAchievementRegionCommands(check) {
       regionMask(map) === mask,
       "a viewport resize keeps the selected mask",
     );
+    map.fire("dragstart");
+    map.jumpTo({ center: [1, 2], zoom: 4 });
+    const panned = window.getCurrentMapView();
+    container.style.width = "320px";
+    map.resize();
+    await waitForIdle(map);
+    check(
+      window.getCurrentMapView() === panned && regionMask(map) === mask,
+      "resizing after a manual pan preserves the camera and the mask",
+    );
     // MapLibre also signals context loss before a worker restart, while
     // the previous style is still attached.
     map.fire("webglcontextlost", {

@@ -196,8 +196,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
-  /// Read the live camera before opening a journey, including recent gestures
-  /// that have not reached the throttled map-view callback yet.
+  /// Include gestures that haven't reached the map's idle callback yet.
   Future<MapView?> getCurrentMapView() async {
     final controller = _webViewController;
     if (controller == null || !_readyForDisplay) return _currentRoughMapView;
@@ -231,11 +230,13 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if ((oldWidget.onMapTap != null) != (widget.onMapTap != null)) {
       unawaited(_syncMapTapListener());
     }
-    // An in-flight replacement is not a clear. Keep the current viewport
-    // until the next boundary is ready, even when loading takes several frames.
-    if (widget.achievementRegion != oldWidget.achievementRegion &&
-        widget.achievementRegion?.loading != true) {
-      _userMovedRegion = false;
+    // Wait for the replacement boundary before clearing the old mask.
+    final region = widget.achievementRegion;
+    if (region != oldWidget.achievementRegion && region?.loading != true) {
+      // A layout change alone must not undo a manual pan.
+      if (region?.revision != oldWidget.achievementRegion?.revision) {
+        _userMovedRegion = false;
+      }
       unawaited(_syncAchievementRegion());
     }
     if (oldWidget.trackingMode != widget.trackingMode) {
@@ -289,8 +290,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     };
   }
 
-  /// Send a replacement or clear immediately, even if the last reply is
-  /// pending. MapLibre uses the generation to reject out-of-order commands.
+  /// The document and generation reject stale commands and replies.
   Future<void> _syncAchievementRegion({bool retryClear = true}) async {
     final controller = _webViewController;
     if (controller == null || !_readyForDisplay) return;
@@ -298,8 +298,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     final generation = ++_regionGeneration;
     final region = widget.achievementRegion;
     final outline = region?.outline;
-    // An acknowledgement only means JS accepted the command. A reload can
-    // interrupt its animation, so refit unless the user moved the camera.
     final command = jsonEncode({
       'document': document,
       'generation': generation,

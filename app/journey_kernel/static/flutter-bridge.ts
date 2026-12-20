@@ -111,7 +111,6 @@ export class FlutterBridge {
    * Notify Flutter that the map has been moved by user
    */
   notifyMapMoved(): void {
-    // Resizing the list must not undo a manual pan or zoom.
     this.lastRegionBounds = null;
     if (window.onMapMoved) {
       window.onMapMoved.postMessage("");
@@ -191,8 +190,7 @@ export class FlutterBridge {
     return () => {
       if (!window.onMapViewChanged) return;
 
-      // The idle event is already coalesced. Two quick moves can have
-      // separate final positions, and a reload needs the latest one.
+      // Each idle event may be the last one before a reload.
       const center = this.map.getCenter();
       const payload = {
         lng: Number(center.lng.toFixed(6)),
@@ -292,7 +290,7 @@ export class FlutterBridge {
       )
         return;
       if (!bounds) {
-        // A reloaded document already has the user's center and zoom.
+        // Preserve the user's center and zoom on resize or reload.
         this.mapController.setTemporaryBoundsPadding(padding);
         reveal();
         return;
@@ -317,7 +315,7 @@ export class FlutterBridge {
           return;
         this.map.off("moveend", reveal);
         this.mapController.cancelCamera({ keepPadding: true });
-        fit(selection.bounds);
+        fit(this.lastRegionBounds);
       });
     };
     this.map.on("resize", refitAfterResize);

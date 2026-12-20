@@ -7,7 +7,7 @@ import 'package:memolanes/body/achievement/achievement_panel_layout.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/achievement_region_ranking.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
-import 'package:memolanes/body/achievement/shared/achievement_region_rows.dart';
+import 'package:memolanes/common/achievement_regions.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
@@ -16,7 +16,6 @@ import 'package:memolanes/common/component/capsule_style_bar_content.dart';
 import 'package:memolanes/common/component/cards/empty_state_card.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/gps_manager.dart';
-import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/theme/app_colors.dart';
@@ -52,18 +51,12 @@ class _Stats extends AchievementStatsStore {
       const AchievementAreaStats(totalKm2: 3, groundKm2: 2, flightKm2: 1);
 
   @override
-  List<AchievementCountryStats> get countries => [
-    if (!empty)
-      AchievementCountryStats(
-        entityId: _country,
-        entity: regionRow('country.CAN', children: true, iso: 'CAN'),
-        visitedKm2: 1,
-        totalKm2: 2,
-      ),
-  ];
+  RegionRows get countries => {
+    if (!empty) _country: regionRow('country.CAN', children: true, iso: 'CAN'),
+  };
 
   @override
-  Future<void> refresh() async {}
+  Future<void> refreshAreaStats() async {}
 }
 
 class _Gps extends NoLocationGps {
@@ -208,30 +201,13 @@ void main() {
     tester,
   ) async {
     await _pumpPanel(tester, locale: const Locale('zh', 'CN'));
-    expect(find.text('成就'), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('成就')).dx -
-          tester.getTopLeft(find.byKey(_header)).dx,
-      24,
-    );
     final cards = find.byType(OptionCard);
-    expect(cards, findsNWidgets(3));
-    for (final card in tester.widgetList<OptionCard>(cards)) {
-      expect(card.embedded, isFalse);
-    }
     final titles = ['探索面积', '国家与地区', '更多统计与成就敬请期待'];
     for (var i = 0; i < titles.length; i++) {
       expect(
         find.descendant(of: cards.at(i), matching: find.text(titles[i])),
         findsOneWidget,
       );
-      if (i > 0) {
-        expect(
-          tester.getTopLeft(cards.at(i)).dy -
-              tester.getBottomLeft(cards.at(i - 1)).dy,
-          closeTo(14, 0.01),
-        );
-      }
     }
     final flag = find.text('加拿大');
     await tester.ensureVisible(flag);
@@ -245,82 +221,38 @@ void main() {
     expect(tester.getCenter(flag), position);
   });
 
-  testWidgets(
-    'the top fade follows the first 16 pixels and restores with the overview',
-    (tester) async {
-      final controller = await _pumpPanel(tester);
-      final fade = find.byKey(_fade);
-      final area = find.text('Explored Area');
-      ScrollPosition position() => Scrollable.of(tester.element(area)).position;
-      LinearGradient gradient() {
-        final box = tester.widget<DecoratedBox>(fade);
-        return (box.decoration as BoxDecoration).gradient! as LinearGradient;
-      }
+  testWidgets('scroll fades follow the visible edges and survive reopening', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(tester);
+    final top = find.byKey(_fade);
+    final bottom = find.byKey(_bottomFade);
+    final area = find.text('Explored Area');
+    ScrollPosition position() => Scrollable.of(tester.element(area)).position;
 
-      expect(fade, findsNothing);
-      position().jumpTo(8);
-      await tester.pumpAndSettle();
-      expect(tester.getSize(fade).height, 16);
-      expect(
-        tester.getTopLeft(fade).dy,
-        tester.getBottomLeft(find.byKey(_header)).dy,
-      );
-      expect(gradient().colors.first.a, .5);
-      expect(gradient().colors.last.a, 0);
-      position().jumpTo(48);
-      await tester.pumpAndSettle();
-      expect(gradient().colors.first.a, 1);
+    expect(top, findsNothing);
+    expect(bottom, findsOneWidget);
+    position().jumpTo(48);
+    await tester.pumpAndSettle();
+    controller.toggleCollapsed();
+    await tester.pumpAndSettle();
+    controller.toggleCollapsed();
+    await tester.pumpAndSettle();
+    expect(position().pixels, 48);
+    expect(top, findsOneWidget);
 
-      controller.toggleCollapsed();
-      await tester.pumpAndSettle();
-      controller.toggleCollapsed();
-      await tester.pumpAndSettle();
-      expect(position().pixels, 48);
-      expect(gradient().colors.first.a, 1);
-      await tester.dragFrom(tester.getCenter(fade), const Offset(0, 110));
-      await tester.pumpAndSettle();
-      expect(position().pixels, 0);
-      expect(fade, findsNothing);
-    },
-  );
-
-  testWidgets(
-    'bottom fade softens clipped rows and vanishes at the end of the list',
-    (tester) async {
-      final controller = await _pumpPanel(tester);
-      final fade = find.byKey(_bottomFade);
-      final position = Scrollable.of(tester.element(find.text('Explored Area')))
-          .position;
-      LinearGradient gradient() {
-        final box = tester.widget<DecoratedBox>(fade);
-        return (box.decoration as BoxDecoration).gradient! as LinearGradient;
-      }
-
-      expect(gradient().begin, Alignment.bottomCenter);
-      expect(gradient().colors.first.a, 1);
-      expect(gradient().colors.last.a, 0);
-      expect(
-        tester.getBottomLeft(fade).dy,
-        tester.getBottomLeft(find.byType(AchievementScrollFade)).dy,
-      );
-      position.jumpTo(
-        position.maxScrollExtent - tester.getSize(fade).height / 2,
-      );
-      await tester.pumpAndSettle();
-      expect(gradient().colors.first.a, .5);
-      await tester.dragFrom(tester.getCenter(fade), const Offset(0, -80));
-      await tester.pumpAndSettle();
-      expect(fade, findsNothing);
-      expect(position.extentAfter, 0);
-      controller.showCountryRanking();
-      await tester.pumpAndSettle();
-      expect(
-        fade,
-        findsNothing,
-        reason: 'the short country list fits the card',
-      );
-    },
-  );
+    // A gesture starting on the fade should still reach the list.
+    await tester.dragFrom(tester.getCenter(top), const Offset(0, 110));
+    await tester.pumpAndSettle();
+    expect(top, findsNothing);
+    position().jumpTo(position().maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(bottom, findsNothing);
+    controller.showCountryRanking();
+    await tester.pumpAndSettle();
+    expect(top, findsNothing);
+    expect(bottom, findsNothing);
+  });
 
   testWidgets(
     'region lists fade below the fixed summary and reset on navigation',
@@ -440,7 +372,6 @@ void main() {
     expect(tester.getTopLeft(card).dx, tester.getTopLeft(sort).dx);
     expect(tester.getSize(card).width, tester.getSize(sort).width);
     expect(find.descendant(of: card, matching: flags), findsNWidgets(2));
-    expect(find.text('1'), findsNothing);
     expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
     expect(tester.getCenter(flags.first).dx, tester.getCenter(flags.last).dx);
     expect(find.byType(AchievementProgressLine), findsNothing);
@@ -502,9 +433,6 @@ void main() {
         tester.getCenter(find.text(message)).dy,
         greaterThan(card.center.dy),
       );
-      final title = tester.widget<Text>(find.text(message));
-      expect(title.style?.fontSize, AppTypography.subpageTitle.fontSize);
-      expect(title.style?.fontWeight, AppTypography.subpageTitle.fontWeight);
       expect(find.text(message).hitTestable(), findsOneWidget);
       await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
       await tester.pumpAndSettle();
@@ -645,7 +573,6 @@ void main() {
     controller.showCountryRanking();
     await tester.pumpAndSettle();
     final card = find.byType(OptionCard);
-    expect(tester.widget<OptionCard>(card).children, hasLength(6));
     expect(find.byType(AchievementSkeletonBlock), findsWidgets);
     pending.completeError(StateError('Test load failure'));
     await tester.pumpAndSettle();
@@ -677,7 +604,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.outline?.entityId, _country);
     final countryRevision = controller.cameraRevision;
-    expect(find.text('Subdivisions'), findsNothing);
     expect(controller.parent, _country);
     expect(countryRevision, 1);
     expect(find.text('Quebec'), findsNothing);

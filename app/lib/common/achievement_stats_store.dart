@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:memolanes/common/achievement_regions.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/achievement/layer.dart';
@@ -46,47 +47,6 @@ class AchievementAreaStats {
   int get hashCode => Object.hash(totalKm2, groundKm2, flightKm2);
 }
 
-@immutable
-class AchievementCountryStats {
-  const AchievementCountryStats({
-    required this.entityId,
-    required this.entity,
-    required this.visitedKm2,
-    required this.totalKm2,
-  });
-
-  final achievement_api.GeoEntityId entityId;
-  final RegionEntity entity;
-  final double visitedKm2;
-  final double totalKm2;
-
-  String? get isoA3Eh => entity.isoA3Eh;
-
-  double get progress => AchievementAreaStats._safeShare(visitedKm2, totalKm2);
-
-  bool approximatelyEquals(
-    AchievementCountryStats other, {
-    double epsilonKm2 = 0.000001,
-  }) {
-    return entityId == other.entityId &&
-        entity == other.entity &&
-        (visitedKm2 - other.visitedKm2).abs() < epsilonKm2 &&
-        (totalKm2 - other.totalKm2).abs() < epsilonKm2;
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is AchievementCountryStats &&
-        entityId == other.entityId &&
-        entity == other.entity &&
-        visitedKm2 == other.visitedKm2 &&
-        totalKm2 == other.totalKm2;
-  }
-
-  @override
-  int get hashCode => Object.hash(entityId, entity, visitedKm2, totalKm2);
-}
-
 class AchievementStatsStore extends ChangeNotifier {
   AchievementStatsStore({WorldviewManager? worldviewManager})
     : _worldview = worldviewManager ?? WorldviewManager.instance {
@@ -96,31 +56,28 @@ class AchievementStatsStore extends ChangeNotifier {
   final WorldviewManager _worldview;
   int _countryGeneration = 0;
   AchievementAreaStats? _stats;
-  List<AchievementCountryStats> _countries = const [];
-  bool _hasCountryStats = false;
+  RegionRows? _countries;
   Object? _areaStatsError;
   Object? _countryStatsError;
   Future<void>? _areaInFlight;
   Future<void>? _countryStatsInFlight;
 
   AchievementAreaStats? get stats => _stats;
-  List<AchievementCountryStats> get countries => _countries;
+  RegionRows get countries => _countries ?? const {};
   Object? get areaStatsError => _areaStatsError;
   Object? get countryStatsError => _countryStatsError;
   bool get isLoading => isAreaStatsLoading || isCountryStatsLoading;
   bool get isAreaStatsLoading => _areaInFlight != null;
   bool get isCountryStatsLoading => _countryStatsInFlight != null;
   bool get hasStats => _stats != null;
-  bool get hasCountryStats => _hasCountryStats;
+  bool get hasCountryStats => _countries != null;
 
-  // Country IDs, names and totals belong to the active geo data. An old
-  // response must neither populate the new grid nor finish its request.
+  // Invalidate both cached rows and pending reads before switching.
   void _onActivation() {
     if (!_worldview.activating.value) return;
     _countryGeneration++;
     _countryStatsInFlight = null;
-    _countries = const [];
-    _hasCountryStats = false;
+    _countries = null;
     _countryStatsError = null;
     notifyListeners();
   }
@@ -133,21 +90,16 @@ class AchievementStatsStore extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> refresh() async {
-    await Future.wait<void>([_refreshAreaStats(), _refreshCountryStats()]);
-  }
-
-  /// The flag grid and region list share a single admin-0 snapshot.
-  Future<Map<achievement_api.GeoEntityId, RegionEntity>>
-  loadCountryRows() async {
+  /// The overview and ranking share the same visited countries in area order.
+  Future<RegionRows> loadCountryRows() async {
     await _refreshCountryStats();
-    if (!_hasCountryStats && _countryStatsError != null) {
+    if (!hasCountryStats && _countryStatsError != null) {
       throw _countryStatsError!;
     }
-    return {for (final country in _countries) country.entityId: country.entity};
+    return countries;
   }
 
-  Future<void> _refreshAreaStats() {
+  Future<void> refreshAreaStats() {
     final inFlight = _areaInFlight;
     if (inFlight != null) return inFlight;
 
@@ -196,14 +148,14 @@ class AchievementStatsStore extends ChangeNotifier {
     var didChange = false;
 
     try {
-      final nextCountries = await _fetchCountryStats();
+      final view = await achievement_api.regionLevelView(
+        layer: AchievementLayer.default_,
+        level: RegionKind.admin0,
+      );
       if (generation != _countryGeneration) return;
-      if (!_countryListsApproximatelyEqual(_countries, nextCountries)) {
-        _countries = List.unmodifiable(nextCountries);
-        _hasCountryStats = true;
-        didChange = true;
-      } else if (!_hasCountryStats) {
-        _hasCountryStats = true;
+      final next = AchievementRegionSort.area.rank(view.entries);
+      if (!mapEquals(_countries, next)) {
+        _countries = Map.unmodifiable(next);
         didChange = true;
       }
     } catch (error, stackTrace) {
@@ -228,43 +180,5 @@ class AchievementStatsStore extends ChangeNotifier {
       groundKm2: km2For(AchievementLayer.default_),
       flightKm2: km2For(AchievementLayer.flight),
     );
-  }
-
-  Future<List<AchievementCountryStats>> _fetchCountryStats() async {
-    final countriesView = await achievement_api.regionLevelView(
-      layer: AchievementLayer.default_,
-      level: RegionKind.admin0,
-    );
-
-    final countries =
-        countriesView.entries.entries
-            .where((entry) => entry.value.visitedAreaM2 > BigInt.zero)
-            .map(
-              (entry) => AchievementCountryStats(
-                entityId: entry.key,
-                entity: entry.value,
-                visitedKm2: entry.value.visitedAreaM2.toDouble() / 1000000,
-                totalKm2: entry.value.totalAreaM2.toDouble() / 1000000,
-              ),
-            )
-            .toList()
-          ..sort((a, b) {
-            final areaOrder = b.visitedKm2.compareTo(a.visitedKm2);
-            if (areaOrder != 0) return areaOrder;
-            return (a.isoA3Eh ?? '').compareTo(b.isoA3Eh ?? '');
-          });
-
-    return countries;
-  }
-
-  static bool _countryListsApproximatelyEqual(
-    List<AchievementCountryStats> a,
-    List<AchievementCountryStats> b,
-  ) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!a[i].approximatelyEquals(b[i])) return false;
-    }
-    return true;
   }
 }

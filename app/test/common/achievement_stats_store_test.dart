@@ -43,8 +43,21 @@ void main() {
     const oldId = GeoEntityId(field0: 1);
     const newId = GeoEntityId(field0: 2);
     final first = store.loadCountryRows();
-    api.requests.single.complete(_countries(oldId));
-    expect((await first).keys, [oldId]);
+    const other = GeoEntityId(field0: 3);
+    api.requests.single.complete(
+      RegionLevelView(
+        level: RegionKind.admin0,
+        visitedCount: 2,
+        regionCount: 3,
+        entries: {
+          other: regionRow('B'),
+          newId: regionRow('Locked', area: 0),
+          oldId: regionRow('Z', iso: 'AAA'),
+        },
+      ),
+    );
+    expect((await first).keys, [oldId, other]);
+    expect(store.countries.keys, [oldId, other]);
 
     final stale = store.loadCountryRows();
     await manager.update(Worldview.chn);
@@ -60,6 +73,6 @@ void main() {
     api.requests.last.complete(_countries(newId));
     expect((await current).keys, [newId]);
     expect((await shared).keys, [newId]);
-    expect(store.countries.single.entityId, newId);
+    expect(store.countries.keys, [newId]);
   });
 }

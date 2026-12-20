@@ -167,6 +167,14 @@ class MyHomePage extends StatefulWidget {
 
 class _MyHomePageState extends State<MyHomePage> {
   int _selectedIndex = 0;
+  MapMode? get _mapMode => switch (_selectedIndex) {
+    0 => MapMode.normal,
+    1 => MapMode.timeMachine,
+    2 => MapMode.journeys,
+    3 => MapMode.achievements,
+    _ => null,
+  };
+
   RecordOverlay _recordOverlay = RecordOverlay.normal;
   bool _hasMapAttribution = false;
   final _journeys = JourneyFlowController();
@@ -185,7 +193,7 @@ class _MyHomePageState extends State<MyHomePage> {
     super.initState();
     _journeys.addListener(_onOverlayChanged);
     _screenshotSubscription = listenForSystemScreenshots(() {
-      if (_selectedIndex <= 3) {
+      if (_mapMode != null) {
         unawaited(_mapBodyKey.currentState?.takeScreenshot());
       }
     });
@@ -216,7 +224,7 @@ class _MyHomePageState extends State<MyHomePage> {
   void _onOverlayChanged() => setState(() {});
 
   void _onMapAttributionChanged(bool available) {
-    if (!mounted || _selectedIndex > 3 || _hasMapAttribution == available) {
+    if (!mounted || _mapMode == null || _hasMapAttribution == available) {
       return;
     }
     setState(() => _hasMapAttribution = available);
@@ -227,17 +235,17 @@ class _MyHomePageState extends State<MyHomePage> {
         GlobalLoadingManager.instance.isNavigationBlocked) {
       return;
     }
-    if (_selectedIndex == 2 && !_journeys.leave()) return;
+    if (_mapMode == MapMode.journeys && !_journeys.leave()) return;
     _regions?.dispose();
-    _regions = index == 3
-        ? (AchievementRegionExplorerController(
-            loadRoot: context.read<AchievementStatsStore>().loadCountryRows,
-          )..addListener(_onOverlayChanged))
-        : null;
     setState(() {
       _selectedIndex = index;
       _recordOverlay = RecordOverlay.normal;
-      if (index > 3) _hasMapAttribution = false;
+      if (_mapMode == null) _hasMapAttribution = false;
+      _regions = _mapMode == MapMode.achievements
+          ? (AchievementRegionExplorerController(
+              loadRoot: context.read<AchievementStatsStore>().loadCountryRows,
+            )..addListener(_onOverlayChanged))
+          : null;
     });
   }
 
@@ -313,30 +321,26 @@ class _MyHomePageState extends State<MyHomePage> {
     required double bottomSafeArea,
   }) {
     Widget child;
-    if (_selectedIndex <= 3) {
+    if (_mapMode case final mode?) {
+      final regions = _regions;
       child = AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.mapSystemOverlayStyle(Theme.of(context)),
         child: MapBody(
           key: _mapBodyKey,
           journeys: _journeys,
-          achievement: _regions == null
+          mode: mode,
+          achievement: regions == null
               ? null
               : (
-                  controller: _regions!,
+                  controller: regions,
                   overlay: _buildDeferredBody(
                     _achievementLib ??= achievement.loadLibrary(),
-                    () => achievement.AchievementBody(controller: _regions!),
+                    () => achievement.AchievementBody(controller: regions),
                   ),
                 ),
           onMapAttributionChanged: _onMapAttributionChanged,
           recordOverlay: _recordOverlay,
           onRecordMapTap: _toggleRecordMapOnly,
-          mode: switch (_selectedIndex) {
-            0 => MapMode.normal,
-            1 => MapMode.timeMachine,
-            2 => MapMode.journeys,
-            _ => MapMode.achievements,
-          },
         ),
       );
     } else {
@@ -349,9 +353,7 @@ class _MyHomePageState extends State<MyHomePage> {
       );
     }
 
-    // Do not retain an outgoing MapBody for a page-transition animation.
-    // Re-entering a map tab before that animation ends would temporarily put
-    // the same GlobalKey in two subtrees and can crash in debug builds.
+    // An outgoing animation would keep the map's GlobalKey mounted twice.
     return child;
   }
 
@@ -369,7 +371,7 @@ class _MyHomePageState extends State<MyHomePage> {
             _journeys.appChromeVisible &&
             _recordOverlay == RecordOverlay.normal,
         animateNavigationVisibility: _selectedIndex == 0,
-        contentMode: _selectedIndex > 3
+        contentMode: _mapMode == null
             ? AppNavigationContentMode.inset
             : AppNavigationContentMode.fullBleed,
         navigationBuilder: (context, {required axis}) => BottomNavBar(
@@ -380,7 +382,7 @@ class _MyHomePageState extends State<MyHomePage> {
               .watch<UpdateNotifier>()
               .hasUpdateNotification,
         ),
-        bottomTrailingOverlay: _selectedIndex <= 3 && _hasMapAttribution
+        bottomTrailingOverlay: _hasMapAttribution
             ? MapCopyrightButton(
                 readAttribution: () async =>
                     await _mapBodyKey.currentState?.getMapAttribution(),

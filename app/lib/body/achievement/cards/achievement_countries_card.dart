@@ -7,6 +7,7 @@ import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/constants/app_typography.dart';
+import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
 import 'package:provider/provider.dart';
 
@@ -59,7 +60,6 @@ class AchievementCountriesCard extends StatelessWidget {
               children: [
                 _CountriesHeader(
                   count: countries.length,
-                  hasCountries: countries.isNotEmpty,
                   onOpenExplorer: onOpenExplorer,
                 ),
                 const SizedBox(height: 18),
@@ -67,7 +67,7 @@ class AchievementCountriesCard extends StatelessWidget {
                   const _CountriesEmptyState()
                 else
                   _CountriesGrid(
-                    countries: countries,
+                    countries: countries.entries.toList(),
                     worldviewId: worldviewId,
                     onOpenCountry: onOpenCountry,
                     columnCount: _countryColumns(constraints),
@@ -114,15 +114,10 @@ class _CountriesErrorCard extends StatelessWidget {
 }
 
 class _CountriesHeader extends StatelessWidget {
-  const _CountriesHeader({
-    required this.count,
-    required this.hasCountries,
-    required this.onOpenExplorer,
-  });
+  const _CountriesHeader({required this.count, required this.onOpenExplorer});
 
   final VoidCallback onOpenExplorer;
   final int count;
-  final bool hasCountries;
 
   @override
   Widget build(BuildContext context) {
@@ -138,7 +133,7 @@ class _CountriesHeader extends StatelessWidget {
                 info: context.tr('achievement.countries.note'),
               ),
             ),
-            if (hasCountries) ...[
+            if (count > 0) ...[
               const SizedBox(width: 8),
               TextButton.icon(
                 onPressed: onOpenExplorer,
@@ -187,7 +182,7 @@ class _CountriesGrid extends StatelessWidget {
   final int columnCount;
   final String worldviewId;
 
-  final List<AchievementCountryStats> countries;
+  final List<MapEntry<GeoEntityId, RegionEntity>> countries;
   final ValueChanged<GeoEntityId> onOpenCountry;
 
   @override
@@ -208,9 +203,9 @@ class _CountriesGrid extends StatelessWidget {
                     minHeight: _countryItemHeight,
                   ),
                   child: _CountryFlagItem(
-                    country: country,
-                    name: country.entity.displayName(worldviewId),
-                    onTap: () => onOpenCountry(country.entityId),
+                    countryCode: country.value.isoA3Eh ?? '',
+                    name: country.value.displayName(worldviewId),
+                    onTap: () => onOpenCountry(country.key),
                   ),
                 ),
               ),
@@ -233,12 +228,12 @@ class _CountriesGrid extends StatelessWidget {
 
 class _CountryFlagItem extends StatelessWidget {
   const _CountryFlagItem({
-    required this.country,
+    required this.countryCode,
     required this.name,
     required this.onTap,
   });
 
-  final AchievementCountryStats country;
+  final String countryCode;
   final String name;
   final VoidCallback onTap;
 
@@ -257,7 +252,7 @@ class _CountryFlagItem extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               AchievementCountryFlagBadge(
-                countryCode: country.isoA3Eh ?? '',
+                countryCode: countryCode,
                 size: _countryFlagSize,
               ),
               const SizedBox(height: _countryNameTopSpacing),

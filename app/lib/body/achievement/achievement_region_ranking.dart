@@ -1,8 +1,8 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
-import 'package:memolanes/body/achievement/achievement_region_sort.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
+import 'package:memolanes/common/achievement_regions.dart';
 import 'package:memolanes/common/component/cards/empty_state_card.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
@@ -32,11 +32,7 @@ class AchievementRegionList extends StatelessWidget {
             summary != null &&
             summaryLimit < MediaQuery.textScalerOf(context).scale(112);
         final list = AchievementScrollFade(
-          key: PageStorageKey((
-            controller.parent,
-            controller.sortMode,
-            inline ? controller.selectedId : null,
-          )),
+          key: PageStorageKey((controller.parent, controller.sortMode, inline)),
           child: PageContentLayout(
             topPadding: inline ? 8 : 12,
             children: [

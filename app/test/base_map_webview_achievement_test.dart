@@ -244,10 +244,15 @@ void main() {
       reason: 'resume an interrupted fit',
     );
     map.controller.push('onMapMoved');
+    await map.show(revision: 2, bottom: 80);
+    expect(commands.last['padding']['bottom'], 80);
+    expect(commands.last['bounds'], isNull, reason: 'resize after panning');
     await map.reload(2);
     expect(commands.last['document'], 2);
     expect(commands.last['featureGeoJson'], _feature);
     expect(commands.last['bounds'], isNull, reason: 'preserve manual panning');
+    await map.show(revision: 3, bottom: 300);
+    expect(commands.last['bounds'], isNotNull, reason: 'explicit card resize');
     expect(
       map.controller.scripts.any((s) => s.contains('flyToBounds')),
       isFalse,

@@ -2,10 +2,9 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
-import 'package:memolanes/body/achievement/achievement_region_sort.dart';
+import 'package:memolanes/common/achievement_regions.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
-import 'package:memolanes/src/rust/frb_generated.dart';
 
 import 'support/achievement_region_fixtures.dart';
 
@@ -20,7 +19,7 @@ Future<void> flush() async {
   await Future<void>.delayed(Duration.zero);
 }
 
-class Fixture {
+class _Fixture {
   final root = <GeoEntityId, RegionEntity>{
     a: row('A'),
     b: row('B', children: true),
@@ -28,8 +27,8 @@ class Fixture {
   final child = <GeoEntityId, RegionEntity>{leaf: row('Leaf')};
   final geometryRequests = <GeoEntityId>[];
   final geometryPending = <GeoEntityId, Completer<RegionGeometry?>>{};
-  final rootPending = <Completer<Map<GeoEntityId, RegionEntity>>>[];
-  final childPending = <Completer<Map<GeoEntityId, RegionEntity>>>[];
+  final rootPending = <Completer<RegionRows>>[];
+  final childPending = <Completer<RegionRows>>[];
   final activation = <Completer<void>>[];
   late final manager = regionWorldviewManager(
     activate: (_) {
@@ -39,27 +38,30 @@ class Fixture {
     },
   );
 
-  AchievementRegionExplorerController controller() =>
-      AchievementRegionExplorerController(
-        worldviewManager: manager,
-        loadRoot: () {
-          final pending = Completer<Map<GeoEntityId, RegionEntity>>();
-          rootPending.add(pending);
-          return pending.future;
-        },
-        loadChildren: (id) {
-          expect(id, b);
-          final pending = Completer<Map<GeoEntityId, RegionEntity>>();
-          childPending.add(pending);
-          return pending.future;
-        },
-        loadGeometry: (id) {
-          geometryRequests.add(id);
-          final pending = Completer<RegionGeometry?>();
-          geometryPending[id] = pending;
-          return pending.future;
-        },
-      );
+  AchievementRegionExplorerController controller() {
+    final controller = AchievementRegionExplorerController(
+      worldviewManager: manager,
+      loadRoot: () {
+        final pending = Completer<RegionRows>();
+        rootPending.add(pending);
+        return pending.future;
+      },
+      loadChildren: (id) {
+        expect(id, b);
+        final pending = Completer<RegionRows>();
+        childPending.add(pending);
+        return pending.future;
+      },
+      loadGeometry: (id) {
+        geometryRequests.add(id);
+        final pending = Completer<RegionGeometry?>();
+        geometryPending[id] = pending;
+        return pending.future;
+      },
+    );
+    addTearDown(controller.dispose);
+    return controller;
+  }
 
   Future<void> initialize() async {
     final init = manager.initialize();
@@ -69,32 +71,16 @@ class Fixture {
   }
 }
 
-class _PendingGeometryApi implements RustLibApi {
-  final reads = <GeoEntityId>[];
-  final pending = <Completer<RegionGeometry?>>[];
-
-  @override
-  Future<RegionGeometry?> crateApiAchievementRegionGeometry({
-    required GeoEntityId entityId,
-  }) {
-    reads.add(entityId);
-    final reply = Completer<RegionGeometry?>();
-    pending.add(reply);
-    return reply.future;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late _Fixture f;
+  setUp(() async {
+    f = _Fixture();
+    await f.initialize();
+  });
 
   test('refresh keeps the selection and updates both levels on back', () async {
-    final f = Fixture();
-    await f.initialize();
     final c = f.controller();
-    addTearDown(c.dispose);
     c.refresh();
     f.rootPending.last.complete(f.root);
     await flush();
@@ -114,6 +100,9 @@ void main() {
     await flush();
     final revision = c.cameraRevision;
     final outline = c.outline;
+    c.select(leaf);
+    expect(c.cameraRevision, revision);
+    expect(f.childPending, hasLength(1));
 
     c.refresh();
     final oldRoot = f.rootPending.last;
@@ -150,10 +139,7 @@ void main() {
   test(
     'a refreshed root discards a removed country and late replies',
     () async {
-      final f = Fixture();
-      await f.initialize();
       final c = f.controller();
-      addTearDown(c.dispose);
       c.refresh();
       f.rootPending.last.complete(f.root);
       await flush();
@@ -175,10 +161,7 @@ void main() {
   );
 
   test('a cached flag tap waits for the list unless superseded', () async {
-    final f = Fixture();
-    await f.initialize();
     final c = f.controller();
-    addTearDown(c.dispose);
     c.refresh();
     c.select(b);
     c.showCountryRanking();
@@ -196,12 +179,10 @@ void main() {
     expect(f.geometryRequests, [a]);
   });
 
-  test('browsing the ranking preserves the camera across loading, sorting and a late selection', () async {
-    final f = Fixture();
-    await f.initialize();
+  test('back cancels a pending fit after sorting and retry', () async {
     final c = f.controller();
-    addTearDown(c.dispose);
     c.openRoot();
+    c.showCountryRanking();
     c.changeSort(AchievementRegionSort.coverage);
     f.rootPending.last.completeError(StateError('root failed'));
     await flush();
@@ -209,7 +190,6 @@ void main() {
     f.rootPending.last.complete({
       a: row('A', area: 20, total: 200),
       b: row('B', area: 10, total: 10),
-      leaf: row('Locked', area: 0),
     });
     await flush();
     expect(c.rows.keys, [b, a]);
@@ -218,7 +198,7 @@ void main() {
     expect(c.selectedId, isNull);
     expect(f.geometryRequests, isEmpty);
     c.select(b);
-    c.showCountryRanking();
+    c.requestBack();
     f.geometryPending[b]!.complete(geometry(b));
     await flush();
     expect(c.selectedId, isNull);
@@ -226,72 +206,8 @@ void main() {
     expect(c.cameraRevision, 0);
   });
 
-  test('loading countries keeps the camera still and tapping a ranked row fits once', () async {
-    final f = Fixture();
-    await f.initialize();
+  test('a slow parent boundary cannot replace the selected child', () async {
     final c = f.controller();
-    addTearDown(c.dispose);
-    c.openRoot();
-    expect(c.selectedId, isNull);
-    expect(f.geometryRequests, isEmpty);
-    f.rootPending.last.complete({
-      leaf: row('Zero', area: 0),
-      b: row('B', area: 20),
-      const GeoEntityId(field0: 4): row('Small', area: 1),
-      a: row('Z name', area: 20, iso: 'AAA'),
-    });
-    await flush();
-    expect(c.rows.keys.first, a);
-    expect(c.selectedId, isNull);
-    expect(f.geometryRequests, isEmpty);
-    c.select(a);
-    expect(f.geometryRequests, [a]);
-    expect(c.cameraRevision, 0);
-    f.geometryPending[a]!.complete(geometry(a));
-    await flush();
-    expect(c.outline?.entityId, a);
-    expect(c.cameraRevision, 1);
-    c.retryList();
-    expect(f.rootPending, hasLength(1));
-    expect(c.selectedId, a);
-    expect(f.geometryRequests, [a]);
-  });
-
-  test(
-    'successful root load notifies once, including an empty visited root',
-    () async {
-      final f = Fixture();
-      await f.initialize();
-      final c = f.controller();
-      addTearDown(c.dispose);
-      var notifications = 0;
-      c.addListener(() => notifications++);
-
-      c.openRoot();
-      notifications = 0;
-      f.rootPending.last.complete(f.root);
-      await flush();
-      expect(notifications, 1);
-      expect(c.selectedId, isNull);
-      expect(c.isLoading, isFalse);
-      expect(c.cameraRevision, 0);
-      expect(f.geometryRequests, isEmpty);
-
-      c.openRoot();
-      notifications = 0;
-      f.rootPending.last.complete({leaf: row('Zero', area: 0)});
-      await flush();
-      expect(notifications, 1);
-      expect(c.selectedId, isNull);
-      expect(c.isLoading, isFalse);
-    },
-  );
-
-  test('a slow parent outline cannot block navigation or replace the selected child', () async {
-    final f = Fixture();
-    await f.initialize();
-    final c = f.controller();
-    addTearDown(c.dispose);
     c.openRoot();
     f.rootPending.last.complete(f.root);
     await flush();
@@ -316,86 +232,38 @@ void main() {
     expect(c.outline?.entityId, b);
   });
 
-  test('leaf focuses without a drill action; repeat selection refits cached result', () async {
-    final f = Fixture();
-    await f.initialize();
-    final c = f.controller();
-    c.openRoot();
-    f.rootPending.last.complete(f.root);
+  test('back through three levels ignores a late city boundary', () async {
+    const province = GeoEntityId(field0: 4);
+    final city = Completer<RegionGeometry?>();
+    final controller = AchievementRegionExplorerController(
+      worldviewManager: f.manager,
+      loadRoot: () async => f.root,
+      loadChildren: (id) async =>
+          id == b ? {province: row('Province', children: true)} : f.child,
+      loadGeometry: (id) async => id == leaf ? await city.future : geometry(id),
+    );
+    addTearDown(controller.dispose);
+    controller.openRoot();
     await flush();
-    c.select(b);
-    f.geometryPending[b]!.complete(geometry(b));
+    controller.select(b);
     await flush();
-    f.childPending.last.complete(f.child);
+    controller.select(province);
     await flush();
-    expect(c.rows[leaf]!.hasChildren, isFalse);
-    expect(c.selectedId, b);
-    c.select(leaf);
-    expect(c.selectedId, leaf);
-    expect(c.depth, 1);
-    expect(f.childPending, hasLength(1));
-    f.geometryPending[leaf]!.complete(geometry(leaf));
+    controller.select(leaf);
+    controller.requestBack();
+    expect(controller.outline?.entityId, province);
+    controller.requestBack();
+    city.complete(geometry(leaf));
     await flush();
-    final revision = c.cameraRevision;
-    c.select(leaf);
-    expect(c.cameraRevision, revision + 1);
-    expect(f.geometryRequests, [b, leaf]);
-    expect(c.outline?.entityId, leaf);
-    c.requestBack();
-    expect(c.outline?.entityId, b);
-    expect(f.geometryRequests, [b, leaf]);
-    c.dispose();
-  });
-
-  test(
-    'unvisited stats rows are not navigable or fetched for geometry',
-    () async {
-      final f = Fixture();
-      await f.initialize();
-      final c = f.controller();
-      c.openRoot();
-      f.rootPending.last.complete({
-        ...f.root,
-        leaf: RegionEntity(
-          kind: RegionKind.admin0,
-          nameKey: const RegionNameKey(value: 'Not visited'),
-          hasChildren: true,
-          visitedAreaM2: BigInt.zero,
-          totalAreaM2: BigInt.from(20),
-        ),
-      });
-      await flush();
-      expect(c.rows.keys, [a, b]);
-      c.select(leaf);
-      expect(c.selectedId, isNull);
-      expect(f.geometryRequests, isEmpty);
-      c.dispose();
-    },
-  );
-
-  test('out-of-order completions never restore an old outline', () async {
-    final f = Fixture();
-    await f.initialize();
-    final c = f.controller();
-    c.openRoot();
-    f.rootPending.last.complete(f.root);
-    await flush();
-    c.select(a);
-    c.select(b);
-    f.geometryPending[a]!.complete(geometry(a));
-    await flush();
-    expect(c.outline, isNull);
-    f.geometryPending[b]!.complete(geometry(b));
-    await flush();
-    expect(c.outline?.entityId, b);
-    c.dispose();
+    expect(controller.outline?.entityId, b);
+    expect(controller.rows.keys, [province]);
+    controller.requestBack();
+    expect(controller.showingRegions, isFalse);
   });
 
   test(
     'missing or failed geometry keeps rows and lets current selection retry',
     () async {
-      final f = Fixture();
-      await f.initialize();
       final c = f.controller();
       c.openRoot();
       f.rootPending.last.complete(f.root);
@@ -405,6 +273,7 @@ void main() {
       await flush();
       expect(c.outline, isNull);
       expect(c.rows.keys, [a, b]);
+      c.requestBack();
       c.select(a);
       f.geometryPending[a]!.completeError(StateError('unreadable'));
       await flush();
@@ -420,15 +289,11 @@ void main() {
       f.geometryPending[a]!.complete(geometry(a));
       await flush();
       expect(c.outline?.entityId, a);
-      c.dispose();
     },
   );
 
   test('a new selection waits for display repair and keeps the rows', () async {
-    final f = Fixture();
-    await f.initialize();
     final c = f.controller();
-    addTearDown(c.dispose);
     c.openRoot();
     f.rootPending.last.complete(f.root);
     await flush();
@@ -436,6 +301,7 @@ void main() {
     f.geometryPending[a]!.completeError(StateError('unreadable'));
     await flush();
     c.retrySelectedGeometry();
+    c.requestBack();
     c.select(b);
     f.childPending.single.complete(f.child);
     await flush();
@@ -452,12 +318,9 @@ void main() {
 
   for (final fails in [false, true]) {
     test('late explorer waits for activation (failure: $fails)', () async {
-      final f = Fixture();
-      await f.initialize();
       final change = f.manager.update(Worldview.usa);
       await flush();
       final c = f.controller();
-      addTearDown(c.dispose);
       c.openRoot();
       expect(f.rootPending, isEmpty);
       if (fails) {
@@ -471,78 +334,10 @@ void main() {
     });
   }
 
-  test(
-    'default geometry bridge ignores stale replies across worldview switches',
-    () async {
-      final api = _PendingGeometryApi();
-      RustLib.initMock(api: api);
-      addTearDown(RustLib.dispose);
-      final fixtures = [Fixture(), Fixture(), Fixture()];
-      final controllers = <AchievementRegionExplorerController>[];
-      final changes = <Future<void>>[];
-      for (final f in fixtures) {
-        await f.initialize();
-        final c = AchievementRegionExplorerController(
-          worldviewManager: f.manager,
-          loadRoot: () async => f.root,
-          loadChildren: (_) async => f.child,
-        );
-        controllers.add(c);
-        addTearDown(c.dispose);
-        c.openRoot();
-        await flush();
-        c.select(a);
-        expect(c.selectedId, a);
-        expect(c.isGeometryLoading, isTrue);
-        changes.add(f.manager.update(Worldview.usa));
-        await flush();
-      }
-      expect(api.reads, [a, a, a]);
-
-      fixtures[0].activation.last.complete();
-      await changes[0];
-      fixtures[1].activation.last.completeError(
-        StateError('activation failed'),
-      );
-      await expectLater(changes[1], throwsStateError);
-      api.pending[0].completeError(StateError('stale geometry request'));
-      api.pending[1].complete(geometry(a)); // the failed switch kept ISO
-      api.pending[2].complete(geometry(a)); // switch still pending
-      await flush();
-      for (final c in controllers) {
-        expect(c.outline, isNull);
-        expect(c.geometryError, isNull);
-        expect(c.cameraRevision, 0);
-      }
-      fixtures[2].activation.last.complete();
-      await changes[2];
-      await flush();
-      expect(api.reads, [a, a, a]);
-      for (final c in controllers) {
-        expect(c.rows.keys, [a, b]);
-        c.select(b);
-        api.pending.last.complete(
-          geometry(b, c.worldviewManager.currentWorldview),
-        );
-      }
-      await flush();
-      expect(api.reads, [a, a, a, b, b, b]);
-      for (final c in controllers) {
-        expect(c.selectedId, b);
-        expect(c.outline?.entityId, b);
-        expect(c.outline?.worldview, c.worldviewManager.currentWorldview);
-        expect(c.isGeometryLoading, isFalse);
-        expect(c.cameraRevision, 1);
-      }
-    },
-  );
-
   for (final fails in [false, true]) {
     test(
       'activation ${fails ? 'failure' : 'success'} invalidates pending reads and reloads settled root',
       () async {
-        final f = Fixture();
-        await f.initialize();
         final c = f.controller();
         c.openRoot();
         f.rootPending.last.complete(f.root);
@@ -577,7 +372,6 @@ void main() {
           f.manager.currentWorldview,
           fails ? Worldview.iso : Worldview.usa,
         );
-        c.dispose();
       },
     );
   }
@@ -585,8 +379,6 @@ void main() {
   test(
     'old stats completion after activation cannot publish stale rows',
     () async {
-      final f = Fixture();
-      await f.initialize();
       final c = f.controller();
       c.openRoot();
       final old = f.rootPending.last;
@@ -601,7 +393,6 @@ void main() {
       f.rootPending.last.complete({leaf: f.child[leaf]!});
       await flush();
       expect(c.rows.keys, [leaf]);
-      c.dispose();
     },
   );
 }

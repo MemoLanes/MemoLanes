@@ -48,11 +48,10 @@ function fixture(t, bg, fg) {
   const provider = {
     getViewRange: () => [0, 0, 1, 1, 4],
     hasVisibleData: () => true,
+    registerTileBufferCallback() {},
     unregisterTileBufferCallback() {},
   };
   const layer = new JourneyCanvasLayer(map, provider, "canvas-test", bg, fg);
-  provider.registerTileBufferCallback = () => {};
-  provider.unregisterTileBufferCallback = () => {};
   layer.initialize();
   return {
     layer,
