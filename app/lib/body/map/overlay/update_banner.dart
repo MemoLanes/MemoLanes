@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/constants/app_typography.dart';
@@ -32,7 +35,25 @@ class UpdateBanner extends StatelessWidget {
       fontSize: 14.5,
     );
 
-    return PointerInterceptor(
+    const padding = EdgeInsets.fromLTRB(8, 8, 14, 8);
+    const iconSize = 30.0;
+    const iconGap = 9.0;
+    const dividerWidth = 19.0;
+    const chevronGap = 4.0;
+    const chevronSize = 17.0;
+    final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
+    final textHeight = fontSize * style.height!;
+    final bounds = AppLayoutScope.of(context).updateBannerBoundsFor(
+      padding.vertical + math.max(iconSize, textHeight.ceilToDouble()),
+    );
+    // Leave at least six em for the title and action beside the fixed controls.
+    const controlsWidth =
+        iconSize + iconGap + dividerWidth + chevronGap + chevronSize;
+    if (bounds.width < padding.horizontal + controlsWidth + 6 * fontSize) {
+      return const SizedBox.shrink();
+    }
+
+    final banner = PointerInterceptor(
       child: Material(
         elevation: 5,
         shadowColor: const Color(0x5510251e),
@@ -42,7 +63,7 @@ class UpdateBanner extends StatelessWidget {
           customBorder: const StadiumBorder(),
           onTap: () => showUpdateDialog(context, update),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
+            padding: padding,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -54,7 +75,7 @@ class UpdateBanner extends StatelessWidget {
                         : const Color(0xffdaf3b9),
                   ),
                   child: SizedBox.square(
-                    dimension: 30,
+                    dimension: iconSize,
                     child: Icon(
                       Icons.arrow_upward_rounded,
                       size: 20,
@@ -64,7 +85,7 @@ class UpdateBanner extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 9),
+                const SizedBox(width: iconGap),
                 Flexible(
                   child: Text(
                     label,
@@ -78,7 +99,7 @@ class UpdateBanner extends StatelessWidget {
                 SizedBox(
                   height: 15,
                   child: VerticalDivider(
-                    width: 19,
+                    width: dividerWidth,
                     color: accent.withValues(alpha: .22),
                   ),
                 ),
@@ -86,13 +107,21 @@ class UpdateBanner extends StatelessWidget {
                   context.tr('update.view'),
                   style: style.copyWith(color: accent),
                 ),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right_rounded, size: 17, color: accent),
+                const SizedBox(width: chevronGap),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: chevronSize,
+                  color: accent,
+                ),
               ],
             ),
           ),
         ),
       ),
+    );
+    return Positioned.fromRect(
+      rect: bounds,
+      child: Center(child: banner),
     );
   }
 }

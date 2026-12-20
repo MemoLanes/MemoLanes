@@ -725,8 +725,7 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final updateNotifier = context.watch<UpdateNotifier>();
-    final update = updateNotifier.update;
+    final update = context.watch<UpdateNotifier>().update;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.about.title'),
@@ -743,7 +742,7 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (updateNotifier.hasUpdateNotification()) ...[
+                    if (update != null) ...[
                       badges.Badge(
                         badgeStyle: badges.BadgeStyle(
                           shape: badges.BadgeShape.square,

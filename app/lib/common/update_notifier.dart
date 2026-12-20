@@ -12,20 +12,47 @@ class UpdateNotifier extends ChangeNotifier {
     this._ready,
     this._fetch,
   }) {
-    cacheReady = cached == null ? Future.value() : _readCache(cached);
+    _cacheReady = cached == null ? null : _readCache(cached);
   }
 
   final String channel;
   final Future<void>? _ready;
   final UpdateFetcher? _fetch;
   AppUpdate? _update;
-  late final Future<void> cacheReady;
+  late final Future<void>? _cacheReady;
   Future<void>? _pendingCheck;
+  bool _skipStartupWarning = false;
 
   AppUpdate? get update => _update;
-  bool hasUpdateNotification() => _update != null;
   bool get canCheck => _fetch != null;
   bool get isChecking => _pendingCheck != null;
+
+  // A manual start takes priority even while GPS permissions are pending.
+  void skipStartupWarning() => _skipStartupWarning = true;
+
+  bool warningDue(AppUpdate update) {
+    if (_skipStartupWarning) return false;
+    if (update.level != 'warning' || update.build == null) return false;
+    final version = MMKVUtil.getString(MMKVKey.lastViewedVersion);
+    if (version != '$channel:${update.build}') return true;
+    final viewedAt = MMKVUtil.getInt(MMKVKey.lastViewedAt);
+    return DateTime.now().millisecondsSinceEpoch - viewedAt >=
+        const Duration(hours: 72).inMilliseconds;
+  }
+
+  void markViewed(AppUpdate update) {
+    final build = update.build;
+    if (build == null) return;
+    final version = '$channel:$build';
+    if (!MMKVUtil.putString(MMKVKey.lastViewedVersion, version)) {
+      log.warning('Failed to save last viewed update $version');
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (!MMKVUtil.putInt(MMKVKey.lastViewedAt, now)) {
+      log.warning('Failed to save viewing time for update $version');
+    }
+  }
 
   Future<void> checkForUpdate({bool force = false}) {
     final fetch = _fetch;
@@ -42,7 +69,7 @@ class UpdateNotifier extends ChangeNotifier {
   Future<void> _check(UpdateFetcher fetch, bool force) async {
     try {
       await _ready;
-      await cacheReady;
+      await _cacheReady;
       _update = await fetch(force: force);
     } finally {
       _pendingCheck = null;
@@ -63,23 +90,4 @@ class UpdateNotifier extends ChangeNotifier {
 extension UpdateReminder on AppUpdate {
   bool get beforeRecording => level == 'recording_reminder';
   bool get hasBanner => beforeRecording || level == 'warning';
-
-  String viewedKey(String channel) => 'update.viewed.$channel.build.$build';
-
-  bool warningDue(String channel) =>
-      level == 'warning' &&
-      build != null &&
-      DateTime.now().millisecondsSinceEpoch -
-              MMKVUtil.getInt(viewedKey(channel)) >=
-          const Duration(hours: 72).inMilliseconds;
-
-  void markViewed(String channel) {
-    if (build != null &&
-        !MMKVUtil.putInt(
-          viewedKey(channel),
-          DateTime.now().millisecondsSinceEpoch,
-        )) {
-      log.warning('Could not save the time update build $build was viewed');
-    }
-  }
 }

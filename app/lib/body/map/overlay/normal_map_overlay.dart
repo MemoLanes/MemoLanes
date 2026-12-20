@@ -55,17 +55,6 @@ class NormalMapOverlay extends StatelessWidget {
     final layout = AppLayoutScope.of(context);
     if (!layout.chromeReady) return const SizedBox.shrink();
     final indicator = layout.recordingIndicatorOffset;
-    final controls = layout.mapControlsBounds;
-    final header = layout.headerBounds.intersect(layout.safeBounds);
-    var bannerLeft = indicator.dx;
-    var bannerRight = header.right - 18;
-    if (controls.top - indicator.dy < 64 && header.overlaps(controls)) {
-      if (controls.center.dx < header.center.dx) {
-        bannerLeft = controls.right + StyleConstants.mapControlSpacing;
-      } else {
-        bannerRight = controls.left - StyleConstants.mapControlSpacing;
-      }
-    }
     final recording =
         recordingControls == null &&
         context.select<GpsManager, bool>(
@@ -86,7 +75,7 @@ class NormalMapOverlay extends StatelessWidget {
           ),
         ),
         Positioned.fromRect(
-          rect: controls,
+          rect: layout.mapControlsBounds,
           child: _buildMapControls(layout.mapControlsAxis),
         ),
         if (recordingControls == null)
@@ -95,13 +84,7 @@ class NormalMapOverlay extends StatelessWidget {
             top: indicator.dy,
             child: RecIndicator(isRecording: recording),
           ),
-        if (showUpdateBanner && !recording)
-          Positioned(
-            left: bannerLeft,
-            right: layout.size.width - bannerRight,
-            top: indicator.dy,
-            child: const Center(child: UpdateBanner()),
-          ),
+        if (showUpdateBanner && !recording) const UpdateBanner(),
       ],
     );
   }

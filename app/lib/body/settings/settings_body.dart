@@ -101,9 +101,7 @@ class SettingsBody extends StatelessWidget {
               Icons.info_outline_rounded,
               context.appColors.deepGreen,
               LabelTilePosition.single,
-              hasUpdate: context
-                  .watch<UpdateNotifier>()
-                  .hasUpdateNotification(),
+              hasUpdate: context.select((UpdateNotifier n) => n.update != null),
             ),
           ],
         ),

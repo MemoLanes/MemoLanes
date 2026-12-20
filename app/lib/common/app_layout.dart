@@ -562,6 +562,20 @@ class AppLayout {
         )
       : Offset(_media.padding.left + 18, _media.padding.top + 8);
 
+  /// Keep the banner centered above the map tools when it fits.
+  Rect updateBannerBoundsFor(double height) {
+    final origin = recordingIndicatorOffset;
+    final right = headerBounds.intersect(safeBounds).right - 18;
+    final bottom = origin.dy + height;
+    final row = Rect.fromLTRB(origin.dx, origin.dy, right, bottom);
+    final tools = mapControlsBounds;
+    if (!row.overlaps(tools)) return row;
+    const gap = StyleConstants.mapControlSpacing;
+    return tools.center.dx < row.center.dx
+        ? Rect.fromLTRB(tools.right + gap, row.top, right, bottom)
+        : Rect.fromLTRB(row.left, row.top, tools.left - gap, bottom);
+  }
+
   /// Every map fits against the existing panel's measured footprint.
   EdgeInsets mapFitPaddingForOverlay(Rect occupied) =>
       map_viewport.fitPaddingAroundOverlay(

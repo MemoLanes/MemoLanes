@@ -30,6 +30,7 @@ import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
 import 'package:memolanes/common/component/recording_buttons.dart';
+import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/component/app_calendar_mode_picker.dart';
 import 'package:memolanes/common/component/bottom_nav_bar.dart';
 import 'package:memolanes/common/component/liquid_glass_surface.dart';
@@ -41,6 +42,7 @@ import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
@@ -53,6 +55,7 @@ void main() {
   final originalWakelock = wakelockPlusPlatformInstance;
   final originalHaptics = AppHaptics.debugHapticsEnabledOverride;
   final fixtureApi = _FixtureApi();
+  final prefs = FakePreferences();
   setUpAll(() async {
     wakelockPlusPlatformInstance = _NoWakelock();
     AppHaptics.debugHapticsEnabledOverride = false;
@@ -66,9 +69,12 @@ void main() {
       'assets/translations',
       const Locale('en', 'US'),
     );
-    await FakePreferences().install();
-    PermissionService().markStartupSheetCompleted();
+    await prefs.install();
     RustLib.initMock(api: fixtureApi);
+  });
+  setUp(() {
+    prefs.values.clear();
+    PermissionService().markStartupSheetCompleted();
   });
   tearDownAll(() {
     wakelockPlusPlatformInstance = originalWakelock;
@@ -77,6 +83,13 @@ void main() {
   });
 
   const phone = _Viewport('phone', Size(375, 812), DuoBarEdge.unknown);
+  final warning = api.AppUpdate(
+    url: 'https://app.memolanes.com/',
+    level: 'warning',
+    build: 141,
+    banner: const {},
+    message: const {},
+  );
   final reminder = api.AppUpdate(
     url: 'https://app.memolanes.com/',
     level: 'recording_reminder',
@@ -95,6 +108,7 @@ void main() {
     WidgetTester tester, [
     Future<api.AppUpdate?>? cache,
   ]) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await _pumpScene(tester, phone, _OverlayMode.record, cachedUpdate: cache);
     return tester.element(start).read<GpsManager>() as _NoLocation;
   }
@@ -132,15 +146,104 @@ void main() {
     expect(banner, findsNothing);
   });
 
-  testWidgets('only a new journey prompts, even on double tap', (tester) async {
+  testWidgets('a late cache only prompts on the next manual start', (
+    tester,
+  ) async {
     final cache = Completer<api.AppUpdate?>();
     final gps = await pumpRecorder(tester, cache.future);
-    await tester.tap(start);
-    await tester.tap(start);
-    await tester.pump();
-    expect(gps.starts, 0);
+    await tap(tester, start);
+    expect(gps.starts, 1);
+    expect(title, findsNothing);
+
     cache.complete(reminder);
     await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(banner, findsNothing);
+
+    gps.setStatus(GpsRecordingStatus.none);
+    await tester.pumpAndSettle();
+    await tap(tester, start);
+    expect(title, findsOneWidget);
+    expect(gps.starts, 1);
+  });
+
+  testWidgets('a pending remote check does not delay recording', (
+    tester,
+  ) async {
+    final response = Completer<api.AppUpdate?>();
+    await _pumpScene(
+      tester,
+      phone,
+      _OverlayMode.record,
+      fetchUpdate: ({required force}) => response.future,
+    );
+    final context = tester.element(start);
+    final gps = context.read<GpsManager>();
+    final check = context.read<UpdateNotifier>().checkForUpdate();
+    await tester.pump();
+    await tap(tester, start);
+    expect(gps.recordingStatus, GpsRecordingStatus.recording);
+
+    response.complete(reminder);
+    await check;
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(gps.recordingStatus, GpsRecordingStatus.recording);
+  });
+
+  testWidgets('a late warning skips a pending manual start', (tester) async {
+    final cache = Completer<api.AppUpdate?>();
+    final gps = await pumpRecorder(tester, cache.future);
+    final permission = Completer<bool>();
+    gps.allowRecording = permission.future;
+    await tap(tester, start);
+    expect(gps.recordingStatus, GpsRecordingStatus.none);
+
+    cache.complete(warning);
+    await tester.pumpAndSettle();
+    unawaited(showStartupWarning(tester.element(start)));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(find.text('Update available'), findsOneWidget);
+
+    permission.complete(true);
+    await tester.pumpAndSettle();
+    expect(gps.starts, 1);
+  });
+
+  testWidgets('startup warning skips screenshot capture before the spinner', (
+    tester,
+  ) async {
+    await pumpRecorder(tester, Future.value(warning));
+    final context = tester.element(start);
+    final loading = GlobalLoadingManager.instance;
+    await loading.runWithLoading(() async {
+      expect(loading.isLoading, isFalse);
+      unawaited(showStartupWarning(context));
+      await tester.pump();
+      expect(title, findsNothing);
+    }, blockNavigation: true);
+    expect(context.read<UpdateNotifier>().warningDue(warning), isTrue);
+  });
+
+  testWidgets('an idle map shows a delayed startup warning', (tester) async {
+    final cache = Future.delayed(const Duration(seconds: 4), () => warning);
+    await pumpRecorder(tester, cache);
+    await tester.pump(const Duration(seconds: 4));
+    final dialog = showStartupWarning(tester.element(start));
+    await tester.pumpAndSettle();
+    expect(title, findsOneWidget);
+    await tap(tester, dialogText('Not now'));
+    await dialog;
+  });
+
+  testWidgets('only a new journey prompts, even on double tap', (tester) async {
+    final gps = await pumpRecorder(tester, Future.value(reminder));
+    final onStart = tester.widget<StartJourneyButton>(start).onPressed!;
+    onStart();
+    onStart();
+    await tester.pumpAndSettle();
+    expect(gps.starts, 0);
     expect(title, findsOneWidget);
     expect(dialogText('Update now'), findsOneWidget);
     expect(dialogText('Not now'), findsNothing);
@@ -195,6 +298,51 @@ void main() {
     expect(changelog.hitTestable(), findsOneWidget);
     expect(confirm, findsOneWidget);
   });
+
+  for (final (width, scale) in [(320.0, 1.0), (360.0, 1.0), (320.0, 2.0)]) {
+    testWidgets(
+      'banner clears the controls at ${width}x240 and ${scale}x text',
+      (tester) async {
+        final layout = await _pumpScene(
+          tester,
+          _Viewport(
+            'compact',
+            Size(width, 240),
+            DuoBarEdge.unknown,
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            textScale: scale,
+          ),
+          _OverlayMode.record,
+          cachedUpdate: Future.value(reminder),
+        );
+        final bounds = tester.getRect(find.byType(UpdateBanner));
+        expect(bounds.center.dx, width / 2);
+        expect(bounds.bottom, lessThanOrEqualTo(layout.mapControlsBounds.top));
+        expect(banner.hitTestable(), findsOneWidget);
+      },
+    );
+  }
+
+  for (final width in [320.0, 360.0]) {
+    testWidgets('hide the banner when tools leave too little room at $width', (
+      tester,
+    ) async {
+      await _pumpScene(
+        tester,
+        _Viewport(
+          'small',
+          Size(width, 240),
+          DuoBarEdge.unknown,
+          padding: const EdgeInsets.only(top: 24, bottom: 48),
+        ),
+        _OverlayMode.record,
+        locale: const Locale('zh', 'CN'),
+        cachedUpdate: Future.value(reminder),
+      );
+      expect(find.text('发现新版本'), findsNothing);
+      expect(find.byType(TrackingButton).hitTestable(), findsOneWidget);
+    });
+  }
 
   testWidgets('large landscape text keeps controls usable', (tester) async {
     const landscape = _Viewport(
@@ -1096,7 +1244,6 @@ Future<AppLayout> _pumpScene(
                                     ? 0
                                     : 2,
                                 onIndexChanged: (_) {},
-                                hasUpdateNotification: () => false,
                               ),
                             ),
                         ],
@@ -1124,12 +1271,12 @@ class _NoLocation extends NoLocationGps {
   @override
   GpsRecordingStatus recordingStatus = GpsRecordingStatus.none;
   int starts = 0;
-  bool allowRecording = true;
+  FutureOr<bool> allowRecording = true;
 
   @override
   Future<bool> changeRecordingState(GpsRecordingStatus to) async {
     if (to == GpsRecordingStatus.recording) {
-      if (!allowRecording) return false;
+      if (!await allowRecording) return false;
       starts++;
     }
     setStatus(to);

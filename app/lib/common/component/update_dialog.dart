@@ -3,12 +3,31 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
+import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/src/rust/api/api.dart' show AppUpdate;
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+Future<void> showStartupWarning(BuildContext context) async {
+  final loading = GlobalLoadingManager.instance;
+  if (loading.isNavigationBlocked ||
+      loading.isLoading ||
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+      ModalRoute.isCurrentOf(context) != true ||
+      context.read<GpsManager>().recordingStatus != GpsRecordingStatus.none) {
+    return;
+  }
+
+  final updates = context.read<UpdateNotifier>();
+  final update = updates.update;
+  if (update != null && updates.warningDue(update)) {
+    await showUpdateDialog(context, update);
+  }
+}
 
 /// Only the explicit start action can return true.
 Future<bool> showUpdateDialog(
@@ -21,7 +40,7 @@ Future<bool> showUpdateDialog(
     builder: (context) =>
         _UpdateDialog(update: update, beforeRecording: beforeRecording),
   );
-  update.markViewed(context.read<UpdateNotifier>().channel);
+  context.read<UpdateNotifier>().markViewed(update);
   return await result ?? false;
 }
 
@@ -43,15 +62,15 @@ class _UpdateDialog extends StatelessWidget {
     );
 
     Future<void> download() async {
-      final uri = Uri.parse(update.url);
       try {
+        final uri = Uri.parse(update.url);
         if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
           dismiss();
         } else {
           log.warning('Could not open update link on ${uri.host}');
         }
       } catch (error, stack) {
-        log.error('Failed to open update link on ${uri.host}: $error', stack);
+        log.error('Failed to open update link: $error', stack);
       }
     }
 
