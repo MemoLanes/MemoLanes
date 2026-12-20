@@ -35,6 +35,9 @@ interface MapView {
   zoom: number;
 }
 
+const maskFadeInMs = 240;
+const maskFadeOutMs = 160;
+
 interface AchievementRegionCommand {
   document: number;
   generation: number;
@@ -85,6 +88,7 @@ export class FlutterBridge {
   private locationMarker: maplibregl.Marker;
   private locationFollowController: LocationFollowController;
   private lastRegionBounds: MapBounds | null = null;
+  private regionFade?: Promise<void>;
 
   constructor(mapController: MapController) {
     this.mapController = mapController;
@@ -270,7 +274,10 @@ export class FlutterBridge {
       )
         return;
       setRegion ??= createAchievementRegionOverlay(this.map);
-      setRegion(JSON.parse(selection.featureGeoJson));
+      this.regionFade = setRegion(
+        JSON.parse(selection.featureGeoJson),
+        maskFadeInMs,
+      );
       drawnFeature = selection.featureGeoJson;
     };
     const fit = (bounds: MapBounds | null) => {
@@ -347,9 +354,16 @@ export class FlutterBridge {
       // Back to the country list only removes the mask. Resetting absolute
       // padding would visibly move the globe away from the card.
       this.mapController.cancelCamera({ keepPadding: revision !== null });
-      // Refitting the same region as the card collapses keeps its mask live.
-      if (drawnFeature !== null && drawnFeature !== featureGeoJson) {
-        setRegion?.(null);
+      // Fade out as the camera leaves. Keep the mask during a card resize
+      // and clear it immediately when switching to another map tab.
+      if (
+        revision === null ||
+        (drawnFeature && drawnFeature !== featureGeoJson)
+      ) {
+        this.regionFade = setRegion?.(
+          null,
+          revision === null ? 0 : maskFadeOutMs,
+        );
         drawnFeature = null;
       }
       const wasShowingList = selection?.featureGeoJson === null;
@@ -421,7 +435,10 @@ export class FlutterBridge {
     window.refreshMapData = () => this.mapController.refreshMapData();
     window.captureMapScreenshot = async (waitForCamera = false) => {
       // The camera can still be fitting the region after the card closes.
-      if (waitForCamera && this.map.isMoving()) await this.map.once("moveend");
+      if (waitForCamera) {
+        if (this.map.isMoving()) await this.map.once("moveend");
+        await this.regionFade;
+      }
       return this.mapController.captureScreenshot();
     };
 

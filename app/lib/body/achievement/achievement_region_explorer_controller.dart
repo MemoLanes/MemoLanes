@@ -95,8 +95,8 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     if (selectedId == null) {
       _showCountryList = false;
     } else if (selectedId == parent) {
-      // A leaf is focused in its siblings' list. Only a region with
-      // subdivisions opened a new list that needs to be popped.
+      // A leaf keeps its parent list in memory for Back. Only regions
+      // with subdivisions push another level.
       _levels.removeLast();
     }
     _focus(parent);

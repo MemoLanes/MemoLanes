@@ -25,14 +25,9 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:provider/provider.dart';
 
 class AchievementBody extends StatefulWidget {
-  const AchievementBody({
-    super.key,
-    required this.controller,
-    this.attribution,
-  });
+  const AchievementBody({super.key, required this.controller});
 
   final AchievementRegionExplorerController controller;
-  final Widget? attribution;
 
   @override
   State<AchievementBody> createState() => _AchievementBodyState();
@@ -98,8 +93,7 @@ class _AchievementBodyState extends State<AchievementBody> {
             : _overview(context),
       ),
       builder: (context, progress, content) {
-        // Widen first, then reveal the content as the card rises. The map
-        // attribution follows the same top edge throughout the transition.
+        // Widen first, then reveal the content as the card rises.
         const widen = Interval(0, .65, curve: Curves.easeOutCubic);
         final width =
             compact.width +
@@ -116,12 +110,6 @@ class _AchievementBodyState extends State<AchievementBody> {
         );
         return Stack(
           children: [
-            if (widget.attribution case final button?)
-              Positioned(
-                right: layout.size.width - expanded.right,
-                bottom: layout.size.height - expanded.bottom + height + 6,
-                child: PointerInterceptor(child: button),
-              ),
             MapOverlayPanel.picker(
               child: Align(
                 alignment: Alignment.bottomCenter,

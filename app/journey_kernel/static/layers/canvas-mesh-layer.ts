@@ -225,11 +225,11 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     );
     gl.uniform1i(uniforms.texture, 0);
     const mask = this.bg[3] > 0 ? achievementFogMask(this.map, gl) : null;
-    gl.uniform1i(uniforms.hasAchievementMask, Number(!!mask));
+    gl.uniform1f(uniforms.achievementOpacity, mask?.opacity ?? 0);
     gl.uniform1i(uniforms.achievementMask, mask ? 1 : 0);
     if (mask) {
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, mask);
+      gl.bindTexture(gl.TEXTURE_2D, mask.texture);
       gl.uniform2f(
         uniforms.maskBufferPixel,
         1 / gl.drawingBufferWidth,
@@ -418,7 +418,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       uniform vec4 u_bg;
       uniform float u_hasImage;
       uniform float u_wrap;
-      uniform bool u_hasAchievementMask;
+      uniform float u_achievementOpacity;
       uniform vec2 u_maskBufferPixel;
       uniform sampler2D u_achievementMask;
       out vec4 color;
@@ -442,10 +442,10 @@ export class CanvasMeshLayer implements CustomLayerInterface {
             all(lessThanEqual(uv, vec2(1.0)))) {
           color = texture(u_texture, uv);
         }
-        if (u_hasAchievementMask) {
+        if (u_achievementOpacity > 0.0) {
           float mask = texture(u_achievementMask, gl_FragCoord.xy * u_maskBufferPixel).r;
           // Composite over the entire exterior, tracks included.
-          vec4 overlay = overlayStrength(mask) * u_bg;
+          vec4 overlay = u_achievementOpacity * overlayStrength(mask) * u_bg;
           color = overlay + (1.0 - overlay.a) * color;
         }
       }`,
@@ -458,7 +458,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     for (const name of [
       "bg",
       "texture",
-      "hasAchievementMask",
+      "achievementOpacity",
       "achievementMask",
       "maskBufferPixel",
       "hasImage",

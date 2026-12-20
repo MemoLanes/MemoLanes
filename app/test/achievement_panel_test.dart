@@ -13,8 +13,10 @@ import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
 import 'package:memolanes/common/component/capsule_style_bar_content.dart';
+import 'package:memolanes/common/component/cards/empty_state_card.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/theme/app_colors.dart';
@@ -347,6 +349,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(fade).dy, listTop);
 
+      await tester.tap(find.text('Province 2'));
+      await tester.pumpAndSettle();
+      expect(sort, findsNothing);
+      controller.requestBack();
+      await tester.pumpAndSettle();
+      expect(Scrollable.of(tester.element(sort)).position.pixels, 40);
+
       controller.requestBack();
       await tester.pumpAndSettle();
       expect(fade, findsNothing);
@@ -451,6 +460,65 @@ void main() {
     expect(controller.showingRegions, isFalse);
   });
 
+  testWidgets('leaf countries and cities show a no-subdivisions card', (
+    tester,
+  ) async {
+    const uk = GeoEntityId(field0: 4);
+    const ningbo = GeoEntityId(field0: 5);
+    final controller = await _pumpPanel(
+      tester,
+      loadRoot: () async => {
+        uk: regionRow('United Kingdom'),
+        _country: regionRow('China', children: true),
+      },
+      subdivisions: {
+        _province: regionRow('Hangzhou'),
+        ningbo: regionRow('Ningbo'),
+      },
+    );
+    controller.showCountryRanking();
+    await tester.pumpAndSettle();
+    Future<void> checkLeaf(String name, String sibling) async {
+      expect(find.text(sibling), findsOneWidget);
+      final listWidth = tester.getSize(find.byType(OptionCard)).width;
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+      expect(find.text(name), findsOneWidget);
+      expect(find.text(sibling), findsNothing);
+      expect(find.byType(AchievementRegionSortControl), findsNothing);
+      expect(find.text(' / 20.00 m²'), findsOneWidget);
+      const message = 'This region has no subdivisions.';
+      final card = tester.getRect(find.widgetWithText(EmptyStateCard, message));
+      final viewport = tester.getRect(find.byType(AchievementRegionList));
+      expect(card.width, listWidth);
+      expect(card.height, greaterThan(viewport.height / 2));
+      expect(viewport.bottom - card.bottom, closeTo(24, .01));
+      expect(find.byKey(_bottomFade), findsNothing);
+      expect(
+        tester.getCenter(find.byIcon(Icons.map_outlined)).dy,
+        lessThan(card.center.dy),
+      );
+      expect(
+        tester.getCenter(find.text(message)).dy,
+        greaterThan(card.center.dy),
+      );
+      final title = tester.widget<Text>(find.text(message));
+      expect(title.style?.fontSize, AppTypography.subpageTitle.fontSize);
+      expect(title.style?.fontWeight, AppTypography.subpageTitle.fontWeight);
+      expect(find.text(message).hitTestable(), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsNothing);
+      expect(find.text(sibling), findsOneWidget);
+      expect(find.byType(AchievementRegionSortControl), findsOneWidget);
+    }
+
+    await checkLeaf('United Kingdom', 'China');
+    await tester.tap(find.text('China'));
+    await tester.pumpAndSettle();
+    await checkLeaf('Hangzhou', 'Ningbo');
+  });
+
   testWidgets('English region totals use K and M before the area unit', (
     tester,
   ) async {
@@ -551,9 +619,10 @@ void main() {
 
       controller.select(_province);
       await tester.pumpAndSettle();
-      checkHeader(find.text('Ontario').first);
+      checkHeader(find.text('Ontario'));
       expect(find.text('10.00 m²'), findsOneWidget);
       expect(find.text(' / 20.00 m²'), findsOneWidget);
+      expect(find.text('该地区没有下辖区域。').hitTestable(), findsOneWidget);
       await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
       await tester.pumpAndSettle();
       expect(name, findsOneWidget);
@@ -650,7 +719,7 @@ void main() {
         lessThanOrEqualTo(tester.getTopLeft(header).dy),
       );
     }
-    expect(find.text('Ontario').hitTestable(), findsWidgets);
+    expect(find.text('Ontario').hitTestable(), findsOneWidget);
     expect(controller.requestBack(), isTrue);
     await tester.pumpAndSettle();
     expect(controller.outline?.entityId, _country);
@@ -702,7 +771,7 @@ void main() {
     await tester.tap(find.text('Ontario'));
     await tester.pumpAndSettle();
     expect(controller.selectedId, _province);
-    expect(find.text('Ontario').first.hitTestable(), findsOneWidget);
+    expect(find.text('Ontario').hitTestable(), findsOneWidget);
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(controller.selectedId, _country);

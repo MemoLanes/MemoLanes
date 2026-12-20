@@ -224,6 +224,7 @@ function createMesh(
 export class AchievementRegionMask implements CustomLayerInterface {
   readonly type = "custom" as const;
   readonly id: string;
+  opacity = 1;
   private map?: MapLibreMap;
   private gl?: WebGL2RenderingContext;
   private readonly index: GeoJSONVT;
@@ -265,7 +266,9 @@ export class AchievementRegionMask implements CustomLayerInterface {
   }
 
   textureFor(gl: WebGLRenderingContext) {
-    return this.gl === gl ? this.regionTexture : null;
+    return this.gl === gl && this.regionTexture
+      ? { texture: this.regionTexture, opacity: this.opacity }
+      : null;
   }
 
   private release = (): void => {

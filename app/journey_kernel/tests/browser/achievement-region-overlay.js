@@ -3,6 +3,7 @@ import { achievementFogMask } from "../../static/layers/achievement-region-mask"
 import { JourneyCanvasLayer } from "../../static/layers/journey-canvas-layer";
 import { JOURNEY_LAYER_ID } from "../../static/layers/journey-layer-interface";
 import { createAchievementRegionOverlay } from "../../static/achievement-region-overlay";
+import { waitForRenderedFrame } from "../../static/display-ready";
 import { FlutterBridge } from "../../static/flutter-bridge";
 import { getFogStyle } from "../../static/fog-style";
 import { createPolarCameraConstrain } from "../../static/polar-camera-policy";
@@ -306,10 +307,41 @@ export async function checkAchievementRevealPixels(check) {
       assertPixel(restored, baseline, "clearing restores the original fog");
       assertPixel(originalTrack, base, "clearing preserves the track");
 
+      if (
+        type === "mercator" &&
+        palette === "dark" &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        // Sample real composited pixels, including an uncovered track inside.
+        for (const target of [box, null]) {
+          const samples = [];
+          let finished = false;
+          set(target, 300).then(() => (finished = true));
+          do {
+            const [inside, exterior] = await readPixelsAt(map, probes);
+            assertPixel(inside, base, "a fade preserves the interior track");
+            samples.push(exterior[0]);
+          } while (!finished);
+          const [last] = await readPixelsAt(map, [probes[2]]);
+          assertPixel(
+            last,
+            target ? baseline : base,
+            "fade reaches its target",
+          );
+          samples.push(last[0]);
+          if (target) samples.reverse();
+          check(
+            samples.some((value) => value > baseline[0] && value < base[0]) &&
+              samples.every((value, i) => !i || value >= samples[i - 1]),
+            `the exterior track fades smoothly (${samples})`,
+          );
+        }
+      }
+
       set(box);
       await waitForRender(map);
       const gl = map.getCanvas().getContext("webgl2");
-      const oldMask = achievementFogMask(map, gl);
+      const oldMask = achievementFogMask(map, gl)?.texture;
       check(
         gl.isTexture(oldMask) && refreshes.size === 1 && paints.size === 1,
         "the old style owns a mask and both listeners",
@@ -409,10 +441,12 @@ export async function checkAchievementRegionCommands(check) {
       !request(1, 1, -60) && !request(10, 3, 67, 20),
       "stale document and command cannot supersede a newer flight",
     );
-    await waitForIdle(map);
+    await window.captureMapScreenshot(true);
+    const gl = map.getCanvas().getContext("webgl2");
     check(
-      !!regionMask(map) && Math.abs(map.getCenter().lng - 33) < 0.01,
-      "the mask appears at the latest destination",
+      achievementFogMask(map, gl)?.opacity === 1 &&
+        Math.abs(map.getCenter().lng - 33) < 0.01,
+      "an immediate screenshot waits for the latest destination and its fade",
     );
     for (const corner of [
       [29, 20],
@@ -444,8 +478,16 @@ export async function checkAchievementRegionCommands(check) {
       window.getCurrentMapView() === manual && !!regionMask(map),
       "retry and style restoration preserve the manual camera and polygon",
     );
+    const previousMask = regionMask(map);
     request(4, 3, -60);
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      check(
+        regionMask(map) === previousMask,
+        "the old mask remains attached while it fades out",
+      );
+    }
     request(5, null, null);
+    check(!regionMask(map), "leaving the tab interrupts an unfinished fade");
     await waitForIdle(map);
     check(
       !regionMask(map) && map.getLayersOrder().join() === baseline,
@@ -653,6 +695,8 @@ export async function checkAchievementGlobeTransition(check) {
         padding,
       });
       await waitForIdle(map);
+      if (regionMask(map))
+        await waitForRenderedFrame(map, () => !regionMask(map));
     }
     await showList(open);
     check(
@@ -762,6 +806,7 @@ export async function checkPolarAchievementRegion(check) {
       featureGeoJson: null,
       bounds: null,
     });
+    await waitForRenderedFrame(map, () => !regionMask(map));
     check(
       !regionMask(map) && map.getPadding().bottom === padding.bottom,
       "back from a polar region preserves the viewport",

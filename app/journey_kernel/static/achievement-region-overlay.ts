@@ -21,6 +21,8 @@ export function prepareAchievementRegionStyle(
 /** A drawing-only overlay. Camera changes remain separate Flutter commands. */
 export function createAchievementRegionOverlay(map: MapLibreMap) {
   let current: AchievementRegionFeature | null = null;
+  let opacity = 0;
+  let cancelFade: (() => void) | undefined;
   let installed: {
     mask: AchievementRegionMask;
     layer: NonNullable<ReturnType<MapLibreMap["getLayer"]>>;
@@ -59,6 +61,7 @@ export function createAchievementRegionOverlay(map: MapLibreMap) {
       id = `${preferredId}-${i}`;
     }
     const mask = new AchievementRegionMask(id, current);
+    mask.opacity = opacity;
     map.addLayer(mask, before);
     const layer = map.getLayer(id);
     if (layer) installed = { mask, layer };
@@ -75,15 +78,64 @@ export function createAchievementRegionOverlay(map: MapLibreMap) {
   });
   map.on("style.load", restore);
   map.once("remove", () => {
+    cancelFade?.();
     installed?.mask.onRemove();
     installed = current = null;
     map.off("style.load", restore);
     reassignOnCollision.delete(map);
   });
 
-  return (feature: AchievementRegionFeature | null) => {
-    retire();
-    current = feature;
-    if (current) sync();
+  return (feature: AchievementRegionFeature | null, durationMs = 0) => {
+    cancelFade?.();
+    if (feature) {
+      retire();
+      current = feature;
+      opacity = 0;
+      sync();
+    }
+
+    // Reuse the projected mask. Only the compositing strength changes.
+    const from = opacity;
+    const to = feature ? 1 : 0;
+    const update = (t: number) => {
+      opacity = from + (to - from) * t * t * (3 - 2 * t);
+      if (!feature && t === 1) {
+        current = null;
+        retire();
+      } else if (installed) {
+        installed.mask.opacity = opacity;
+      }
+      map.triggerRepaint();
+    };
+    if (
+      !installed ||
+      durationMs <= 0 ||
+      from === to ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      update(1);
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolve) => {
+      // Start after the first render so building a large mask doesn't
+      // consume its fade-in time.
+      let start: number | undefined;
+      const frame = () => {
+        const now = performance.now();
+        start ??= now;
+        const t = Math.min(1, (now - start) / durationMs);
+        update(t);
+        if (t === 1) stop();
+      };
+      const stop = () => {
+        map.off("render", frame);
+        cancelFade = undefined;
+        resolve();
+      };
+      cancelFade = stop;
+      map.on("render", frame);
+      map.triggerRepaint();
+    });
   };
 }

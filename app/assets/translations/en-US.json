@@ -359,6 +359,7 @@
     "region_list": {
       "country_title": "Countries & Regions",
       "region_empty": "No subdivisions unlocked yet.",
+      "no_subdivisions": "This region has no subdivisions.",
       "region_unsupported": "Subdivision statistics are not yet available for this region.",
       "error": "Could not load region data.",
       "retry": "Retry",

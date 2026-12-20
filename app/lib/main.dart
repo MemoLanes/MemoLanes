@@ -323,12 +323,7 @@ class _MyHomePageState extends State<MyHomePage> {
                   controller: _regions!,
                   overlay: _buildDeferredBody(
                     _achievementLib ??= achievement.loadLibrary(),
-                    () => achievement.AchievementBody(
-                      controller: _regions!,
-                      attribution: _hasMapAttribution
-                          ? _mapCopyrightButton()
-                          : null,
-                    ),
+                    () => achievement.AchievementBody(controller: _regions!),
                   ),
                 ),
           onMapAttributionChanged: _onMapAttributionChanged,
@@ -383,15 +378,13 @@ class _MyHomePageState extends State<MyHomePage> {
               .watch<UpdateNotifier>()
               .hasUpdateNotification,
         ),
-        bottomTrailingOverlay: _selectedIndex <= 2 && _hasMapAttribution
-            ? _mapCopyrightButton()
+        bottomTrailingOverlay: _selectedIndex <= 3 && _hasMapAttribution
+            ? MapCopyrightButton(
+                readAttribution: () async =>
+                    await _mapBodyKey.currentState?.getMapAttribution(),
+              )
             : null,
       ),
     );
   }
-
-  Widget _mapCopyrightButton() => MapCopyrightButton(
-    readAttribution: () async =>
-        await _mapBodyKey.currentState?.getMapAttribution(),
-  );
 }

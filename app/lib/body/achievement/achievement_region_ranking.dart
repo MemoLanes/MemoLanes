@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/achievement_region_sort.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
+import 'package:memolanes/common/component/cards/empty_state_card.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
 import 'package:memolanes/constants/app_typography.dart';
@@ -20,10 +21,12 @@ class AchievementRegionList extends StatelessWidget {
     final summary = item == null
         ? null
         : _SelectedArea(controller: controller, item: item);
+    if (summary != null && controller.selectedEntity?.hasChildren == false) {
+      return _leafDetails(context, summary);
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
-        // On short panels, scroll the summary with the rows so a two-line
-        // region name and its metrics don't get clipped in half a viewport.
+        // On short panels the summary scrolls with the subdivisions.
         final summaryLimit = constraints.maxHeight / 2;
         final inline =
             summary != null &&
@@ -79,6 +82,34 @@ class AchievementRegionList extends StatelessWidget {
     );
   }
 
+  Widget _leafDetails(BuildContext context, Widget summary) {
+    return AchievementScrollFade(
+      key: PageStorageKey(controller.selectedId),
+      child: PageContentFrame(
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+                child: summary,
+              ),
+            ),
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 24),
+                child: EmptyStateCard(
+                  icon: Icons.map_outlined,
+                  title: context.tr('achievement.region_list.no_subdivisions'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _regionCard(String worldview) {
     final countries = controller.parent == null;
     final reserveChevronSpace = controller.rows.values.any(
@@ -97,7 +128,6 @@ class AchievementRegionList extends StatelessWidget {
             showIcon: countries,
             reserveChevronSpace: reserveChevronSpace,
             hasChildren: row.value.hasChildren,
-            selected: row.key == controller.selectedId,
             onTap: () => controller.select(row.key),
           ),
       ],
@@ -262,13 +292,11 @@ class _RegionAreaListTile extends StatelessWidget {
     required this.showIcon,
     required this.reserveChevronSpace,
     required this.hasChildren,
-    required this.selected,
     required this.onTap,
   });
 
   final RegionAreaSummary item;
   final bool hasChildren;
-  final bool selected;
   final VoidCallback onTap;
   final bool showIcon;
   final bool reserveChevronSpace;
@@ -316,7 +344,6 @@ class _RegionAreaListTile extends StatelessWidget {
     return Semantics(
       container: true,
       button: true,
-      selected: selected,
       label: context.tr(
         'achievement.region_explorer.select',
         args: [item.name],
