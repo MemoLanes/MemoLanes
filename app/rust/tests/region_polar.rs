@@ -6,7 +6,7 @@ pub mod test_utils;
 use bitmap_geometry::{polar_pixel_area_cm2, MERCATOR_MAX_LATITUDE};
 use chrono::NaiveDate;
 use geo_data_format::{GeoEntityId, GeoEntityKind, Worldview};
-use memolanes_core::{
+use memolanes_app::{
     achievement::{
         attribution,
         layer::AchievementLayer,

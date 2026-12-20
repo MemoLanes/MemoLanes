@@ -1,7 +1,7 @@
 //! WGS84 ↔ block coordinate projection and prepared scan-converter geometry.
 //!
-//! Mercator conventions mirror `app/rust/src/utils.rs`; the area formula
-//! mirrors `mercator_block_area_cm2` in `app/rust/src/journey_bitmap/area.rs`.
+//! Mercator conventions mirror `core/src/utils.rs`; the area formula
+//! mirrors `mercator_block_area_cm2` in `core/src/journey_bitmap/area.rs`.
 //! The offline tool uses block-grid resolution and avoids a dependency on the
 //! full runtime crate.
 
@@ -90,7 +90,7 @@ impl BlockGeometry {
 }
 
 /// Project (lng, lat) to integer block coordinates in [0, BLOCK_GRID_SIZE).
-/// Equivalent to `lng_lat_to_tile_x_y(lng, lat, 16)` from `app/rust/src/utils.rs`.
+/// Equivalent to `lng_lat_to_tile_x_y(lng, lat, 16)` from `core/src/utils.rs`.
 pub fn lng_lat_to_block_xy(lng: f64, lat: f64) -> (u32, u32) {
     let n = f64::powi(2.0, BLOCK_GRID_OFFSET);
     let lat_rad = lat.to_radians();
@@ -128,7 +128,7 @@ pub fn block_xy_to_lng_lat(x: i64, y: i64) -> (f64, f64) {
 
 /// Earth-surface area of a single block at integer coords (x, y), in m².
 /// Trapezoidal spherical-area formula also used by `mercator_block_area_cm2`
-/// in `app/rust/src/journey_bitmap/area.rs`. The runtime evaluates it on native
+/// in `core/src/journey_bitmap/area.rs`. The runtime evaluates it on native
 /// pixels; this function covers a complete block at `BLOCK_GRID_OFFSET`.
 pub fn block_area_m2(x: i64, y: i64) -> f64 {
     debug_assert!(

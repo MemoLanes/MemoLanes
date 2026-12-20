@@ -1,5 +1,5 @@
 use chrono::{Duration, Local, TimeZone};
-use memolanes_core::{
+use memolanes_app::{
     api::api,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor::ProcessResult,

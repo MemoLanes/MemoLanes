@@ -1,0 +1,25 @@
+[package]
+name = "memolanes_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bitmap_geometry = { path = "bitmap_geometry" }
+anyhow = "1"
+auto-context = "0.1.1"
+bitvec = "1.1"
+chrono = "0.4"
+hex = "0.4"
+integer-encoding = "4.1"
+log = "0.4"
+protobuf = "3.7"
+serde = { version = "1", features = ["derive"] }
+sha1 = "0.11"
+strum = "0.28"
+strum_macros = "0.28"
+zip = { version = "9.4", default-features = false, features = ["chrono"] }
+zstd = "0.14"
+
+[build-dependencies]
+protobuf-codegen = "3.7"

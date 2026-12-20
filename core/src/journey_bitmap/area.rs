@@ -65,7 +65,7 @@ pub(crate) fn mercator_block_area_cm2(tile_y: u16, block_y: u8, bit_count: u32) 
 
 /// Occupied area of a block, shared by global area and region attribution.
 /// Polar boundary blocks depend on set-bit positions, not only their count.
-pub(crate) fn occupied_block_area_cm2(tile: TileKey, key: BlockKey, block: &Block) -> i64 {
+pub fn occupied_block_area_cm2(tile: TileKey, key: BlockKey, block: &Block) -> i64 {
     match tile {
         TileKey::Mercator { y, .. } => mercator_block_area_cm2(y, key.y(), block.count()),
         TileKey::NorthPolar { x, y } | TileKey::SouthPolar { x, y } => {

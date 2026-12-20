@@ -57,6 +57,10 @@ struct Args {
     /// registry bootstrap reads, without needing a registry yet.
     #[arg(long, requires = "ensure_source")]
     download_only: bool,
+
+    /// Fully validate cached outlines even when the asset checksum matches.
+    #[arg(long, conflicts_with = "download_only")]
+    force_validate: bool,
 }
 
 /// Crate dir, baked at compile time — defaults resolve relative to it so the
@@ -176,6 +180,7 @@ fn main() -> Result<()> {
     } else {
         RasterizeMode::Build {
             ensure_source: args.ensure_source,
+            force_validate: args.force_validate,
         }
     };
     match &args.worldview {

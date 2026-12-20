@@ -1,28 +1,25 @@
-import type { TileBuffer } from "../pkg/journey_kernel.js";
 import {
   tileRangeContains,
   tileRangeIntersect,
   type TileRange,
 } from "./layers/tile-range";
 import type * as maplibregl from "maplibre-gl";
-import {
-  AVAILABLE_LAYERS,
-  type LayerConfig,
-  type ReactiveParams,
-} from "./params";
-import { settleGenerationAdvance } from "./generation-policy";
+import { AVAILABLE_LAYERS, type LayerConfig } from "./layer-config";
+import type { ReactiveParams } from "./params";
+import type {
+  JourneyLayer,
+  JourneyRenderer,
+  RGBAColor,
+} from "./layers/journey-layer-interface";
 import {
   resolveZoomingOutInteractionState,
   shouldDeferDataViewportUpdate,
 } from "./viewport-interaction-policy";
 import { getMapWorldSize } from "./layers/utils";
-import { getTileRequestRange } from "./layers/tile-request-policy";
-import {
-  MainThreadTileBufferBackend,
-  type TileBufferBackend,
-  type TileBufferSource,
+import type {
+  TileBufferBackend,
+  TileBufferSource,
 } from "./tile-buffer-backend";
-export type { TileBufferSource } from "./tile-buffer-backend";
 import {
   advanceTileBufferDemand,
   canCommitActiveTileBufferRequest,
@@ -33,23 +30,18 @@ import {
   startTileBufferRequest,
   type ActiveRequestDisposition,
   type TileBufferDemand,
-  type TileBufferRequestState,
 } from "./tile-buffer-request-state";
 
-const WORLD_SIZE_CHANGE_EPSILON = 1e-6;
-type RefreshCallback = (force: boolean) => void | Promise<void>;
+import { readTileBody, TileRequestRetry, tileRequestUrl } from "./tile-request";
 
-/**
- * A deserialized tile buffer together with the range it was fetched for.
- */
+export type { TileBufferSource };
+
+const WORLD_SIZE_CHANGE_EPSILON = 1e-6;
+type RefreshCallback = (force: boolean) => void | Promise<void | boolean>;
+
 export interface LoadedTileBuffer {
-  /** Opaque identity of the decoded buffer used for async queries. */
   source: TileBufferSource;
-  /**
-   * Monotonically increasing frontend data generation. Viewport-only buffer
-   * replacements retain the same generation; renderer-version changes and
-   * explicit data refreshes advance it.
-   */
+  /** Changes with the data, not with the viewport. */
   generation: number;
   // Unlike `viewRange`, this does not advance while a replacement buffer is
   // still downloading, so it always describes `source` itself.
@@ -57,35 +49,9 @@ export interface LoadedTileBuffer {
   bufferSizePower: number;
 }
 
-/**
- * Tile buffer callback function type
- */
-type TileBufferCallback = (
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  z: number,
-  bufferSizePower: number,
-  tileBuffer: TileBuffer | null,
-) => void;
+/** A null snapshot invalidates the displayed data after a failed refresh. */
+export type TileBufferCallback = (loaded: LoadedTileBuffer | null) => void;
 
-/**
- * Request parameters for tile buffer fetch
- */
-interface TileBufferRequestParams {
-  x: number;
-  y: number;
-  z: number;
-  width: number;
-  height: number;
-  buffer_size_power: number;
-  cached_version?: string;
-}
-
-/**
- * Extended window interface for external parameters
- */
 declare global {
   interface Window {
     EXTERNAL_PARAMS: {
@@ -95,49 +61,32 @@ declare global {
   }
 }
 
-function buildUrl(
-  endpoint: string,
-  resource: string,
-  params?: Record<string, any>,
-): string {
-  const url = new URL(`${endpoint}/${resource}`, window.location.href);
-  if (params) {
-    for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== null) {
-        url.searchParams.set(key, String(value));
-      }
-    }
-  }
-  return url.toString();
-}
-
 export class JourneyTileProvider {
-  private map: maplibregl.Map;
-  private params: ReactiveParams;
-  private currentVersion: string | null; // Store the current version
-  private viewRange: TileRange | null; // Store the current viewport tile range [x, y, w, h, z]
-  private loadedTileBuffer: LoadedTileBuffer | null;
-  private dataGeneration: number;
-  private generationAdvancePending: boolean;
-  private tileBufferUpdatePromise: Promise<boolean> | null;
-  private tileBufferRequestState: TileBufferRequestState;
-  private readonly tileBufferBackends = new Map<string, TileBufferBackend>();
-  private nextTileBufferSourceId: number;
-  private requestedBufferSizePower: number;
-  private isGlobeProjection: boolean; // Flag indicating if globe projection is used
-  private tileBufferCallbacks: TileBufferCallback[]; // Array to store tile buffer update callbacks
-  private cgiEndpoint: string;
-  private viewportUpdateDeferred: boolean;
+  private readonly map: maplibregl.Map;
+  private config: LayerConfig;
+  private renderer: JourneyRenderer;
+  private currentVersion: string | null = null;
+  private viewRange: TileRange | null = null;
+  private loadedTileBuffer: LoadedTileBuffer | null = null;
+  private dataGeneration = 0;
+  private refreshPending = false;
+  private tileBufferUpdatePromise: Promise<boolean> | null = null;
+  private checkAfterFetch = false;
+  private tileBufferRequestState = createTileBufferRequestState();
+  private tileBufferBackend: TileBufferBackend | null = null;
+  private nextTileBufferSourceId = 1;
+  private isGlobeProjection: boolean;
+  private readonly tileBufferCallbacks = new Set<TileBufferCallback>();
+  readonly cgiEndpoint: string;
+  private readonly mercatorRetry = new TileRequestRetry();
+  private viewportUpdateDeferred = false;
   private lastObservedWorldSize: number;
-  private zoomingOutInProgress: boolean;
-  private disposed: boolean;
+  private zoomingOutInProgress = false;
+  private disposed = false;
   private readonly unsubscribeRenderMode: () => void;
   private readonly unsubscribeProjection: () => void;
   private readonly refreshCallbacks = new Set<RefreshCallback>();
   private readonly handleMapMove = (): void => {
-    this.tryUpdateViewRange();
-  };
-  private readonly handleMapMoveEnd = (): void => {
     this.tryUpdateViewRange();
   };
 
@@ -147,63 +96,57 @@ export class JourneyTileProvider {
     isGlobeProjection?: boolean,
   ) {
     this.map = map;
-    this.params = params;
-    this.currentVersion = null;
-    this.viewRange = null;
-    this.loadedTileBuffer = null;
-    this.dataGeneration = 0;
-    this.generationAdvancePending = false;
-    this.tileBufferUpdatePromise = null;
-    this.tileBufferRequestState = createTileBufferRequestState();
-    this.nextTileBufferSourceId = 1;
-
-    this.requestedBufferSizePower = this.getBufferSizePowerFromRenderMode(
-      params.renderMode,
-    );
-
-    // TODO: better handling of globe projection
+    this.config = AVAILABLE_LAYERS[params.renderMode];
     this.isGlobeProjection = isGlobeProjection ?? params.projection === "globe";
 
-    this.tileBufferCallbacks = [];
-
     this.cgiEndpoint = window.EXTERNAL_PARAMS.cgi_endpoint || ".";
-    this.viewportUpdateDeferred = false;
+    this.renderer = this.config.createRenderer(map, this);
     this.lastObservedWorldSize = getMapWorldSize(this.map);
-    this.zoomingOutInProgress = false;
-    this.disposed = false;
     console.log(`JourneyTileProvider: endpoint: ${this.cgiEndpoint}`);
 
-    this.unsubscribeRenderMode = this.params.on("renderMode", (newMode) => {
-      const newBufferSizePower = this.getBufferSizePowerFromRenderMode(newMode);
-      this.setBufferSizePower(newBufferSizePower);
+    this.unsubscribeRenderMode = params.on("renderMode", (newMode) => {
+      const config = AVAILABLE_LAYERS[newMode];
+      if (this.disposed || config === this.config) return;
+      this.disposeRenderer();
+      this.config = config;
+      this.renderer = this.config.createRenderer(map, this);
+      // The new renderer starts its own requests on the first viewport update.
+      this.refreshPending = true;
+      this.tryUpdateViewRange();
+    });
+    this.unsubscribeProjection = params.on("projection", (newProjection) => {
+      this.isGlobeProjection = newProjection === "globe";
+      this.tryUpdateViewRange();
+      void this.pollForJourneyUpdates(true);
     });
 
-    this.unsubscribeProjection = this.params.on(
-      "projection",
-      (newProjection) => {
-        this.isGlobeProjection = newProjection === "globe";
-        this.tryUpdateViewRange();
-        void this.pollForJourneyUpdates(true);
-      },
-    );
-
     this.map.on("move", this.handleMapMove);
-    this.map.on("moveend", this.handleMapMoveEnd);
+    this.map.on("moveend", this.handleMapMove);
     // Projection migration can change geographic bounds without a move event.
     this.map.on("projectiontransition", this.handleMapMove);
     this.tryUpdateViewRange();
   }
 
-  private getBufferSizePowerFromRenderMode(renderMode: string): number {
-    return this.getLayerConfig(renderMode).bufferSizePower;
+  private disposeRenderer(): void {
+    this.renderer.dispose?.();
+    this.clearViewRange();
+    this.dropLoadedSource();
+    const backend = this.tileBufferBackend;
+    this.tileBufferBackend = null;
+    backend?.dispose();
   }
 
-  private getLayerConfig(renderMode: string): LayerConfig {
-    return AVAILABLE_LAYERS[renderMode] ?? AVAILABLE_LAYERS.canvas;
+  createLayer(color: RGBAColor, layerId?: string): JourneyLayer {
+    return this.renderer.createLayer(color, layerId);
   }
 
-  // typically two use cases: if the original page detect a data change, then no cache (forceUpdate = true)
-  // if it is just a periodic update or normal check, then use cache (forceUpdate = false)
+  /** Edits after a snapshot need one trailing version check. */
+  checkForChanges(): void {
+    if (this.tileBufferUpdatePromise) this.checkAfterFetch = true;
+    void this.pollForJourneyUpdates();
+  }
+
+  /** Only explicit data refreshes bypass version checks. */
   async pollForJourneyUpdates(
     forceUpdate: boolean = false,
   ): Promise<boolean | null> {
@@ -213,47 +156,56 @@ export class JourneyTileProvider {
         callback(forceUpdate),
       );
       if (forceUpdate) {
-        this.generationAdvancePending = true;
+        this.mercatorRetry.reset();
+        this.refreshPending = true;
       }
-      // Periodic polls must not supersede useful in-flight Mercator work.
-      // Other planes still refresh independently, and explicit refreshes wait
-      // for every plane even when this viewport has no Mercator coverage.
+      // Keep in-flight Mercator work on periodic polls. Other planes refresh independently.
       let update = Promise.resolve(false);
       if (this.viewRange && (forceUpdate || !this.tileBufferUpdatePromise)) {
         this.queueTileBufferUpdate();
         update = this.checkAndFetchTileBuffer(forceUpdate);
       }
-      const [tileBufferUpdated] = await Promise.all([update, ...refreshes]);
-      return tileBufferUpdated;
+      const updates = await Promise.all([update, ...refreshes]);
+      return updates.some(Boolean);
     } catch (error) {
       console.error("Error while checking for journey updates:", error);
       return null;
     }
   }
 
-  /** Wait until the current viewport's tile buffer has finished updating. */
+  /** Wait for queued Mercator requests, including trailing version checks. */
   async waitForTileBufferUpdate(): Promise<void> {
     await this.checkAndFetchTileBuffer(true);
   }
 
-  /** Requested resolution, which may differ from the currently loaded buffer. */
+  hasVisibleData(): boolean {
+    if (this.disposed) return false;
+    if (
+      this.viewRange &&
+      (!this.loadedTileBuffer ||
+        !tileRangeContains(this.loadedTileBuffer.range, this.viewRange))
+    )
+      return false;
+    return this.renderer.hasVisibleData?.() ?? true;
+  }
+
   get bufferSizePower(): number {
-    return this.requestedBufferSizePower;
+    return this.config.bufferSizePower;
   }
 
-  setBufferSizePower(bufferSizePower: number): void {
-    if (this.disposed || this.bufferSizePower === bufferSizePower) {
-      return;
-    }
-
-    console.log(
-      `Switching buffer size power: ${this.bufferSizePower} -> ${bufferSizePower}`,
-    );
-    this.requestedBufferSizePower = bufferSizePower;
-    this.pollForJourneyUpdates(true);
+  private clearViewRange(): void {
+    this.viewRange = null;
+    this.mercatorRetry.reset();
+    this.viewportUpdateDeferred = false;
+    this.tileBufferRequestState = {
+      ...advanceTileBufferDemand(this.tileBufferRequestState, {
+        queueRequest: false,
+        activeRequest: "supersede",
+      }),
+      requestQueued: false,
+    };
   }
 
-  // Try to update the current viewport tile range, only if it has changed
   tryUpdateViewRange(): TileRange | null {
     if (this.disposed) return null;
 
@@ -261,8 +213,9 @@ export class JourneyTileProvider {
     // unchanged. That lets us distinguish a continuing zoom-out from a pan
     // when the range eventually expands.
     const currentWorldSize = getMapWorldSize(this.map);
+    const zooming = this.map.isZooming();
     this.zoomingOutInProgress = resolveZoomingOutInteractionState(
-      this.map.isZooming(),
+      zooming,
       this.zoomingOutInProgress,
       this.lastObservedWorldSize,
       currentWorldSize,
@@ -270,24 +223,13 @@ export class JourneyTileProvider {
     );
     this.lastObservedWorldSize = currentWorldSize;
 
-    const currentViewRange = getTileRequestRange(
-      this.map,
+    const currentViewRange = this.renderer.updateViewport(
       this.isGlobeProjection,
-      this.bufferSizePower,
-      this.getLayerConfig(this.params.renderMode).tileRequestPolicy,
+      this.viewRange,
+      this.zoomingOutInProgress,
     );
     if (!currentViewRange) {
-      if (this.viewRange) {
-        this.viewRange = null;
-        this.viewportUpdateDeferred = false;
-        this.tileBufferRequestState = {
-          ...advanceTileBufferDemand(this.tileBufferRequestState, {
-            queueRequest: false,
-            activeRequest: "supersede",
-          }),
-          requestQueued: false,
-        };
-      }
+      if (this.viewRange) this.clearViewRange();
       return null;
     }
     const [x, y, w, h, z] = currentViewRange;
@@ -314,6 +256,7 @@ export class JourneyTileProvider {
     }
 
     if (!rangeUnchanged) {
+      this.mercatorRetry.reset();
       this.viewRange = [x, y, w, h, z];
     }
     const viewRange = this.viewRange;
@@ -321,9 +264,6 @@ export class JourneyTileProvider {
       return null;
     }
 
-    // Pan gestures can keep the loaded buffer. Zooming in to a finer tile
-    // zoom, or consuming the buffered guard band, has to fetch before moveend
-    // so tracks do not stay at the gesture-start resolution or expose holes.
     const loaded = this.loadedTileBuffer;
     const loadedCoversDesiredRange =
       loaded !== null && tileRangeContains(loaded.range, viewRange);
@@ -350,13 +290,6 @@ export class JourneyTileProvider {
     this.viewportUpdateDeferred = false;
     console.log(`View range updated: x=${x}, y=${y}, w=${w}, h=${h}, z=${z}`);
 
-    // Mark that view range has been updated and trigger fetch if not already downloading
-    // Force download since we need tiles for a different area
-    // During a continuous zoom-out, each successively larger viewport is
-    // useful. Let the single in-flight request commit so coverage grows while
-    // the gesture is still active, and coalesce later changes into one latest
-    // follow-up request. Other viewport/data changes reject obsolete results
-    // when they arrive.
     const preserveInFlightRequest = shouldPreserveActiveTileBufferRequest(
       this.tileBufferRequestState,
       this.getTileBufferDemand(viewRange),
@@ -366,7 +299,7 @@ export class JourneyTileProvider {
     );
 
     if (!this.tileBufferUpdatePromise) {
-      void this.checkAndFetchTileBuffer(true); // Force update when view range changes
+      void this.checkAndFetchTileBuffer(true);
     }
 
     return this.viewRange;
@@ -392,26 +325,12 @@ export class JourneyTileProvider {
     this.unsubscribeProjection();
     this.refreshCallbacks.clear();
     this.map.off("move", this.handleMapMove);
-    this.map.off("moveend", this.handleMapMoveEnd);
+    this.map.off("moveend", this.handleMapMove);
     this.map.off("projectiontransition", this.handleMapMove);
-    this.tileBufferCallbacks.length = 0;
-    this.tileBufferRequestState = {
-      ...this.tileBufferRequestState,
-      requestQueued: false,
-    };
-    if (this.tileBufferRequestState.active) {
-      this.tileBufferRequestState = advanceTileBufferDemand(
-        this.tileBufferRequestState,
-        { queueRequest: false, activeRequest: "supersede" },
-      );
-    }
-    this.releaseTileBufferSource(this.loadedTileBuffer?.source ?? null);
-    this.loadedTileBuffer = null;
-    for (const backend of this.tileBufferBackends.values()) backend.dispose();
-    this.tileBufferBackends.clear();
+    this.tileBufferCallbacks.clear();
+    this.disposeRenderer();
   }
 
-  // Check state and fetch tile buffer if needed
   private checkAndFetchTileBuffer(
     forceUpdate: boolean = false,
   ): Promise<boolean> {
@@ -420,35 +339,43 @@ export class JourneyTileProvider {
       return this.tileBufferUpdatePromise;
     }
 
-    const pendingUpdate = this.fetchPendingTileBufferUpdates(
-      forceUpdate,
-    ).finally(() => {
-      if (this.tileBufferUpdatePromise === pendingUpdate) {
-        this.tileBufferUpdatePromise = null;
-      }
-    });
-    this.tileBufferUpdatePromise = pendingUpdate;
-    return pendingUpdate;
+    if (!this.tileBufferRequestState.requestQueued) {
+      return Promise.resolve(false);
+    }
+
+    this.tileBufferUpdatePromise =
+      this.fetchPendingTileBufferUpdates(forceUpdate);
+    return this.tileBufferUpdatePromise;
   }
 
   private async fetchPendingTileBufferUpdates(
     forceUpdate: boolean,
   ): Promise<boolean> {
     let tileBufferUpdated = false;
-
-    while (
-      !this.disposed &&
-      this.viewRange &&
-      this.tileBufferRequestState.requestQueued
-    ) {
-      if (await this.fetchTileBuffer(forceUpdate)) {
-        tileBufferUpdated = true;
+    try {
+      while (
+        !this.disposed &&
+        this.viewRange &&
+        this.tileBufferRequestState.requestQueued
+      ) {
+        if (await this.fetchTileBuffer(forceUpdate)) {
+          tileBufferUpdated = true;
+        }
+        // A queued viewport change already includes any pending edits.
+        forceUpdate = this.tileBufferRequestState.requestQueued;
+        if (this.checkAfterFetch && !forceUpdate) this.queueTileBufferUpdate();
+        this.checkAfterFetch = false;
       }
-      // A viewport change queued during the download must bypass version caching.
-      forceUpdate = true;
+      return tileBufferUpdated;
+    } finally {
+      // Clear in the same microtask as the last queue check to avoid losing work.
+      this.tileBufferUpdatePromise = null;
     }
+  }
 
-    return tileBufferUpdated;
+  private dropLoadedSource(): void {
+    this.releaseTileBufferSource(this.loadedTileBuffer?.source ?? null);
+    this.loadedTileBuffer = null;
   }
 
   /** The loaded tile buffer and the range it covers, if any. */
@@ -456,48 +383,24 @@ export class JourneyTileProvider {
     return this.loadedTileBuffer;
   }
 
-  // Register a callback to be called when new tile buffer is ready
-  registerTileBufferCallback(callback: TileBufferCallback): boolean {
-    if (
-      typeof callback !== "function" ||
-      this.tileBufferCallbacks.includes(callback)
-    ) {
-      return false;
-    }
-    this.tileBufferCallbacks.push(callback);
-    this.invokeTileBufferCallback(callback);
-    return true;
+  registerTileBufferCallback(callback: TileBufferCallback): void {
+    this.tileBufferCallbacks.add(callback);
+    if (this.loadedTileBuffer) this.invokeTileBufferCallback(callback);
   }
 
-  // Remove a previously registered callback
-  unregisterTileBufferCallback(callback: TileBufferCallback): boolean {
-    const index = this.tileBufferCallbacks.indexOf(callback);
-    if (index !== -1) {
-      this.tileBufferCallbacks.splice(index, 1);
-      return true;
-    }
-    return false;
+  unregisterTileBufferCallback(callback: TileBufferCallback): void {
+    this.tileBufferCallbacks.delete(callback);
   }
 
-  // Notify all registered callbacks that a new tile buffer is available
-  private notifyTileBufferReady(): void {
+  private notifyTileBufferChanged(): void {
     for (const callback of this.tileBufferCallbacks) {
       this.invokeTileBufferCallback(callback);
     }
   }
 
   private invokeTileBufferCallback(callback: TileBufferCallback): void {
-    const loaded = this.loadedTileBuffer;
-    if (!loaded) {
-      return;
-    }
-    const source = loaded.source;
     try {
-      callback(
-        ...loaded.range,
-        loaded.bufferSizePower,
-        source.mainThreadBuffer,
-      );
+      callback(this.loadedTileBuffer);
     } catch (error) {
       console.error("Error in tile buffer callback:", error);
     }
@@ -518,81 +421,41 @@ export class JourneyTileProvider {
     this.tileBufferRequestState = startedRequest.state;
     const activeRequest = startedRequest.active;
     const requestId = activeRequest.requestId;
-    // Capture this at request start. If an explicit refresh arrives while the
-    // request is in flight, the queued follow-up request consumes it instead.
-    const forceGenerationAdvance = this.generationAdvancePending;
-    this.generationAdvancePending = false;
+    // Different data sources can share the same version number.
+    const refreshing = this.refreshPending;
 
-    const requestParams: TileBufferRequestParams = {
-      x: x,
-      y: y,
-      z: z,
-      width: w,
-      height: h,
-      buffer_size_power: this.bufferSizePower,
-    };
-    if (!forceUpdate && this.currentVersion) {
-      requestParams.cached_version = this.currentVersion;
-    }
+    // A matching version is useful only if the loaded range covers this request.
+    const loaded = this.loadedTileBuffer;
+    const version =
+      !forceUpdate &&
+      !refreshing &&
+      loaded &&
+      loaded.bufferSizePower === activeRequest.bufferSizePower &&
+      loaded.range[4] >= z &&
+      tileRangeContains(loaded.range, requestRange)
+        ? this.currentVersion
+        : null;
 
-    let tileBufferUpdated = false;
     const startTime = performance.now();
-    const rejectObsoleteResponse = (): void => {
-      this.generationAdvancePending = settleGenerationAdvance(
-        this.generationAdvancePending,
-        forceGenerationAdvance,
-        "failed",
-      );
-    };
     try {
-      const url = buildUrl(this.cgiEndpoint, "tile_range", requestParams);
-      const rawResponse = await fetch(url, { cache: "no-cache" });
-      if (this.disposed) return false;
-
-      if (!rawResponse.ok) {
-        throw new Error(
-          `Request failed: ${rawResponse.status} ${rawResponse.statusText}`,
-        );
-      }
-      if (!this.canCommitTileBufferRequest(requestId)) {
-        rejectObsoleteResponse();
+      const url = tileRequestUrl(
+        this.cgiEndpoint,
+        requestRange,
+        activeRequest.bufferSizePower,
+        version,
+      );
+      const response = await fetch(url, { cache: "no-cache" });
+      if (this.disposed || !this.canCommitTileBufferRequest(requestId))
+        return false;
+      const buffer = await readTileBody(response, version);
+      if (this.disposed || !this.canCommitTileBufferRequest(requestId))
+        return false;
+      if (!buffer) {
+        this.mercatorRetry.reset();
         return false;
       }
 
-      if (rawResponse.headers.get("X-Not-Modified") === "true") {
-        this.generationAdvancePending = settleGenerationAdvance(
-          this.generationAdvancePending,
-          forceGenerationAdvance,
-          "unchanged",
-        );
-        return false;
-      }
-
-      const newVersion = rawResponse.headers.get("X-Tile-Version");
-      const rendererVersionChanged =
-        newVersion !== null && newVersion !== this.currentVersion;
-
-      const buffer = await rawResponse.arrayBuffer();
-      if (this.disposed) return false;
-      if (!this.canCommitTileBufferRequest(requestId)) {
-        rejectObsoleteResponse();
-        return false;
-      }
-      const bytes = new Uint8Array(buffer);
-      const responseByteLength = bytes.byteLength;
-
-      // An empty body on a 200 response means "not modified" — Android
-      // WebView rejects real 304 status codes, so the Dart interceptor
-      // returns 200 with an empty body instead.
-      if (responseByteLength === 0) {
-        this.generationAdvancePending = settleGenerationAdvance(
-          this.generationAdvancePending,
-          forceGenerationAdvance,
-          "unchanged",
-        );
-        return false;
-      }
-
+      const newVersion = response.headers.get("X-Tile-Version");
       const endTime = performance.now();
       const duration = Math.round(endTime - startTime);
       window.dispatchEvent(
@@ -606,39 +469,21 @@ export class JourneyTileProvider {
         }),
       );
 
-      const previousSource = this.loadedTileBuffer?.source ?? null;
       const source = await this.decodeTileBuffer(buffer);
-      if (this.disposed) {
+      if (this.disposed || !this.canCommitTileBufferRequest(requestId)) {
         this.releaseTileBufferSource(source);
         return false;
       }
-      if (!this.canCommitTileBufferRequest(requestId)) {
-        this.releaseTileBufferSource(source);
-        rejectObsoleteResponse();
-        return false;
-      }
 
-      this.generationAdvancePending = settleGenerationAdvance(
-        this.generationAdvancePending,
-        forceGenerationAdvance,
-        "committed",
-      );
-
-      // Commit generation metadata only after the staging buffer has been
-      // deserialized successfully.
-      if (
-        this.dataGeneration === 0 ||
-        rendererVersionChanged ||
-        forceGenerationAdvance
-      ) {
+      const rendererVersionChanged =
+        newVersion === null || newVersion !== this.currentVersion;
+      if (refreshing) this.refreshPending = false;
+      if (this.dataGeneration === 0 || rendererVersionChanged || refreshing) {
         this.dataGeneration += 1;
       }
-      if (newVersion) {
-        this.currentVersion = newVersion;
-        console.log(`Updated tile buffer version to: ${newVersion}`);
-      }
+      this.currentVersion = newVersion;
 
-      this.releaseTileBufferSource(previousSource);
+      this.releaseTileBufferSource(this.loadedTileBuffer?.source ?? null);
       this.loadedTileBuffer = {
         source,
         generation: this.dataGeneration,
@@ -646,44 +491,49 @@ export class JourneyTileProvider {
         bufferSizePower: activeRequest.bufferSizePower,
       };
 
-      console.log(`Tile buffer fetched and deserialized successfully`);
-
-      this.notifyTileBufferReady();
-
-      tileBufferUpdated = true;
+      this.mercatorRetry.reset();
+      this.notifyTileBufferChanged();
+      return true;
     } catch (error) {
       if (this.disposed) return false;
-      this.generationAdvancePending = settleGenerationAdvance(
-        this.generationAdvancePending,
-        forceGenerationAdvance,
-        "failed",
-      );
+      if (
+        !this.canCommitTileBufferRequest(requestId) ||
+        this.tileBufferRequestState.requestQueued
+      )
+        return false;
+
       console.error("Error fetching or deserializing tile buffer:", error);
+      if (refreshing) {
+        this.dropLoadedSource();
+        this.notifyTileBufferChanged();
+      }
+      this.mercatorRetry.schedule(() => {
+        if (!this.viewRange || this.tileBufferUpdatePromise) return;
+        this.queueTileBufferUpdate();
+        void this.checkAndFetchTileBuffer();
+      });
+      return false;
     } finally {
       this.tileBufferRequestState = settleTileBufferRequest(
         this.tileBufferRequestState,
         activeRequest.requestId,
       );
     }
-
-    return tileBufferUpdated;
   }
 
   private decodeTileBuffer(buffer: ArrayBuffer): Promise<TileBufferSource> {
-    const mode = this.params.renderMode;
-    let backend = this.tileBufferBackends.get(mode);
-    if (!backend) {
-      const factory = this.getLayerConfig(mode).createTileBufferBackend;
-      backend = factory
-        ? factory(() => {
-            if (this.disposed) return;
-            this.queueTileBufferUpdate();
-            void this.checkAndFetchTileBuffer(true);
-          })
-        : new MainThreadTileBufferBackend();
-      this.tileBufferBackends.set(mode, backend);
+    if (!this.tileBufferBackend) {
+      const backend = this.config.createTileBufferBackend(() => {
+        if (this.disposed || this.tileBufferBackend !== backend) return;
+        // A lost backend needs fresh bytes even if the version is unchanged.
+        this.dropLoadedSource();
+        this.mercatorRetry.reset();
+        this.queueTileBufferUpdate();
+        void this.checkAndFetchTileBuffer(true);
+      });
+      this.tileBufferBackend = backend;
     }
-    return backend.decode(this.nextTileBufferSourceId++, buffer);
+    return this.tileBufferBackend.decode(this.nextTileBufferSourceId++, buffer);
   }
 
   private releaseTileBufferSource(source: TileBufferSource | null): void {
@@ -696,13 +546,23 @@ export class JourneyTileProvider {
 
   private getTileBufferDemand(viewRange: TileRange): TileBufferDemand {
     const active = this.tileBufferRequestState.active;
+    const loaded = this.loadedTileBuffer;
+    const compatible = active?.bufferSizePower === this.bufferSizePower;
     return {
       mapMoving: this.map.isMoving(),
       zoomingOut: this.zoomingOutInProgress,
-      activeRequestMatchesResolution:
-        active !== null &&
-        active.range[4] === viewRange[4] &&
-        active.bufferSizePower === this.bufferSizePower,
+      // A finer source still supplies useful coverage during zoom-out.
+      activeRequestHasSufficientResolution:
+        compatible && active.range[4] >= viewRange[4],
+      activeRequestImprovesResolution:
+        compatible &&
+        loaded !== null &&
+        (this.renderer.canPreview?.(
+          loaded.range[4],
+          active.range[4],
+          this.zoomingOutInProgress,
+        ) ??
+          false),
       activeRequestCoversDesiredRange:
         active !== null && tileRangeContains(active.range, viewRange),
       activeRequestOverlapsDesiredRange:

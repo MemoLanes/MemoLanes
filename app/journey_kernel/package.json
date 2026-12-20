@@ -24,26 +24,26 @@
   "dependencies": {
     "@maplibre/geojson-vt": "^7.0.1",
     "@types/ua-parser-js": "^0.7.39",
-    "maplibre-gl": "^6.22.0",
+    "maplibre-gl": "^6.23.0",
     "maplibregl-mapbox-request-transformer": "^0.0.3",
-    "mathjs": "^15.0.0",
-    "ua-parser-js": "^2.0.7",
+    "mathjs": "^15.3.0",
+    "ua-parser-js": "^2.0.11",
     "vconsole": "^3.15.1"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "copy-webpack-plugin": "^14.0.0",
     "css-loader": "^7.1.5",
     "html-webpack-plugin": "^5.6.8",
-    "playwright": "^1.65.0",
-    "prettier": "^3.9.10",
-    "rimraf": "^6.1.4",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "rimraf": "^6.1.5",
     "style-loader": "^4.0.0",
     "ts-loader": "^9.6.2",
     "tslib": "^2.9.1",
     "typescript": "^6.0.3",
-    "webpack": "^5.112.2",
-    "webpack-cli": "^7.3.1",
-    "webpack-dev-server": "^6.1.0"
+    "webpack": "^5.114.1",
+    "webpack-cli": "^7.3.3",
+    "webpack-dev-server": "^6.4.1"
   }
 }

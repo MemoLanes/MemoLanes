@@ -1,8 +1,8 @@
 pub mod test_utils;
 
-use memolanes_core::import_data;
-use memolanes_core::renderer::internal_server::dispatch_request;
-use memolanes_core::renderer::MapRenderer;
+use memolanes_app::import_data;
+use memolanes_app::renderer::internal_server::dispatch_request;
+use memolanes_app::renderer::MapRenderer;
 #[path = "../examples/shared/mod.rs"]
 mod shared;
 use shared::MapServer;

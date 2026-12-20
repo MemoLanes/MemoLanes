@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::MapRenderer;
 use crate::journey_bitmap::BitmapPlane;
+use journey_kernel::TileRangeEncoder;
 
 use rand::Rng;
 
@@ -37,15 +38,50 @@ pub fn dispatch_request(
     query_params: &HashMap<String, String>,
     map_renderer: &mut MapRenderer,
 ) -> WebviewResponse {
+    prepare_request(path, query_params, map_renderer).finish()
+}
+
+/// Capture the version alongside the uncompressed bytes under the same lock.
+/// The renderer may have advanced by the time compression finishes.
+pub(crate) enum PreparedResponse {
+    Ready(WebviewResponse),
+    TileRange {
+        encoder: TileRangeEncoder,
+        version: String,
+    },
+}
+
+impl PreparedResponse {
+    pub(crate) fn finish(self) -> WebviewResponse {
+        match self {
+            Self::Ready(response) => response,
+            Self::TileRange { encoder, version } => match encoder.finish() {
+                Ok(body) => WebviewResponse {
+                    status: 200,
+                    content_type: "application/octet-stream".to_string(),
+                    body,
+                    headers: HashMap::from([("X-Tile-Version".to_string(), version)]),
+                },
+                Err(error) => tile_range_error(error),
+            },
+        }
+    }
+}
+
+pub(crate) fn prepare_request(
+    path: &str,
+    query_params: &HashMap<String, String>,
+    map_renderer: &mut MapRenderer,
+) -> PreparedResponse {
     match path {
-        "tile_range" => dispatch_tile_range(query_params, map_renderer),
-        "random_data" => dispatch_random_data(query_params),
-        _ => WebviewResponse {
+        "tile_range" => prepare_tile_range(query_params, map_renderer),
+        "random_data" => PreparedResponse::Ready(dispatch_random_data(query_params)),
+        _ => PreparedResponse::Ready(WebviewResponse {
             status: 500,
             content_type: "text/plain".to_string(),
             body: format!("Unknown route: {path}").into_bytes(),
             headers: HashMap::new(),
-        },
+        }),
     }
 }
 
@@ -56,33 +92,33 @@ fn parse_or<T: std::str::FromStr>(params: &HashMap<String, String>, key: &str, d
         .unwrap_or(default)
 }
 
-fn dispatch_tile_range(
+fn prepare_tile_range(
     params: &HashMap<String, String>,
     map_renderer: &mut MapRenderer,
-) -> WebviewResponse {
+) -> PreparedResponse {
     let plane = match params.get("plane").map(String::as_str) {
         None | Some("mercator") => BitmapPlane::Mercator,
         Some("north") => BitmapPlane::NorthPolar,
         Some("south") => BitmapPlane::SouthPolar,
         _ => {
-            return WebviewResponse {
+            return PreparedResponse::Ready(WebviewResponse {
                 status: 500,
                 content_type: "text/plain".to_string(),
                 body: b"unknown bitmap plane".to_vec(),
                 headers: HashMap::new(),
-            }
+            })
         }
     };
     if map_renderer.matches_plane_version(plane, params.get("cached_version").map(String::as_str)) {
-        return WebviewResponse {
+        return PreparedResponse::Ready(WebviewResponse {
             status: 200,
             content_type: "application/octet-stream".to_string(),
             body: Vec::new(),
             headers: HashMap::from([("X-Not-Modified".to_string(), "true".to_string())]),
-        };
+        });
     }
 
-    match map_renderer.get_plane_tile_range_response(
+    match map_renderer.prepare_plane_tile_range(
         plane,
         parse_or(params, "x", 0),
         parse_or(params, "y", 0),
@@ -91,21 +127,20 @@ fn dispatch_tile_range(
         parse_or(params, "height", 1),
         parse_or(params, "buffer_size_power", 8),
     ) {
-        Ok(body) => WebviewResponse {
-            status: 200,
-            content_type: "application/octet-stream".to_string(),
-            body,
-            headers: HashMap::from([(
-                "X-Tile-Version".to_string(),
-                map_renderer.get_plane_version_string(plane),
-            )]),
+        Ok(encoder) => PreparedResponse::TileRange {
+            encoder,
+            version: map_renderer.get_plane_version_string(plane),
         },
-        Err(e) => WebviewResponse {
-            status: 500,
-            content_type: "text/plain".to_string(),
-            body: format!("Failed to generate tile buffer: {e}").into_bytes(),
-            headers: HashMap::new(),
-        },
+        Err(error) => PreparedResponse::Ready(tile_range_error(error)),
+    }
+}
+
+fn tile_range_error(error: String) -> WebviewResponse {
+    WebviewResponse {
+        status: 500,
+        content_type: "text/plain".to_string(),
+        body: format!("Failed to generate tile buffer: {error}").into_bytes(),
+        headers: HashMap::new(),
     }
 }
 
@@ -131,6 +166,25 @@ fn dispatch_random_data(params: &HashMap<String, String>) -> WebviewResponse {
 mod tests {
     use super::*;
     use crate::journey_bitmap::JourneyBitmap;
+
+    #[test]
+    fn deferred_compression_keeps_the_prepared_version_and_payload_together() {
+        let mut renderer = MapRenderer::new(JourneyBitmap::new());
+        let params = HashMap::from([
+            ("x".to_owned(), "256".to_owned()),
+            ("y".to_owned(), "256".to_owned()),
+            ("z".to_owned(), "9".to_owned()),
+        ]);
+        let prepared = prepare_request("tile_range", &params, &mut renderer);
+        renderer.update(|editor| editor.add_line(0.1, -0.1, 0.2, -0.2));
+        let first = prepared.finish();
+        let second = dispatch_request("tile_range", &params, &mut renderer);
+        assert_eq!(first.headers["X-Tile-Version"], "0");
+        assert_eq!(second.headers["X-Tile-Version"], "1");
+        let decode = journey_kernel::tile_range::decode_tile_range_response;
+        assert!(decode(&first.body).unwrap().is_empty());
+        assert_eq!(decode(&second.body).unwrap().len(), 1);
+    }
 
     #[test]
     fn test_dispatch_tile_range() {

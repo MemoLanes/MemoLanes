@@ -1,4 +1,5 @@
 import { LngLat, type Map as MaplibreMap } from "maplibre-gl";
+import { worldSizeAtZoom } from "./map-resolution";
 import type { TileRange } from "./tile-range";
 import { POLAR_SEAM_LATITUDE } from "../polar-projection";
 
@@ -102,5 +103,5 @@ export function keyToTileXYZ(key: string): { x: number; y: number; z: number } {
 
 /** MapLibre's world size in CSS pixels at the current zoom. */
 export function getMapWorldSize(map: MaplibreMap): number {
-  return 512 * Math.pow(2, map.getZoom());
+  return worldSizeAtZoom(map.getZoom());
 }

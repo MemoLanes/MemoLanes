@@ -1,5 +1,5 @@
 use chrono::{Local, NaiveDate, TimeZone};
-use memolanes_core::{
+use memolanes_app::{
     api::import::{
         analyze_vector_data_by_date, import_vector_data_by_date, is_journey_data_empty,
         load_vector_data, process_vector_data, process_vector_data_for_date, ImportPreprocessor,

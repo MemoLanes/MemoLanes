@@ -577,6 +577,7 @@ fn run_test_fixture_batch(dir: &Path) -> anyhow::Result<()> {
         }),
         RasterizeMode::Build {
             ensure_source: false,
+            force_validate: false,
         },
     )
 }
@@ -591,6 +592,7 @@ fn each_worldview_contains_its_raster_entities_and_display() {
     run_fixture(dir.path());
     for worldview in FIXTURE_WORLDVIEWS {
         let path = raster(dir.path(), worldview);
+        assert!(path.with_added_extension("validated").is_file());
         let asset = GeoData::open(&path).unwrap();
         assert_eq!(asset.worldview_id, worldview.spec().id);
         let entities = asset.entities().unwrap();
@@ -605,12 +607,38 @@ fn each_worldview_contains_its_raster_entities_and_display() {
             );
         }
     }
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        3 + 2 * FIXTURE_WORLDVIEWS.len() // input directories, then one asset and stamp per worldview
+    );
 }
 
 fn run_fixture(dir: &Path) {
     write_test_fixture_inputs(dir);
     run_test_fixture_batch(dir).unwrap();
+}
+
+#[test]
+fn matching_stamp_does_not_hide_changed_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    run_fixture(dir.path());
+    let iso = raster(dir.path(), Worldview::Iso);
+    let stamp = iso.with_added_extension("validated");
+    let original = fs::read(&stamp).unwrap();
+    let provenance = || read_header(&iso).unwrap().unwrap().provenance_hash;
+    let before = provenance();
+
+    // Keep the geometry unchanged while changing the input bytes.
+    let countries = dir
+        .path()
+        .join("natural_earth")
+        .join(Worldview::Iso.spec().source_filename);
+    let mut bytes = fs::read(&countries).unwrap();
+    bytes.push(b'\n');
+    fs::write(countries, bytes).unwrap();
+    run_test_fixture_batch(dir.path()).unwrap();
+    assert_ne!(provenance(), before);
+    assert_ne!(fs::read(stamp).unwrap(), original);
 }
 
 #[test]

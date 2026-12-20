@@ -220,8 +220,7 @@ pub fn rasterize_in_plane(
                 let bm = &er.tiles[&(*tx, *ty)];
                 let value = er.id;
                 // Walk the bitmap; only set blocks that are still None.
-                for word_idx in 0..TILE_BITMAP_WORDS {
-                    let mut w = bm.bits[word_idx];
+                for (word_idx, mut w) in bm.bits.iter().copied().enumerate() {
                     if w == 0 {
                         continue;
                     }
@@ -551,9 +550,7 @@ fn fill_blocks_row(
         } else {
             let lo_bit = row_bit_start & 63;
             tile.bits[word_lo] |= u64::MAX << lo_bit;
-            for w in (word_lo + 1)..word_hi {
-                tile.bits[w] = u64::MAX;
-            }
+            tile.bits[word_lo + 1..word_hi].fill(u64::MAX);
             let hi_bit = row_bit_end & 63;
             let mask = if hi_bit == 63 {
                 u64::MAX

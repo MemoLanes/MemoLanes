@@ -7,7 +7,7 @@ use std::{
 };
 
 use itertools::Itertools;
-use memolanes_core::legacy_raw_data::{
+use memolanes_app::legacy_raw_data::{
     delete_legacy_raw_data_file, export_legacy_raw_data_gpx_file, legacy_raw_data_csv_to_gpx_file,
     list_all_legacy_raw_data,
 };

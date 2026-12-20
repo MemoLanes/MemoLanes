@@ -2,7 +2,7 @@ pub mod test_utils;
 use crate::test_utils::{
     draw_line1, draw_line2, draw_line3, draw_line4, END_LAT, END_LNG, START_LAT, START_LNG,
 };
-use memolanes_core::{
+use memolanes_app::{
     gps_processor::SegmentGapRule,
     import_data,
     journey_bitmap::area,
@@ -152,10 +152,10 @@ fn polar_point_brush_crosses_tile_corners_and_invalidates_neighbor_areas() {
 }
 
 fn covers_geographic_point(bitmap: &JourneyBitmap, longitude: f64, latitude: f64) -> bool {
-    use memolanes_core::journey_bitmap::MERCATOR_MAX_LATITUDE;
+    use memolanes_app::journey_bitmap::MERCATOR_MAX_LATITUDE;
     let longitude = (longitude + 180.0).rem_euclid(360.0) - 180.0;
     let (plane, x, y) = if latitude.abs() <= MERCATOR_MAX_LATITUDE {
-        let (x, y) = memolanes_core::utils::lng_lat_to_tile_x_y(longitude, latitude, 22);
+        let (x, y) = memolanes_app::utils::lng_lat_to_tile_x_y(longitude, latitude, 22);
         // Projection roundoff at the exact seam can put y just outside the grid.
         let last_row = MAP_WIDTH * TILE_WIDTH * BITMAP_WIDTH - 1;
         (
@@ -194,7 +194,7 @@ fn covers_geographic_point(bitmap: &JourneyBitmap, longitude: f64, latitude: f64
 
 #[test]
 fn seam_point_brush_covers_both_charts_including_the_dateline() {
-    use memolanes_core::journey_bitmap::MERCATOR_MAX_LATITUDE;
+    use memolanes_app::journey_bitmap::MERCATOR_MAX_LATITUDE;
     for sign in [-1.0, 1.0] {
         for longitude in [0.0, 45.123, 179.99999] {
             for offset in [-0.000001, 0.0, 0.000001] {
@@ -232,7 +232,7 @@ fn seam_point_brush_covers_both_charts_including_the_dateline() {
 
 #[test]
 fn seam_line_brush_crosses_charts_even_when_its_centreline_does_not() {
-    use memolanes_core::journey_bitmap::MERCATOR_MAX_LATITUDE;
+    use memolanes_app::journey_bitmap::MERCATOR_MAX_LATITUDE;
     for sign in [-1.0, 1.0] {
         for offset in [-0.000001, 0.000001] {
             let latitude = sign * (MERCATOR_MAX_LATITUDE + offset);
@@ -258,7 +258,7 @@ fn seam_line_brush_crosses_charts_even_when_its_centreline_does_not() {
 
 #[test]
 fn seam_overlap_does_not_store_empty_coverage_in_the_adjacent_chart() {
-    use memolanes_core::journey_bitmap::MERCATOR_MAX_LATITUDE;
+    use memolanes_app::journey_bitmap::MERCATOR_MAX_LATITUDE;
     for sign in [-1.0, 1.0] {
         for offset in [-0.00007, 0.00007] {
             // The centre is inside the overlap band but about 7.8 m from the
@@ -540,11 +540,10 @@ fn tagged_b0_keeps_the_legacy_record_layout_and_mercator_bytes() {
             expected.edit().insert_tile(&key, tile.clone());
         }
         let mut encoded = Vec::new();
-        memolanes_core::journey_data::serialize_journey_bitmap(&mut expected, &mut encoded)
-            .unwrap();
+        memolanes_app::journey_data::serialize_journey_bitmap(&mut expected, &mut encoded).unwrap();
         assert_eq!(encoded, fixture);
         for full_validation in [false, true] {
-            let decoded = memolanes_core::journey_data::deserialize_journey_bitmap(
+            let decoded = memolanes_app::journey_data::deserialize_journey_bitmap(
                 &fixture[..],
                 full_validation,
             )
@@ -557,7 +556,7 @@ fn tagged_b0_keeps_the_legacy_record_layout_and_mercator_bytes() {
 #[test]
 fn bitmap_deserialization_handles_large_inputs_and_truncated_record_counts() {
     use integer_encoding::VarInt;
-    use memolanes_core::journey_data::{deserialize_journey_bitmap, serialize_journey_bitmap};
+    use memolanes_app::journey_data::{deserialize_journey_bitmap, serialize_journey_bitmap};
 
     let mut block = Block::new();
     block.set_point(10, 20, true);
@@ -593,8 +592,8 @@ fn tagged_b0_does_not_mask_reserved_x_bits_into_valid_tiles() {
         let mut bytes = b"B0\x01".to_vec();
         bytes.extend(encoded_x.to_be_bytes());
         bytes.extend([0, 0, 0]); // y = 0, empty payload
-        let error = memolanes_core::journey_data::deserialize_journey_bitmap(&bytes[..], false)
-            .unwrap_err();
+        let error =
+            memolanes_app::journey_data::deserialize_journey_bitmap(&bytes[..], false).unwrap_err();
         assert!(format!("{error:#}").contains("Invalid bitmap tile namespace"));
     }
 }
@@ -637,7 +636,7 @@ fn polar_gpx_import_matches_bitmap_area_snapshot() {
 #[test]
 fn polar_gpx_seams_preserve_the_track_interior_and_render_continuously() {
     use image::{Rgb, RgbImage};
-    use memolanes_core::journey_bitmap::MERCATOR_MAX_LATITUDE;
+    use memolanes_app::journey_bitmap::MERCATOR_MAX_LATITUDE;
     use std::io::Cursor;
 
     let (raw, _) = import_data::gpx::load_gpx("./tests/data/polar_complex.gpx").unwrap();
@@ -886,10 +885,10 @@ fn insert_tile_discards_out_of_bounds_tile() {
 
 #[test]
 #[should_panic(expected = "out-of-bounds bitmap tile")]
-fn get_tile_mut_or_insert_empty_panics_for_out_of_bounds_tile() {
+fn modify_tile_or_insert_empty_panics_for_out_of_bounds_tile() {
     JourneyBitmap::new()
         .edit()
-        .get_tile_mut_or_insert_empty(&TileKey::mercator(0, MAP_WIDTH as u16));
+        .modify_tile_or_insert_empty(&TileKey::mercator(0, MAP_WIDTH as u16), |_| ());
 }
 
 #[test]
@@ -926,7 +925,7 @@ fn validate_prunes_empty_blocks_and_tiles() {
 
 #[test]
 fn sub_kilometre_arc_entering_and_leaving_a_cap_is_not_lost() {
-    use memolanes_core::journey_bitmap::MERCATOR_MAX_LATITUDE;
+    use memolanes_app::journey_bitmap::MERCATOR_MAX_LATITUDE;
     for sign in [1.0, -1.0] {
         let latitude = sign * (MERCATOR_MAX_LATITUDE - 0.000001);
         let mut bitmap = JourneyBitmap::new();

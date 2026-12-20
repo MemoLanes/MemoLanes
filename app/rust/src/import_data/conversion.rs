@@ -1,4 +1,3 @@
-use crate::flight_track_processor;
 use crate::gps::RawGPSPoint;
 use crate::gps_processor::{
     self, GpsPreprocessor, PreprocessedData, ProcessResult, SegmentGapRule,
@@ -46,12 +45,6 @@ pub fn journey_vector_from_raw_data_with_gps_preprocessor(
 
     gps_processor::build_journey_vector(processed_data, None)
         .expect("Impossible, `preprocessed_data` does not contain error")
-}
-
-pub fn journey_vector_from_raw_data_with_flight_track_processor(
-    raw_data: &[Vec<RawGPSPoint>],
-) -> Option<JourneyVector> {
-    flight_track_processor::process(raw_data)
 }
 
 pub fn journey_info_from_raw_vector_data(raw_vector_data: &[Vec<RawGPSPoint>]) -> JourneyInfo {

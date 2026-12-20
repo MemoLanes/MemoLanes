@@ -5,7 +5,7 @@ import { getViewportTileRangeAtZoom } from "./utils";
 import { getMapSamplingZoom } from "./map-resolution";
 
 // Shared with the Rust tile_range endpoint's per-side request limit.
-const MAX_TILE_RANGE_SIDE = 20;
+export const MAX_TILE_RANGE_SIDE = 20;
 
 export interface ViewportPrefetchPolicy {
   padding: number;

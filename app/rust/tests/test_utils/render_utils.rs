@@ -4,8 +4,8 @@ use image::RgbaImage;
 use image::SubImage;
 use std::io::Cursor;
 
-use memolanes_core::journey_bitmap::{Block, BlockKey, JourneyBitmap, Tile, TileKey};
-use memolanes_core::journey_bitmap::{BITMAP_WIDTH, BITMAP_WIDTH_OFFSET, TILE_WIDTH_OFFSET};
+use memolanes_app::journey_bitmap::{Block, BlockKey, JourneyBitmap, Tile, TileKey};
+use memolanes_app::journey_bitmap::{BITMAP_WIDTH, BITMAP_WIDTH_OFFSET, TILE_WIDTH_OFFSET};
 
 pub const DEFAULT_BG_COLOR: Rgba<u8> = Rgba([0, 0, 0, 127]);
 pub const DEFAULT_FG_COLOR: Rgba<u8> = Rgba([0, 0, 0, 0]);

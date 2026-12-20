@@ -1,9 +1,8 @@
 [toolchain]
-# WARNING: *do not* use `stable`, `beta`, or `nightly` (alone) for the channel!
-# You must specify a version number/date in order to ensure reproducible builds.
-channel = "1.99.1"
+# Flutter's native builder requires this file next to Cargo.toml.
+# Keep the channel in sync with ../../rust-toolchain.toml.
+channel = "1.100"
 
-# The targets you want to support; these are the default:
 targets = [
   # Android
   "armv7-linux-androideabi",
