@@ -6,7 +6,6 @@
     "next": "Next",
     "finish": "Done",
     "progress": "{page} · {current} / {total}",
-    "waiting": "Loading this screen. You can continue or skip the tour.",
     "tabs": {
       "0": "Record",
       "1": "Time Machine",

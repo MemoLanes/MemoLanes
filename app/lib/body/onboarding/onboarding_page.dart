@@ -95,16 +95,8 @@ class OnboardingPage extends StatefulWidget {
 }
 
 class _OnboardingPageState extends State<OnboardingPage> {
-  final _recordingKey = GlobalKey();
-  final _mapControlsKey = GlobalKey();
-  final _screenshotKey = GlobalKey();
-  final _timeRangeKey = GlobalKey();
-  final _selectedDayKey = GlobalKey();
-  final _recordKey = GlobalKey();
-  final _journeyScroll = ScrollController();
   late final _guide = OnboardingController(finish: _finish);
   late final _sampleDate = widget.sampleDate ?? SimpleDate.today();
-  bool _scrollScheduled = false;
 
   void _finish() {
     if (ModalRoute.isCurrentOf(context) == true) {
@@ -115,32 +107,26 @@ class _OnboardingPageState extends State<OnboardingPage> {
   @override
   void dispose() {
     _guide.dispose();
-    _journeyScroll.dispose();
     super.dispose();
   }
 
-  void _revealJourneyTarget() {
-    if (_scrollScheduled) return;
-    _scrollScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollScheduled = false;
-      if (!mounted || _guide.step.tab != 2 || !_journeyScroll.hasClients) {
-        return;
-      }
-      final position = _journeyScroll.position;
-      if (!position.hasContentDimensions) return;
-      if (_guide.step == OnboardingStep.journeys) {
-        final day = _selectedDayKey.currentContext;
-        if (day != null) Scrollable.ensureVisible(day, alignment: 0.5);
-      } else if (position.pixels != position.maxScrollExtent) {
-        // The preview contains a single record at the end of the list.
-        position.jumpTo(position.maxScrollExtent);
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
+  late final _journeyPreview = NotificationListener<ScrollMetricsNotification>(
+    onNotification: (_) {
+      if (_guide.step.isJourneyStep) _guide.refreshTarget();
+      return false;
+    },
+    child: JourneyPickerOverlay(
+      child: JourneyBody(
+        onJourneySelected: null,
+        showNotes: true,
+        createController: _sampleJourneys,
+        selectedDayKey: _guide.keyFor(OnboardingStep.journeys),
+        firstRecordKey: _guide.keyFor(OnboardingStep.journeyRecord),
+      ),
+    ),
+  );
 
-  JourneyListController _sampleJourneys(BuildContext context) {
+  JourneyListController _sampleJourneys() {
     final start = DateTime(
       _sampleDate.year,
       _sampleDate.month,
@@ -165,57 +151,39 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
-  Widget _buildControls(BuildContext context, OnboardingStep step) {
-    if (step == OnboardingStep.mapScreenshot) {
-      return MapOverlayActions(
-        actions: [
-          MapScreenshotButton(
-            key: _screenshotKey,
-            onPressed: () {},
-            busy: false,
-          ),
-        ],
-      );
-    }
-    return switch (step.tab) {
-      0 => NormalMapOverlay(
-        trackingMode: TrackingMode.off,
-        onTrackingPressed: () {},
-        recordingControls: step == OnboardingStep.recording
-            ? StartJourneyButton(key: _recordingKey)
-            : null,
-        mapControlsKey: _mapControlsKey,
-      ),
-      1 => MapOverlayPanel.controls(
-        child: TimeRangePicker(
-          key: _timeRangeKey,
-          earliestDate: SimpleDate(_sampleDate.year),
-          selectedJourneyKinds: const {
-            JourneyKind.defaultKind,
-            JourneyKind.flight,
-          },
-          onRangeChanged: (_, _) {},
+  Widget? _buildControls(OnboardingStep step) => switch (step) {
+    OnboardingStep.recording || OnboardingStep.mapControls => NormalMapOverlay(
+      // Lay out the replacement recording button before measuring it.
+      key: ValueKey(step),
+      trackingMode: TrackingMode.off,
+      onTrackingPressed: () {},
+      recordingControls: step == OnboardingStep.recording
+          ? StartJourneyButton(key: _guide.keyFor(step))
+          : null,
+      mapControlsKey: _guide.keyFor(OnboardingStep.mapControls),
+    ),
+    OnboardingStep.mapScreenshot => MapOverlayActions(
+      actions: [
+        MapScreenshotButton(
+          key: _guide.keyFor(step),
+          onPressed: () {},
+          busy: false,
         ),
-      ),
-      2 => NotificationListener<ScrollMetricsNotification>(
-        onNotification: (_) {
-          _revealJourneyTarget();
-          return false;
+      ],
+    ),
+    OnboardingStep.timeRange => MapOverlayPanel.controls(
+      child: TimeRangePicker(
+        key: _guide.keyFor(step),
+        earliestDate: SimpleDate(_sampleDate.year),
+        selectedJourneyKinds: const {
+          JourneyKind.defaultKind,
+          JourneyKind.flight,
         },
-        child: JourneyPickerOverlay(
-          child: JourneyBody(
-            onJourneySelected: null,
-            showNotes: true,
-            createController: () => _sampleJourneys(context),
-            scrollController: _journeyScroll,
-            selectedDayKey: _selectedDayKey,
-            firstRecordKey: _recordKey,
-          ),
-        ),
+        onRangeChanged: (_, _) {},
       ),
-      _ => const SizedBox.shrink(),
-    };
-  }
+    ),
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) => PopScope<bool>(
@@ -227,16 +195,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
       listenable: _guide,
       builder: (context, _) {
         final step = _guide.step;
-        if (step.tab == 2) _revealJourneyTarget();
-        final target = switch (step) {
-          OnboardingStep.recording => _recordingKey,
-          OnboardingStep.mapControls => _mapControlsKey,
-          OnboardingStep.mapScreenshot => _screenshotKey,
-          OnboardingStep.timeRange => _timeRangeKey,
-          OnboardingStep.journeys => _selectedDayKey,
-          OnboardingStep.journeyRecord => _recordKey,
-          _ => null,
-        };
         return AppNavigationShell(
           backgroundColor: Colors.transparent,
           navigationVisible: step != OnboardingStep.mapScreenshot,
@@ -250,14 +208,18 @@ class _OnboardingPageState extends State<OnboardingPage> {
           ),
           bodyBuilder: ({required topSafeArea, required bottomSafeArea}) =>
               ExcludeFocus(
-                child: OnboardingTarget(
-                  controller: _guide,
-                  target: target,
-                  geometryChanges: _journeyScroll,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [?widget.map, _buildControls(context, step)],
-                  ),
+                child: Stack(
+                  key: _guide.previewKey,
+                  fit: StackFit.expand,
+                  children: [
+                    ?widget.map,
+                    ?_buildControls(step),
+                    if (step.shouldMountJourneyPreview)
+                      Offstage(
+                        offstage: !step.isJourneyStep,
+                        child: _journeyPreview,
+                      ),
+                  ],
                 ),
               ),
           foregroundOverlay: OnboardingOverlay(controller: _guide),

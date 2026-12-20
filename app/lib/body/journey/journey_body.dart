@@ -23,7 +23,6 @@ class JourneyBody extends StatefulWidget {
     required this.onJourneySelected,
     this.refreshRevision = 0,
     this.createController,
-    this.scrollController,
     this.selectedDayKey,
     this.firstRecordKey,
     this.showNotes = false,
@@ -34,7 +33,6 @@ class JourneyBody extends StatefulWidget {
 
   /// Supplies the controller that this body initializes and owns.
   final JourneyListController Function()? createController;
-  final ScrollController? scrollController;
   final Key? selectedDayKey;
   final Key? firstRecordKey;
   final bool showNotes;
@@ -51,9 +49,7 @@ class JourneyBody extends StatefulWidget {
 
 class _JourneyBodyState extends State<JourneyBody> {
   late final JourneyListController _controller;
-  final ScrollController _defaultScrollController = ScrollController();
-  ScrollController get _journeyListScrollController =>
-      widget.scrollController ?? _defaultScrollController;
+  final ScrollController _scrollController = ScrollController();
   // Keep the selected calendar mode/month when its viewport changes shape.
   final _calendarKey = GlobalKey();
 
@@ -79,7 +75,7 @@ class _JourneyBodyState extends State<JourneyBody> {
     _controller
       ..removeListener(_onControllerChanged)
       ..dispose();
-    _defaultScrollController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -138,7 +134,7 @@ class _JourneyBodyState extends State<JourneyBody> {
         trackBorderColor: WidgetStatePropertyAll(context.appColors.lineColor),
       ),
       child: Scrollbar(
-        controller: _journeyListScrollController,
+        controller: _scrollController,
         thumbVisibility: true,
         trackVisibility: true,
         interactive: true,
@@ -146,7 +142,7 @@ class _JourneyBodyState extends State<JourneyBody> {
         radius: const Radius.circular(99),
         scrollbarOrientation: ScrollbarOrientation.right,
         child: CustomScrollView(
-          controller: _journeyListScrollController,
+          controller: _scrollController,
           slivers: [
             if (header != null) SliverToBoxAdapter(child: header),
             _buildJourneySliver(),

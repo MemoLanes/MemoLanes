@@ -28,7 +28,15 @@ class OnboardingOverlay extends StatefulWidget {
   State<OnboardingOverlay> createState() => _OnboardingOverlayState();
 }
 
-class _OnboardingOverlayState extends State<OnboardingOverlay> {
+class _OnboardingOverlayState extends State<OnboardingOverlay>
+    with SingleTickerProviderStateMixin {
+  late final _stepOpacity = AnimationController(
+    vsync: this,
+    value: 1,
+    reverseDuration: const Duration(milliseconds: 110),
+    duration: const Duration(milliseconds: 180),
+  );
+
   // Delay the card until the outgoing permission dialog has faded.
   late final _cardAnimation = CurvedAnimation(
     parent: ModalRoute.of(context)!.animation!,
@@ -39,124 +47,141 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
   OnboardingController get controller => widget.controller;
 
   @override
-  void initState() {
-    super.initState();
-    // The overlay itself needs one layout before converting global targets.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
   void dispose() {
+    _stepOpacity.dispose();
     _cardAnimation.dispose();
     super.dispose();
   }
 
+  Future<void> _changeStep(VoidCallback change) async {
+    if (_stepOpacity.status == AnimationStatus.reverse) return;
+    if (MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context)) {
+      change();
+      return;
+    }
+
+    final step = controller.step;
+    await _stepOpacity.reverse();
+    if (!mounted) return;
+    if (controller.step == step && ModalRoute.isCurrentOf(context) == true) {
+      change();
+    }
+    _stepOpacity.forward();
+  }
+
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    builder: (context, _) {
-      final layout = AppLayoutScope.of(context);
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final box = context.findRenderObject() as RenderBox?;
-          final globalTarget = controller.targetBounds;
-          Rect? target;
-          if (box != null && box.hasSize && globalTarget != null) {
-            // The screenshot camera can sit in the Duo rail outside the safe area.
-            final targetClip = controller.step == OnboardingStep.mapScreenshot
-                ? Offset.zero & box.size
-                : layout.safeBounds;
-            final local = Rect.fromPoints(
-              box.globalToLocal(globalTarget.topLeft),
-              box.globalToLocal(globalTarget.bottomRight),
-            ).intersect(targetClip);
-            if (!local.isEmpty) target = local.inflate(6);
-          }
+  Widget build(BuildContext context) {
+    final layout = AppLayoutScope.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final step = controller.step;
+        final bounds = controller.targetBounds;
+        Rect? target;
+        if (bounds != null) {
+          // The screenshot camera can sit in the Duo rail outside the safe area.
+          final targetClip = step == OnboardingStep.mapScreenshot
+              ? Offset.zero & constraints.biggest
+              : layout.safeBounds;
+          final local = bounds.intersect(targetClip);
+          if (!local.isEmpty) target = local.inflate(6);
+        }
 
-          final nav = layout.navigationBounds;
-          final vertical = layout.navigationAxis == Axis.vertical;
-          final navigation = nav.isEmpty
-              ? null
-              : Rect.fromLTWH(
-                  nav.left +
-                      (vertical ? 0 : nav.width / 5 * controller.step.tab),
-                  nav.top +
-                      (vertical ? nav.height / 5 * controller.step.tab : 0),
-                  vertical ? nav.width : nav.width / 5,
-                  vertical ? nav.height / 5 : nav.height,
-                );
-          // Introduce these whole pages through their navigation entries.
-          if (controller.step == OnboardingStep.achievements ||
-              controller.step == OnboardingStep.settings) {
-            target = navigation;
-          }
-          final placement = _SpotlightGeometry(
-            target: target,
-            navigation: navigation,
-            cardRegion: layout.regionFor(
-              target?.center ?? layout.controlRegion.center,
+        final nav = layout.navigationBounds;
+        final vertical = layout.navigationAxis == Axis.vertical;
+        final navigation = nav.isEmpty
+            ? null
+            : Rect.fromLTWH(
+                nav.left + (vertical ? 0 : nav.width / 5 * step.tab),
+                nav.top + (vertical ? nav.height / 5 * step.tab : 0),
+                vertical ? nav.width : nav.width / 5,
+                vertical ? nav.height / 5 : nav.height,
+              );
+        // Introduce these whole pages through their navigation entries.
+        if (step == OnboardingStep.achievements ||
+            step == OnboardingStep.settings) {
+          target = navigation;
+        }
+        final placement = _SpotlightGeometry(
+          target: target,
+          navigation: navigation,
+          cardRegion: layout.regionFor(
+            target?.center ?? layout.controlRegion.center,
+          ),
+          navigationBounds: nav,
+          skipRegion: layout.regionFor(layout.safeBounds.topLeft),
+        );
+
+        final content = CustomPaint(
+          painter: _SpotlightPainter(placement),
+          child: CustomMultiChildLayout(
+            delegate: _CoachLayout(
+              placement,
+              allowCompactPlacement: step.isJourneyStep,
             ),
-            navigationBounds: nav,
-            skipRegion: layout.regionFor(layout.safeBounds.topLeft),
-          );
-
-          final content = CustomPaint(
-            painter: _SpotlightPainter(placement),
-            child: CustomMultiChildLayout(
-              delegate: _CoachLayout(
-                placement,
-                allowCompactPlacement:
-                    controller.step == OnboardingStep.journeys,
-              ),
-              children: [
-                LayoutId(
-                  id: 'skip',
-                  child: AppButton(
-                    key: const ValueKey('onboarding-skip'),
-                    label: context.tr('onboarding.skip'),
-                    variant: AppButtonVariant.secondary,
-                    borderRadius: 24,
-                    fontSize: 13,
-                    labelMaxLines: 2,
-                    onPressed: controller.finish,
-                  ),
+            children: [
+              LayoutId(
+                id: 'skip',
+                child: AppButton(
+                  key: const ValueKey('onboarding-skip'),
+                  label: context.tr('onboarding.skip'),
+                  variant: AppButtonVariant.secondary,
+                  borderRadius: 24,
+                  fontSize: 13,
+                  labelMaxLines: 2,
+                  onPressed: controller.finish,
                 ),
-                LayoutId(
-                  id: 'card',
-                  child: AppDialogTransition(
-                    animation: _cardAnimation,
+              ),
+              LayoutId(
+                id: 'card',
+                child: AppDialogTransition(
+                  animation: _cardAnimation,
+                  child: FadeTransition(
+                    opacity: _stepOpacity,
                     child: _CoachCard(
-                      key: ValueKey(controller.index),
-                      controller: controller,
-                      targetReady: target != null,
+                      key: ValueKey(step),
+                      step: step,
+                      actions: _GuideActions(
+                        step: step,
+                        onPrevious: step == OnboardingStep.values.first
+                            ? null
+                            : () => _changeStep(controller.previous),
+                        onNext: step == OnboardingStep.values.last
+                            ? controller.finish
+                            : () => _changeStep(controller.next),
+                      ),
                     ),
                   ),
                 ),
-              ],
-            ),
-          );
-          return BlockSemantics(
-            child: PointerInterceptor(
-              child: Listener(behavior: HitTestBehavior.opaque, child: content),
-            ),
-          );
-        },
-      );
-    },
-  );
+              ),
+            ],
+          ),
+        );
+        return BlockSemantics(
+          child: PointerInterceptor(
+            child: Listener(behavior: HitTestBehavior.opaque, child: content),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _GuideActions extends StatelessWidget {
-  const _GuideActions({required this.controller});
+  const _GuideActions({
+    required this.step,
+    required this.onPrevious,
+    required this.onNext,
+  });
 
-  final OnboardingController controller;
+  final OnboardingStep step;
+  final VoidCallback? onPrevious;
+  final VoidCallback onNext;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    final last = controller.index == OnboardingStep.values.length - 1;
+    final last = step == OnboardingStep.values.last;
     // Keep the painted button compact while preserving the padded tap target.
     final buttonStyle = ButtonStyle(
       minimumSize: const WidgetStatePropertyAll(
@@ -181,8 +206,8 @@ class _GuideActions extends StatelessWidget {
           context.tr(
             'onboarding.progress',
             namedArgs: {
-              'page': context.tr('onboarding.tabs.${controller.step.tab}'),
-              'current': '${controller.index + 1}',
+              'page': context.tr('onboarding.tabs.${step.tab}'),
+              'current': '${step.index + 1}',
               'total': '${OnboardingStep.values.length}',
             },
           ),
@@ -195,7 +220,7 @@ class _GuideActions extends StatelessWidget {
           children: [
             TextButton(
               key: const ValueKey('onboarding-previous'),
-              onPressed: controller.index == 0 ? null : controller.previous,
+              onPressed: onPrevious,
               style: TextButton.styleFrom(
                 foregroundColor: colors.mutedInkColor,
                 disabledForegroundColor: colors.subtleInkColor,
@@ -205,7 +230,7 @@ class _GuideActions extends StatelessWidget {
             ),
             FilledButton(
               key: const ValueKey('onboarding-next'),
-              onPressed: controller.next,
+              onPressed: onNext,
               style: FilledButton.styleFrom(
                 backgroundColor: colors.selectedSurfaceColor,
                 foregroundColor: colors.deepGreen,
@@ -222,19 +247,15 @@ class _GuideActions extends StatelessWidget {
 }
 
 class _CoachCard extends StatelessWidget {
-  const _CoachCard({
-    super.key,
-    required this.controller,
-    required this.targetReady,
-  });
+  const _CoachCard({super.key, required this.step, required this.actions});
 
-  final OnboardingController controller;
-  final bool targetReady;
+  final OnboardingStep step;
+  final Widget actions;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    final prefix = 'onboarding.${controller.step.translationKey}';
+    final prefix = 'onboarding.${step.translationKey}';
     final copy = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -251,13 +272,13 @@ class _CoachCard extends StatelessWidget {
                 ),
               ),
               Text(
-                context.tr(targetReady ? '$prefix.body' : 'onboarding.waiting'),
+                context.tr('$prefix.body'),
                 style: AppTypography.body.copyWith(color: colors.inkColor),
               ),
             ],
           ),
         ),
-        if (controller.step == OnboardingStep.recording) ...[
+        if (step == OnboardingStep.recording) ...[
           const SizedBox(height: 14),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -315,7 +336,7 @@ class _CoachCard extends StatelessWidget {
                     Flexible(
                       child: SingleChildScrollView(primary: false, child: copy),
                     ),
-                  _GuideActions(controller: controller),
+                  actions,
                 ],
               );
               return scrollWholeCard
