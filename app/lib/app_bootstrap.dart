@@ -253,7 +253,7 @@ class AppBootstrap {
     }
 
     final update = updates.update;
-    if (update != null && update.warningDue(updates.channel)) {
+    if (update != null && updates.warningDue(update)) {
       await showUpdateDialog(context, update);
     }
   }

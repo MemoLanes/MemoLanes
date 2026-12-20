@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/src/rust/api/api.dart' show AppUpdate;
 
@@ -27,37 +28,90 @@ void main() {
     expect(notifier.update, isNull);
   });
 
-  test('warnings respect channel, build and the 72h limit', () async {
+  group('update reminders', () {
     final prefs = FakePreferences();
-    await prefs.install();
-    final legacy = _release();
-    legacy.markViewed('store');
-    expect(prefs.values, isEmpty);
-    final ordinary = _release('normal', 140, '1.2');
-    for (final update in [legacy, ordinary, _release('other', 140)]) {
-      expect(update.hasBanner, isFalse);
-      expect(update.warningDue('store'), isFalse);
-    }
-    final recording = _release('recording_reminder', 140);
-    expect(recording.beforeRecording, isTrue);
-    expect(recording.hasBanner, isTrue);
-    expect(recording.warningDue('store'), isFalse);
-
+    final store = UpdateNotifier(channel: 'store');
+    final beta = UpdateNotifier(channel: 'beta');
     final warning = _release('warning', 140, '1.3');
-    expect(warning.hasBanner, isTrue);
-    expect(warning.beforeRecording, isFalse);
-    expect(warning.warningDue('store'), isTrue);
-    ordinary.markViewed('store');
-    expect(warning.warningDue('store'), isFalse);
-    expect(warning.warningDue('beta'), isTrue);
-    expect(_release('warning', 141, '1.2').warningDue('store'), isTrue);
 
-    for (final hours in [71, 72]) {
-      prefs.values[warning.viewedKey('store')] = DateTime.now()
-          .subtract(Duration(hours: hours))
-          .millisecondsSinceEpoch;
-      expect(warning.warningDue('store'), hours == 72);
-    }
+    setUpAll(prefs.install);
+    setUp(() {
+      prefs.values.clear();
+      prefs.failedKey = null;
+    });
+    tearDownAll(() {
+      store.dispose();
+      beta.dispose();
+    });
+
+    test('only warnings with a build can prompt at startup', () {
+      final unversioned = _release('warning');
+      store.markViewed(unversioned);
+      expect(prefs.values, isEmpty);
+      expect(store.warningDue(unversioned), isFalse);
+      for (final update in [
+        _release(),
+        _release('normal', 140),
+        _release('other', 140),
+      ]) {
+        expect(update.hasBanner, isFalse);
+        expect(store.warningDue(update), isFalse);
+      }
+      final recording = _release('recording_reminder', 140);
+      expect(recording.beforeRecording, isTrue);
+      expect(recording.hasBanner, isTrue);
+      expect(store.warningDue(recording), isFalse);
+      expect(warning.hasBanner, isTrue);
+      expect(warning.beforeRecording, isFalse);
+      expect(store.warningDue(warning), isTrue);
+    });
+
+    test('different builds and channels reuse the same two keys', () {
+      store.markViewed(_release('normal', 140, '1.2'));
+      expect(store.warningDue(warning), isFalse);
+      expect(beta.warningDue(warning), isTrue);
+
+      final next = _release('warning', 141, '1.3');
+      expect(store.warningDue(next), isTrue);
+      store.markViewed(next);
+      expect(store.warningDue(next), isFalse);
+      expect(store.warningDue(warning), isTrue);
+
+      beta.markViewed(next);
+      expect(beta.warningDue(next), isFalse);
+      expect(store.warningDue(next), isTrue);
+      expect(prefs.values, {
+        MMKVKey.lastViewedVersion: 'beta:141',
+        MMKVKey.lastViewedAt: isA<int>(),
+      });
+    });
+
+    test('the same build is due again after 72 hours', () {
+      store.markViewed(warning);
+      for (final hours in [71, 72]) {
+        prefs.values[MMKVKey.lastViewedAt] = DateTime.now()
+            .subtract(Duration(hours: hours))
+            .millisecondsSinceEpoch;
+        expect(store.warningDue(warning), hours == 72);
+      }
+    });
+
+    test('a failed version write leaves the previous time unchanged', () {
+      prefs.values[MMKVKey.lastViewedAt] = 123;
+      prefs.failedKey = MMKVKey.lastViewedVersion;
+      store.markViewed(warning);
+      expect(prefs.values, {MMKVKey.lastViewedAt: 123});
+      expect(store.warningDue(warning), isTrue);
+    });
+
+    test('a missing timestamp allows a retry on the next view', () {
+      prefs.failedKey = MMKVKey.lastViewedAt;
+      store.markViewed(warning);
+      expect(store.warningDue(warning), isTrue);
+      prefs.failedKey = null;
+      store.markViewed(warning);
+      expect(store.warningDue(warning), isFalse);
+    });
   });
 
   test('manual and automatic checks share a pending request', () async {

@@ -244,7 +244,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
             child: BottomNavBar(
               selectedIndex: step.tab,
               onIndexChanged: (_) {},
-              hasUpdateNotification: () => false,
               axis: axis,
             ),
           ),

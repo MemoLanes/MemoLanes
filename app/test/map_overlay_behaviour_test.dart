@@ -196,6 +196,30 @@ void main() {
     expect(confirm, findsOneWidget);
   });
 
+  for (final (width, scale) in [(320.0, 1.0), (360.0, 1.0), (320.0, 2.0)]) {
+    testWidgets(
+      'banner clears the controls at ${width}x240 and ${scale}x text',
+      (tester) async {
+        final layout = await _pumpScene(
+          tester,
+          _Viewport(
+            'compact',
+            Size(width, 240),
+            DuoBarEdge.unknown,
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            textScale: scale,
+          ),
+          _OverlayMode.record,
+          cachedUpdate: Future.value(reminder),
+        );
+        final bounds = tester.getRect(find.byType(UpdateBanner));
+        expect(bounds.center.dx, width / 2);
+        expect(bounds.bottom, lessThanOrEqualTo(layout.mapControlsBounds.top));
+        expect(banner.hitTestable(), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('large landscape text keeps controls usable', (tester) async {
     const landscape = _Viewport(
       'landscape',
@@ -1096,7 +1120,6 @@ Future<AppLayout> _pumpScene(
                                     ? 0
                                     : 2,
                                 onIndexChanged: (_) {},
-                                hasUpdateNotification: () => false,
                               ),
                             ),
                         ],

@@ -21,7 +21,7 @@ Future<bool> showUpdateDialog(
     builder: (context) =>
         _UpdateDialog(update: update, beforeRecording: beforeRecording),
   );
-  update.markViewed(context.read<UpdateNotifier>().channel);
+  context.read<UpdateNotifier>().markViewed(update);
   return await result ?? false;
 }
 

@@ -313,6 +313,10 @@ void main() {
         final tools = duo.mapControlsBounds;
         contained(tools, duo.safeBounds);
         expect(tools.overlaps(duo.navigationBounds), isFalse);
+        final banner = duo.updateBannerBoundsFor(58);
+        contained(banner, duo.safeBounds);
+        expect(banner.overlaps(tools), isFalse);
+        expect(banner.overlaps(duo.navigationBounds), isFalse);
         if (edge == DuoBarEdge.right) {
           expect(tools.right, lessThan(duo.navigationBounds.left));
         } else {
@@ -334,6 +338,7 @@ void main() {
         ),
       );
       final tools = duo.mapControlsBounds;
+      expect(duo.updateBannerBoundsFor(46).overlaps(fold.frame), isFalse);
       expect(tools.overlaps(fold.frame), isFalse);
       expect(tools.overlaps(duo.navigationBounds), isFalse);
       contained(tools, duo.safeBounds);
