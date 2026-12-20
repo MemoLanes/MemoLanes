@@ -4,7 +4,8 @@ import type { TileRange } from "./layers/tile-range";
 export interface TileBufferDemand {
   mapMoving: boolean;
   zoomingOut: boolean;
-  activeRequestMatchesResolution: boolean;
+  activeRequestHasSufficientResolution: boolean;
+  activeRequestImprovesResolution: boolean;
   activeRequestCoversDesiredRange: boolean;
   activeRequestOverlapsDesiredRange: boolean;
 }
@@ -53,7 +54,10 @@ export function advanceTileBufferDemand(
     ? {
         ...state.active,
         commitThroughRequestId:
-          options.activeRequest === "preserve" ? desiredRequestId : null,
+          options.activeRequest === "preserve" &&
+          state.active.commitThroughRequestId !== null
+            ? desiredRequestId
+            : null,
       }
     : null;
 
@@ -132,9 +136,13 @@ export function shouldPreserveActiveTileBufferRequest(
   demand: TileBufferDemand,
 ): boolean {
   const active = state.active;
-  if (!active || !demand.mapMoving) return false;
-  if (!demand.activeRequestMatchesResolution) {
+  if (!active || active.commitThroughRequestId === null || !demand.mapMoving)
     return false;
+  if (!demand.activeRequestHasSufficientResolution) {
+    return (
+      demand.activeRequestImprovesResolution &&
+      demand.activeRequestCoversDesiredRange
+    );
   }
 
   return (
@@ -163,7 +171,7 @@ export function canCommitActiveTileBufferRequest(
 
   if (active.requestId === state.desiredRequestId) {
     return (
-      demand.activeRequestMatchesResolution &&
+      demand.activeRequestHasSufficientResolution &&
       demand.activeRequestCoversDesiredRange
     );
   }

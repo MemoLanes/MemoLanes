@@ -1,7 +1,7 @@
 use std::fs;
 
 use chrono::Utc;
-use memolanes_core::{
+use memolanes_app::{
     api::api,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     main_db::MainDb,

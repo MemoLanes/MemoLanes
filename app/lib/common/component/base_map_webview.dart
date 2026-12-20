@@ -98,7 +98,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   InAppWebViewController? _webViewController;
   late GpsManager _gpsManager;
   bool _readyForDisplay = false;
-  bool _webGlRecoveryReloadInProgress = false;
+  Timer? _startupTimer;
+  bool _offerRetry = false;
+  bool _reloadInProgress = false;
   bool _pendingMapDataSync = false;
   bool _mapSyncScheduled = false;
   AppLayout? _mapLayout;
@@ -361,24 +363,14 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
-  /// Request the WebView to refresh map data from the backend
-  Future<void> _refreshMapData() async {
+  /// A version check can recover a failed first frame.
+  Future<void> checkMapData() async {
     if (!mounted) return;
-    log.info('[base_map_webview] Refreshing map data');
-    await _webViewController?.evaluateJavascript(
-      source: '''
-      if (typeof refreshMapData === 'function') {
-        console.log('Refreshing map data');
-        refreshMapData();
-      } else {
-        console.warn('refreshMapData function not available yet');
-      }
-    ''',
-    );
-  }
-
-  Future<void> manualRefresh() async {
-    await _refreshMapData();
+    try {
+      await runJavaScript('window.checkMapData?.();');
+    } catch (error, stackTrace) {
+      log.error('[base_map_webview] Version check failed: $error', stackTrace);
+    }
   }
 
   @override
@@ -391,6 +383,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
 
   @override
   void dispose() {
+    _startupTimer?.cancel();
     _gpsManager.removeListener(_updateLocationMarker);
     _webViewController = null;
     super.dispose();
@@ -500,11 +493,13 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
               !_readyForDisplay &&
               (message?.data == '$_mapDocument' || message?.data == ''),
           onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            final recoveredAfterReload = _webGlRecoveryReloadInProgress;
-            _webGlRecoveryReloadInProgress = false;
+            _startupTimer?.cancel();
+            final recoveredAfterReload = _reloadInProgress;
+            _reloadInProgress = false;
             _updateLocationMarker();
             _setStateIfMounted(() {
               _readyForDisplay = true;
+              _offerRetry = false;
             });
             unawaited(_syncMapTapListener());
             if (_pendingMapDataSync) unawaited(_syncMapDataAndCamera());
@@ -512,9 +507,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
               unawaited(_syncAchievementRegion());
             }
             if (recoveredAfterReload) {
-              log.info(
-                '[base_map_webview] WebGL context recovered after WebView reload',
-              );
+              log.info('[base_map_webview] Map ready after WebView reload');
             }
           },
         ),
@@ -588,15 +581,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if (controller == null) return;
 
     final mapView = _currentRoughMapView;
-    final lngParam = mapView?.lng.toString() ?? 'null';
-    final latParam = mapView?.lat.toString() ?? 'null';
-    final zoomParam = mapView?.zoom.toString() ?? 'null';
     final bounds = widget.flyToBounds ?? widget.initialMapBounds;
     final boundsPadding = _boundsPadding;
-
-    debugPrint('Injecting lng: $lngParam');
-    debugPrint('Injecting lat: $latParam');
-    debugPrint('Injecting zoom: $zoomParam');
 
     final style = MapStyleStore.instance.selected;
     final mapStyle = style.mapLibreStyle;
@@ -609,7 +595,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     final params = <String, Object?>{
       'achievement_map_document': _mapDocument,
       'cgi_endpoint': MapWebViewResources.apiEndpoint,
-      'render': 'canvas',
       'map_style': mapStyle,
       'custom_basemap': style.isCustom,
       'attribution_label': context.tr(
@@ -631,6 +616,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       'fit_padding_left': boundsPadding.left,
       'editor': widget.isEditor,
       'zoom_in_on_tap_drag_up': Platform.isIOS,
+      // Flutter pushes edits to the home map and the editor.
+      'disable_auto_refresh': true,
     };
     await controller.evaluateJavascript(
       source:
@@ -732,8 +719,17 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
+  // Offer a retry without interrupting a slow first frame.
+  void _watchStartup() {
+    _startupTimer?.cancel();
+    if (_offerRetry) _setStateIfMounted(() => _offerRetry = false);
+    _startupTimer = Timer(const Duration(seconds: 15), () {
+      if (!_readyForDisplay) _setStateIfMounted(() => _offerRetry = true);
+    });
+  }
+
   Future<void> _reloadAfterWebGlContextLoss() async {
-    if (!mounted || _webGlRecoveryReloadInProgress) return;
+    if (!mounted || _reloadInProgress) return;
 
     final now = DateTime.now();
     _webGlRecoveryReloads.removeWhere(
@@ -749,29 +745,28 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       return;
     }
 
-    final controller = _webViewController;
-    if (controller == null) {
-      log.error(
-        '[base_map_webview] Cannot recover WebGL context: WebView unavailable',
-      );
-      return;
-    }
-
     _webGlRecoveryReloads.add(now);
-    _webGlRecoveryReloadInProgress = true;
-    _setStateIfMounted(() {
-      _readyForDisplay = false;
-    });
     log.warning(
       '[base_map_webview] Reloading WebView after WebGL context loss '
       '(attempt ${_webGlRecoveryReloads.length}/$_maxWebGlRecoveryReloads)',
     );
 
+    await _reloadMap();
+  }
+
+  Future<void> _reloadMap() async {
+    final controller = _webViewController;
+    if (!mounted || controller == null) return;
+    _reloadInProgress = true;
+    setState(() => _readyForDisplay = false);
+    _watchStartup();
     try {
       await controller.reload();
-    } catch (e) {
-      _webGlRecoveryReloadInProgress = false;
-      log.error('[base_map_webview] WebGL recovery reload failed: $e');
+    } catch (error, stackTrace) {
+      _startupTimer?.cancel();
+      _reloadInProgress = false;
+      _setStateIfMounted(() => _offerRetry = true);
+      log.error('[base_map_webview] Reload failed: $error', stackTrace);
     }
   }
 
@@ -858,7 +853,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
             return NavigationActionPolicy.CANCEL;
           },
           onLoadStart: (controller, url) {
-            if (mounted) widget.onMapAttributionChanged?.call(false);
+            if (!mounted) return;
+            widget.onMapAttributionChanged?.call(false);
+            if (!_readyForDisplay) _watchStartup();
           },
           onLoadStop: (controller, url) {
             if (!mounted) return;
@@ -876,16 +873,12 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
               );
             }
           },
-          onWebContentProcessDidTerminate: (controller) async {
+          onWebContentProcessDidTerminate: (_) async {
             if (!mounted) return;
-            _webGlRecoveryReloadInProgress = true;
-            _setStateIfMounted(() {
-              _readyForDisplay = false;
-            });
             log.warning(
               '[base_map_webview] Web content process terminated; reloading WebView',
             );
-            await controller.reload();
+            await _reloadMap();
           },
         ),
         IgnorePointer(
@@ -900,6 +893,15 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
             ),
           ),
         ),
+        if (!_readyForDisplay && _offerRetry)
+          Center(
+            child: IconButton.filled(
+              tooltip: MaterialLocalizations.of(context)
+                  .refreshIndicatorSemanticLabel,
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _reloadMap,
+            ),
+          ),
         // This is to prevent actions to iOS home indicator affects the
         // underlying webview. (e.g. back to home gesture moves the map)
         Positioned(

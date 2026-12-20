@@ -30,8 +30,13 @@ frb-generate:
     @echo "✅ FRB code generation completed"
 
 [group: 'utils']
+[working-directory: '../core']
+core-fmt:
+    @cargo fmt --all
+
+[group: 'utils']
 [working-directory: 'rust']
-rust-fmt:
+rust-fmt: core-fmt
     @echo "🛠️  Formatting code"
     @cargo fmt --all
     @echo "✅ Code formatting completed"
@@ -45,7 +50,7 @@ journey-kernel-fmt:
     @echo "✅ Code formatting completed"
 
 [group: 'utils']
-[working-directory: 'rust/bitmap_geometry']
+[working-directory: '../core/bitmap_geometry']
 bitmap-geometry-fmt:
     @echo "🛠️  Formatting bitmap_geometry code"
     @cargo fmt --all
@@ -85,8 +90,14 @@ flutter-test:
     @echo "✅ Flutter tests completed"
 
 [group: 'utils']
+[working-directory: '../core']
+core-check:
+    @cargo fmt --all -- --check
+    @cargo clippy --locked --all-targets -- -D warnings
+
+[group: 'utils']
 [working-directory: 'rust']
-rust-check:
+rust-check: core-check
     @echo "🔍 Checking Rust code"
     @cargo check
     @cargo fmt --all -- --check
@@ -105,7 +116,7 @@ journey-kernel-check:
     @echo "✅ Journey Kernel code check completed"
 
 [group: 'utils']
-[working-directory: 'rust/bitmap_geometry']
+[working-directory: '../core/bitmap_geometry']
 bitmap-geometry-check:
     @echo "🔍 Checking bitmap_geometry code"
     @cargo check --all-targets
@@ -132,8 +143,13 @@ geo-rasterizer-check:
     @echo "✅ geo_rasterizer code check completed"
 
 [group: 'utils']
+[working-directory: '../core']
+core-test:
+    @cargo test --locked
+
+[group: 'utils']
 [working-directory: 'rust']
-rust-test:
+rust-test: core-test
     @echo "🧪 Running Rust tests"
     @TZ=Asia/Hong_Kong cargo test -- --nocapture
     @echo "✅ Rust tests completed"
@@ -148,7 +164,7 @@ journey-kernel-test:
     @echo "✅ Journey Kernel tests completed"
 
 [group: 'utils']
-[working-directory: 'rust/bitmap_geometry']
+[working-directory: '../core/bitmap_geometry']
 bitmap-geometry-test:
     @echo "🧪 Running bitmap_geometry tests"
     @cargo test -- --nocapture
@@ -226,9 +242,11 @@ test-geo: rasterize-geo
 [group: 'dev']
 test-app: rasterize-geo
     @echo "🧪 Running app tests"
-    just flutter-test
-    just journey-kernel-test
     just rust-test
+    # Keep the test feature set and expose the host library at target/debug.
+    cd rust && cargo build --lib --tests --target-dir target
+    CARGO_MEMOLANES_TEST_LIB_DIR=rust/target/debug just flutter-test
+    just journey-kernel-test
     @echo "✅ App tests completed"
 
 [group: 'dev']

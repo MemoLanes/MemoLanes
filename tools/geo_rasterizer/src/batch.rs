@@ -9,7 +9,7 @@ use crate::{
     admin2::Admin2Feature,
     area::populate_total_areas_planes,
     atomic_write::publish_atomically,
-    cache::compute_provenance_hash,
+    cache::{compute_provenance_hash, ValidationStamp},
     display::{build_display_records, validate_loaded_geometry, DisplaySource},
     download::{ensure_admin1, ensure_geojson},
     entities::{
@@ -31,21 +31,21 @@ use geo_data_format::{
 use geo_types::MultiPolygon;
 
 /// Execution mode for a batch with explicit input and output paths.
+#[derive(Clone, Copy)]
 pub enum RasterizeMode {
     DownloadSources,
-    Build { ensure_source: bool },
+    Build {
+        ensure_source: bool,
+        force_validate: bool,
+    },
 }
 
 pub fn rasterize_batch(
     inputs: impl IntoIterator<Item = (Worldview, RasterizePaths)>,
     mode: RasterizeMode,
 ) -> Result<()> {
-    let (ensure_source, download_only) = match mode {
-        RasterizeMode::DownloadSources => (true, true),
-        RasterizeMode::Build { ensure_source } => (ensure_source, false),
-    };
     for (worldview, paths) in inputs {
-        if let Some(plan) = plan_raster(worldview, paths, ensure_source, download_only)? {
+        if let Some(plan) = plan_raster(worldview, paths, mode)? {
             rasterize_one(&plan)?;
         }
     }
@@ -70,21 +70,26 @@ struct RasterPlan {
 fn plan_raster(
     worldview: Worldview,
     paths: RasterizePaths,
-    ensure_source: bool,
-    download_only: bool,
+    mode: RasterizeMode,
 ) -> Result<Option<RasterPlan>> {
     let started = Instant::now();
     let worldview_id = worldview.spec().id;
     eprintln!("[geo_rasterizer] checking sources and raster for {worldview_id}");
 
-    if ensure_source {
+    if !matches!(
+        mode,
+        RasterizeMode::Build {
+            ensure_source: false,
+            ..
+        }
+    ) {
         ensure_geojson(&paths.countries, worldview)?;
         ensure_admin1(&paths.admin1)?;
     }
-    if download_only {
+    let RasterizeMode::Build { force_validate, .. } = mode else {
         eprintln!("[geo_rasterizer] --download-only: source ensured, skipping rasterize");
         return Ok(None);
-    }
+    };
 
     // The asset embeds its own worldview id (self-describing); it also feeds the
     // provenance hash so a worldview retag alone still triggers a rebuild.
@@ -100,10 +105,20 @@ fn plan_raster(
     if read_header(&paths.output)?
         .is_some_and(|header| header.provenance_hash == provenance_hash && header.display.len != 0)
     {
-        match open_display_asset(&paths.output, worldview, provenance_hash)
+        let output = &paths.output;
+        let stamp = ValidationStamp::new(output, std::fs::File::open(output)?)?;
+        if !force_validate && stamp.matches() {
+            eprintln!(
+                "[geo_rasterizer] {worldview_id} validation cache hit in {:.1?}",
+                started.elapsed()
+            );
+            return Ok(None);
+        }
+        match open_display_asset(output, worldview, provenance_hash)
             .and_then(|asset| validate_cached_display(&asset))
         {
             Ok(()) => {
+                stamp.save();
                 eprintln!(
                     "[geo_rasterizer] {worldview_id} geo asset up to date in {:.1?}",
                     started.elapsed()
@@ -323,6 +338,7 @@ fn rasterize_one(plan: &RasterPlan) -> Result<()> {
         &display,
     )
     .with_context(|| format!("[display:{worldview_id}] publishing geo asset"))?;
+    ValidationStamp::new(output, bytes.as_slice())?.save();
 
     eprintln!(
         "[geo_rasterizer] wrote {} ({} bytes) in {:.1?}",

@@ -9,7 +9,7 @@ pub mod test_utils;
 
 use image::{Rgb, RgbImage};
 use journey_kernel::tile_range::decode_tile_range_response;
-use memolanes_core::{
+use memolanes_app::{
     export_data, flight_track_processor,
     gps::{Point, RawGPSPoint},
     journey_bitmap::JourneyBitmap,

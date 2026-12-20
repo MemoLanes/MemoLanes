@@ -1,4 +1,13 @@
-import { TileBuffer } from "../pkg/journey_kernel.js";
+import init, { TileBuffer } from "../pkg/journey_kernel.js";
+
+// Share initialization when multiple main-thread decodes start concurrently.
+let mainThreadWasm: Promise<unknown> | undefined;
+export function ensureMainThreadWasm(): Promise<unknown> {
+  return (mainThreadWasm ??= init().catch((error) => {
+    mainThreadWasm = undefined;
+    throw error;
+  }));
+}
 
 /** One decoded response. Renderer-specific backends may extend this handle. */
 export interface TileBufferSource {
@@ -18,6 +27,7 @@ export interface TileBufferBackend {
 
 export class MainThreadTileBufferBackend implements TileBufferBackend {
   async decode(id: number, bytes: ArrayBuffer): Promise<TileBufferSource> {
+    await ensureMainThreadWasm();
     const buffer = TileBuffer.new_from_tile_range_response(
       new Uint8Array(bytes),
     );

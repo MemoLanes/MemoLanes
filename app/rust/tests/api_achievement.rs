@@ -20,7 +20,7 @@ use geo_data_format::{
     read_header, write_geo_data_planes_with_display, DisplayBounds, DisplayPolygons, DisplayRecord,
     Worldview as GeoWorldview,
 };
-use memolanes_core::{
+use memolanes_app::{
     api::achievement::{
         activate_geo_data, get_explored_area, get_explored_area_by_layer, region_detail,
         region_level_view, region_levels, AchievementLayer, GeoEntityId, RegionKind, Worldview,
@@ -155,10 +155,10 @@ fn corrupt_display_frame_does_not_disable_geo_achievements() {
     let detail = || {
         storage
             .with_achievement_read(|store| {
-                let ids = memolanes_core::achievement::region::detail_scope(store.geo()?, id);
+                let ids = memolanes_app::achievement::region::detail_scope(store.geo()?, id);
                 let areas = store.region_areas(AchievementLayer::Default, &ids)?;
                 let detail =
-                    memolanes_core::achievement::region::detail_view(store.geo()?, id, &areas)?
+                    memolanes_app::achievement::region::detail_view(store.geo()?, id, &areas)?
                         .expect("fixture must include Indonesia");
                 Ok((
                     detail.node.total_area_m2,
@@ -373,7 +373,7 @@ async fn api_achievement_explored_area_and_region_contract() {
     bytes[display + frames as usize] ^= 1;
     fs::write(&installed, bytes).unwrap();
     let id = GeoEntityId(1);
-    assert!(memolanes_core::api::achievement::region_geometry(id).is_err());
+    assert!(memolanes_app::api::achievement::region_geometry(id).is_err());
     let missing_asset = || -> DartFnFuture<anyhow::Result<Vec<u8>>> {
         Box::pin(std::future::ready(Err(anyhow::anyhow!("missing bundle"))))
     };
@@ -387,7 +387,7 @@ async fn api_achievement_explored_area_and_region_contract() {
     activate_geo_data(Worldview::Iso, &load_asset)
         .await
         .unwrap();
-    assert!(memolanes_core::api::achievement::region_geometry(id)
+    assert!(memolanes_app::api::achievement::region_geometry(id)
         .unwrap()
         .is_some());
 }

@@ -23,13 +23,13 @@
 
 pub mod test_utils;
 
-use memolanes_core::main_db::NewJourney;
+use memolanes_app::main_db::NewJourney;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 
 use chrono::NaiveDate;
 use geo_data_format::{GeoEntityId, GeoEntityKind, Worldview};
-use memolanes_core::{
+use memolanes_app::{
     achievement::layer::AchievementLayer,
     achievement::region::{self, region_levels, RegionKind},
     geo::{GeoIndex, GeoLookup},
@@ -159,7 +159,8 @@ fn patch_journey(tile: TileKey, block: BlockKey) -> JourneyBitmap {
             b.set_point(x, y, true);
         }
     }
-    bm.edit().get_tile_mut_or_insert_empty(&tile).set(&block, b);
+    bm.edit()
+        .modify_tile_or_insert_empty(&tile, |tile| tile.set(&block, b));
     bm
 }
 

@@ -1,7 +1,7 @@
 use chrono::{Datelike, NaiveDate};
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     cache_db::LayerKind, import_data, journey_bitmap::JourneyBitmap, journey_data::JourneyData,
     journey_header::JourneyKind, storage::Storage,
 };

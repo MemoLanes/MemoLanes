@@ -1,8 +1,8 @@
 pub mod test_utils;
 use crate::test_utils::{draw_line1, draw_line2};
 use chrono::NaiveDate;
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     achievement::layer::AchievementLayer,
     achievement::on_demand::explored_areas_from_snapshot,
     journey_bitmap::area::{

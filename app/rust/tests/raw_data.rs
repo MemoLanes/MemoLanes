@@ -1,4 +1,4 @@
-use memolanes_core::{
+use memolanes_app::{
     export_data,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     raw_data::{JourneyRawData, JourneyRawDataHeader, SerializedJourneyRawData},

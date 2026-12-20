@@ -8,7 +8,7 @@ use tempdir::TempDir;
 
 pub mod test_utils;
 
-use memolanes_core::{
+use memolanes_app::{
     achievement::attribution,
     geo::GeoIndex,
     journey_bitmap::{Block, BlockKey, JourneyBitmap, TileKey},
@@ -66,7 +66,8 @@ fn one_block(tile: TileKey, block: BlockKey, bits: u32) -> JourneyBitmap {
     for i in 0..bits {
         b.set_point((i % 64) as u8, (i / 64) as u8, true);
     }
-    bm.edit().get_tile_mut_or_insert_empty(&tile).set(&block, b);
+    bm.edit()
+        .modify_tile_or_insert_empty(&tile, |tile| tile.set(&block, b));
     bm
 }
 

@@ -127,6 +127,11 @@ export function tileRangeIntersect(
   // next to the coverage first: `alignedX` is its leftmost placement that does
   // not start before the coverage.
   const worldWidth = Math.pow(2, zoom);
+  // The source normalizes each X independently. A full world also covers
+  // requests straddling its storage seam. Keep the caller's unwrapped X.
+  if (covered.width >= worldWidth) {
+    return [needed.x, y, needed.width, yEnd - y, zoom];
+  }
   const alignedX =
     needed.x + Math.ceil((covered.x - needed.x) / worldWidth) * worldWidth;
   let x = 0;

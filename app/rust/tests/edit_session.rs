@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use memolanes_core::{
+use memolanes_app::{
     api::{api, edit_session::EditSession},
     journey_data::JourneyData,
     journey_header::JourneyKind,

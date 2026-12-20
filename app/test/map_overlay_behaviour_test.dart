@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:wolt_modal_sheet/wolt_modal_sheet.dart';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -30,6 +32,7 @@ import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
@@ -357,6 +360,174 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
+
+  group('layer popup', () {
+    final button = find.byType(LayerButton);
+    final popup = find.byType(LayerPopupContent);
+    final options = find.descendant(of: popup, matching: find.byType(InkWell));
+    const debounce = Duration(milliseconds: 450);
+
+    api.LayerFilter selection(WidgetTester tester) =>
+        tester.widget<LayerPopupContent>(popup).filter;
+
+    Future<void> openPopup(
+      WidgetTester tester, {
+      ValueNotifier<bool>? visible,
+    }) async {
+      fixtureApi.layerChanges.clear();
+      fixtureApi.savedLayers = null;
+      fixtureApi.nextLayerChange = null;
+      await _pumpScene(
+        tester,
+        _viewports.first,
+        _OverlayMode.record,
+        overlayBuilder: visible == null
+            ? null
+            : (_) => ValueListenableBuilder<bool>(
+                valueListenable: visible,
+                builder: (_, show, _) => show
+                    ? const Center(child: LayerButton())
+                    : const SizedBox.shrink(),
+              ),
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('reopening combines both taps into one delayed change', (
+      tester,
+    ) async {
+      await openPopup(tester);
+      await tester.tap(options.last);
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(popup, findsNothing);
+
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fixtureApi.layerChanges, isEmpty);
+      expect(selection(tester).flightKind, isFalse);
+      await tester.tap(options.first);
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 449));
+      expect(fixtureApi.layerChanges, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      final saved = fixtureApi.layerChanges.single;
+      expect(saved.currentJourney, isFalse);
+      expect(saved.defaultKind, isTrue);
+      expect(saved.flightKind, isFalse);
+    });
+
+    testWidgets('leaving the map flushes a pending change once', (
+      tester,
+    ) async {
+      final visible = ValueNotifier(true);
+      addTearDown(visible.dispose);
+      await openPopup(tester, visible: visible);
+      await tester.tap(options.last);
+      visible.value = false;
+      await tester.pump();
+      expect(button, findsNothing);
+      expect(fixtureApi.layerChanges.single.flightKind, isFalse);
+      await tester.pump(debounce);
+      expect(fixtureApi.layerChanges, hasLength(1));
+    });
+
+    testWidgets('a slow layer change skips superseded selections', (
+      tester,
+    ) async {
+      await openPopup(tester);
+      final first = fixtureApi.nextLayerChange = Completer<void>();
+      for (final option in [options.last, options.first, options.at(1)]) {
+        await tester.tap(option);
+        await tester.pump(debounce);
+      }
+      expect(fixtureApi.layerChanges, hasLength(1));
+      first.complete();
+      await tester.pump();
+      expect(fixtureApi.layerChanges, hasLength(2));
+      final saved = fixtureApi.savedLayers!;
+      expect(saved.currentJourney, isFalse);
+      expect(saved.defaultKind, isFalse);
+      expect(saved.flightKind, isFalse);
+    });
+
+    testWidgets('recreated controls share the selection and pending writes', (
+      tester,
+    ) async {
+      await openPopup(tester);
+      final first = fixtureApi.nextLayerChange = Completer<void>();
+      await tester.tap(options.last);
+      await tester.pump(debounce);
+      await tester.tap(options.first);
+
+      await _pumpScene(tester, _viewports.first, _OverlayMode.journeys);
+      expect(button, findsNothing);
+      expect(fixtureApi.layerChanges, hasLength(1));
+      final second = fixtureApi.nextLayerChange = Completer<void>();
+      first.complete();
+      await tester.pump();
+      expect(fixtureApi.layerChanges, hasLength(2));
+
+      await _pumpScene(tester, _viewports.first, _OverlayMode.record);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(selection(tester).currentJourney, isFalse);
+      expect(selection(tester).flightKind, isFalse);
+
+      await tester.tap(options.at(1));
+      await tester.pump(debounce);
+      expect(fixtureApi.layerChanges, hasLength(2));
+      second.complete();
+      await tester.pump();
+      expect(fixtureApi.layerChanges, hasLength(3));
+      final saved = fixtureApi.savedLayers!;
+      expect(saved.currentJourney, isFalse);
+      expect(saved.defaultKind, isFalse);
+      expect(saved.flightKind, isFalse);
+    });
+
+    testWidgets('a failed change restores the last saved selection', (
+      tester,
+    ) async {
+      await openPopup(tester);
+      await tester.tap(options.first);
+      await tester.pump(debounce);
+
+      final save = fixtureApi.nextLayerChange = Completer<void>();
+      await tester.tap(options.last);
+      await tester.pump(debounce);
+      expect(selection(tester).flightKind, isFalse);
+      save.completeError(StateError('load failed'));
+      await tester.pump();
+      expect(selection(tester).currentJourney, isFalse);
+      expect(selection(tester).flightKind, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed change leaves a newer selection intact', (
+      tester,
+    ) async {
+      await openPopup(tester);
+      final save = fixtureApi.nextLayerChange = Completer<void>();
+      await tester.tap(options.last);
+      await tester.pump(debounce);
+      await tester.tap(options.first);
+      save.completeError(StateError('load failed'));
+      await tester.pump();
+      expect(selection(tester).currentJourney, isFalse);
+      expect(selection(tester).flightKind, isFalse);
+      await tester.pump(debounce);
+      expect(fixtureApi.layerChanges, hasLength(2));
+      expect(fixtureApi.layerChanges.first.currentJourney, isTrue);
+      expect(fixtureApi.layerChanges.last.currentJourney, isFalse);
+      expect(fixtureApi.layerChanges.last.flightKind, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   testWidgets('open layer popup clears navigation and follows native folds', (
     tester,
@@ -720,8 +891,13 @@ Future<AppLayout> _pumpScene(
                   navigationVisible: navigationVisible,
                   builder: (context, layout) {
                     lastLayout = layout;
-                    return ChangeNotifierProvider<GpsManager>(
-                      create: (_) => _NoLocation(),
+                    return MultiProvider(
+                      providers: [
+                        ChangeNotifierProvider<GpsManager>(
+                          create: (_) => _NoLocation(),
+                        ),
+                        ChangeNotifierProvider(create: (_) => MainMapLayers()),
+                      ],
                       child: Stack(
                         children: [
                           const Positioned.fill(
@@ -790,11 +966,26 @@ class _NoLocation extends ChangeNotifier implements GpsManager {
 class _FixtureApi extends Fake implements RustLibApi {
   final fixtureDate = DateTime.now();
   int journeyCount = 1;
+  final layerChanges = <api.LayerFilter>[];
+  api.LayerFilter? savedLayers;
+  Completer<void>? nextLayerChange;
+
+  @override
+  Future<void> crateApiApiSetMainMapLayerFilter({
+    required api.LayerFilter newLayerFilter,
+  }) async {
+    layerChanges.add(newLayerFilter);
+    final change = nextLayerChange;
+    nextLayerChange = null;
+    if (change != null) await change.future;
+    savedLayers = newLayerFilter;
+  }
+
   @override
   api.LayerFilter crateApiApiGetCurrentMainMapLayerFilter() => api.LayerFilter(
-    currentJourney: true,
-    defaultKind: true,
-    flightKind: true,
+    currentJourney: savedLayers?.currentJourney ?? true,
+    defaultKind: savedLayers?.defaultKind ?? true,
+    flightKind: savedLayers?.flightKind ?? true,
   );
   @override
   Future<DateTime?> crateApiApiEarliestJourneyDate() async =>

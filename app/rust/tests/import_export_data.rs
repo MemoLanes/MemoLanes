@@ -4,26 +4,26 @@ extern crate assert_float_eq;
 pub mod test_utils;
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
-use memolanes_core::api::api::{
+use memolanes_app::api::api::{
     delete_journey_raw_data, export_all_journeys_as_fwss, export_all_journeys_as_gpx,
     export_all_journeys_as_kml, export_all_journeys_raw_data, export_journey,
     export_journey_raw_data, generate_full_archive, get_journey_detail, has_journeys_raw_data,
     init, rebuild_cache, ExportResult, ExportType, MapRendererProxy,
 };
-use memolanes_core::api::import as import_api;
-use memolanes_core::archive::MldxReader;
-use memolanes_core::export_data::RawDataExportType;
-use memolanes_core::gps::{ExtendedRawGPSPoint, Point, RawGPSPoint};
-use memolanes_core::gpx_file_utils::{normalize_generic_time, normalize_step_of_my_world_time};
-use memolanes_core::import_data::ImportPreprocessor;
-use memolanes_core::journey_bitmap::JourneyBitmap;
-use memolanes_core::journey_data::JourneyData;
-use memolanes_core::journey_header::JourneyInfo;
-use memolanes_core::journey_header::JourneyKind;
-use memolanes_core::journey_vector::{JourneyVector, TrackPoint, TrackSegment};
-use memolanes_core::main_db::{MainDb, NewJourney};
-use memolanes_core::raw_data::{JourneyRawData, SerializedJourneyRawData};
-use memolanes_core::{export_data, import_data};
+use memolanes_app::api::import as import_api;
+use memolanes_app::archive::MldxReader;
+use memolanes_app::export_data::RawDataExportType;
+use memolanes_app::gps::{ExtendedRawGPSPoint, Point, RawGPSPoint};
+use memolanes_app::gpx_file_utils::{normalize_generic_time, normalize_step_of_my_world_time};
+use memolanes_app::import_data::ImportPreprocessor;
+use memolanes_app::journey_bitmap::JourneyBitmap;
+use memolanes_app::journey_data::JourneyData;
+use memolanes_app::journey_header::JourneyInfo;
+use memolanes_app::journey_header::JourneyKind;
+use memolanes_app::journey_vector::{JourneyVector, TrackPoint, TrackSegment};
+use memolanes_app::main_db::{MainDb, NewJourney};
+use memolanes_app::raw_data::{JourneyRawData, SerializedJourneyRawData};
+use memolanes_app::{export_data, import_data};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::Path;
@@ -303,7 +303,7 @@ fn gpx_accepts_positive_dateline_from_any_source() {
 
         // Waypoints share the same preparation even though the trajectory
         // importer only consumes tracks and routes.
-        let (prepared, _) = memolanes_core::gpx_file_utils::analyze_and_prepare_gpx(&xml).unwrap();
+        let (prepared, _) = memolanes_app::gpx_file_utils::analyze_and_prepare_gpx(&xml).unwrap();
         let gpx = gpx::read(prepared.as_bytes()).unwrap();
         assert_eq!(gpx.waypoints.len(), 1);
         assert_eq!(gpx.waypoints[0].name.as_deref(), Some("East & West"));

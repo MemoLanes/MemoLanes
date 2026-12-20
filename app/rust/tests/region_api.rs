@@ -1,4 +1,4 @@
-use memolanes_core::main_db::NewJourney;
+use memolanes_app::main_db::NewJourney;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -7,7 +7,7 @@ use geo_data_format::{
     tile_index, write_geo_data, GeoEntity, GeoEntityId, GeoEntityKind, TileMembership, Worldview,
     CELLS_PER_TILE, NO_ENTITY, TILE_COUNT,
 };
-use memolanes_core::{
+use memolanes_app::{
     achievement::layer::AchievementLayer,
     achievement::region::{self, region_levels, RegionKind},
     journey_bitmap::{Block, BlockKey, JourneyBitmap, TileKey},
@@ -56,7 +56,8 @@ fn one_block(tile: TileKey, block: BlockKey) -> JourneyBitmap {
     for x in 0..20u8 {
         b.set_point(x, 0, true);
     }
-    bm.edit().get_tile_mut_or_insert_empty(&tile).set(&block, b);
+    bm.edit()
+        .modify_tile_or_insert_empty(&tile, |tile| tile.set(&block, b));
     bm
 }
 

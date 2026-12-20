@@ -4,7 +4,7 @@ use geo_data_format::{
     write_geo_data, GeoEntity, GeoEntityId, GeoEntityKind, TileMembership, Worldview,
     CELLS_PER_TILE, NO_ENTITY, TILE_COUNT, TILE_GRID_WIDTH,
 };
-use memolanes_core::{
+use memolanes_app::{
     geo::{GeoIndex, GeoLookup},
     journey_bitmap::{BlockKey, TileKey},
 };

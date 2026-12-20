@@ -1,14 +1,14 @@
 use chrono::NaiveDate;
-use memolanes_core::cache_db::{self, CacheDb};
-use memolanes_core::geo::GeoIndex;
-use memolanes_core::gps::{ExtendedRawGPSPoint, RawGPSPoint};
-use memolanes_core::journey_bitmap::JourneyBitmap;
-use memolanes_core::journey_data::JourneyData;
-use memolanes_core::journey_header::JourneyKind;
-use memolanes_core::main_db::MainDb;
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::renderer::map_renderer::*;
-use memolanes_core::utils;
+use memolanes_app::cache_db::{self, CacheDb};
+use memolanes_app::geo::GeoIndex;
+use memolanes_app::gps::{ExtendedRawGPSPoint, RawGPSPoint};
+use memolanes_app::journey_bitmap::JourneyBitmap;
+use memolanes_app::journey_data::JourneyData;
+use memolanes_app::journey_header::JourneyKind;
+use memolanes_app::main_db::MainDb;
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::renderer::map_renderer::*;
+use memolanes_app::utils;
 mod render_utils;
 use render_utils::*;
 use tempdir::TempDir;
@@ -49,7 +49,7 @@ pub struct RenderResult {
 }
 
 pub fn record_gpx_point(sample: &RawGPSPoint) {
-    memolanes_core::api::api::on_location_update(ExtendedRawGPSPoint {
+    memolanes_app::api::api::on_location_update(ExtendedRawGPSPoint {
         raw_gps_point: sample.clone(),
         received_timestamp_ms: sample.timestamp_ms.unwrap(),
     })
@@ -253,7 +253,7 @@ pub fn setup_main_and_cache_db(prefix: &str) -> (MainDb, impl CacheDb, TempDir, 
 }
 
 pub fn insert_bitmap_journey(
-    txn: &mut memolanes_core::main_db::Txn,
+    txn: &mut memolanes_app::main_db::Txn,
     date: NaiveDate,
     kind: JourneyKind,
     bitmap: JourneyBitmap,
@@ -292,9 +292,9 @@ pub fn geo_asset(worldview_id: &str) -> std::path::PathBuf {
 
 /// Supply stable metadata while exercising the same writer as journey exports.
 pub fn vector_export(
-    vector: memolanes_core::journey_vector::JourneyVector,
-) -> memolanes_core::export_data::JourneyExport {
-    memolanes_core::export_data::JourneyExport {
+    vector: memolanes_app::journey_vector::JourneyVector,
+) -> memolanes_app::export_data::JourneyExport {
+    memolanes_app::export_data::JourneyExport {
         journey_date: NaiveDate::from_ymd_opt(2026, 9, 11).unwrap(),
         vector,
     }

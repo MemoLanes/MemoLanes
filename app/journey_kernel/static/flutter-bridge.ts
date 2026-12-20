@@ -431,7 +431,7 @@ export class FlutterBridge {
 
     window.getMapAttribution = () => this.getMapAttribution();
 
-    // Refresh map data - allows Flutter to trigger a data refresh
+    // Proxy changes must bypass cached versions.
     window.refreshMapData = () => this.mapController.refreshMapData();
     window.captureMapScreenshot = async (waitForCamera = false) => {
       // The camera can still be fitting the region after the card closes.

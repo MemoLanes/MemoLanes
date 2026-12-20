@@ -41,16 +41,16 @@ impl MapRenderer {
     {
         let mut editor = self.journey_bitmap.edit_tracked();
         f(&mut editor);
-        let changed_tiles = editor.finish();
+        let changed_tiles = editor.finish_with_regions();
         if changed_tiles.is_empty() {
             return;
         }
 
-        for tile in &changed_tiles {
+        for tile in changed_tiles.keys() {
             self.tile_area_cache.remove(tile);
         }
         for plane in BitmapPlane::ALL {
-            if changed_tiles.iter().any(|key| key.plane() == plane) {
+            if changed_tiles.keys().any(|key| key.plane() == plane) {
                 self.plane_versions[plane as usize] =
                     self.plane_versions[plane as usize].wrapping_add(1);
             }
@@ -153,6 +153,23 @@ impl MapRenderer {
         height: i64,
         buffer_size_power: i16,
     ) -> Result<Vec<u8>, String> {
+        self.prepare_plane_tile_range(plane, x, y, z, width, height, buffer_size_power)?
+            .finish()
+    }
+
+    /// The encoder owns all bytes needed for compression. No tile or cache
+    /// references escape the renderer lock.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_plane_tile_range(
+        &mut self,
+        plane: BitmapPlane,
+        x: i64,
+        y: i64,
+        z: i16,
+        width: i64,
+        height: i64,
+        buffer_size_power: i16,
+    ) -> Result<TileRangeEncoder, String> {
         validate_tile_range_request(y, z, width, height, buffer_size_power)?;
         let bound = 1i64 << z;
         if x < i32::MIN as i64 || x.checked_add(width).is_none_or(|end| end > i32::MAX as i64) {
@@ -198,7 +215,7 @@ impl MapRenderer {
                         tile_y,
                         z,
                         buffer_size_power,
-                    );
+                    )?;
                     let tile = CachedRenderTile::from_bitmap(bitmap);
                     encoder.push(tile.as_bitmap())?;
                     self.render_tile_cache.insert(cache_key, tile);
@@ -206,7 +223,7 @@ impl MapRenderer {
             }
         }
 
-        encoder.finish()
+        Ok(encoder)
     }
 }
 

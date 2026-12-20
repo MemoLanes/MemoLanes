@@ -7,7 +7,7 @@
 // Each test binary that includes this module uses a subset of it.
 #![allow(dead_code)]
 
-use memolanes_core::main_db::NewJourney;
+use memolanes_app::main_db::NewJourney;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -15,7 +15,7 @@ use chrono::NaiveDate;
 use geo_data_format::{
     write_geo_data, GeoEntity, GeoEntityId, GeoEntityKind, TileMembership, Worldview, TILE_COUNT,
 };
-use memolanes_core::{
+use memolanes_app::{
     achievement::{layer::AchievementLayer, on_demand::region_areas_from_snapshot},
     geo::GeoLookup,
     journey_bitmap::{Block, BlockKey, JourneyBitmap, TileKey},
@@ -107,7 +107,8 @@ pub fn one_block(tile: TileKey, block: BlockKey, bits: u32) -> JourneyBitmap {
     for i in 0..bits {
         b.set_point((i % 64) as u8, (i / 64) as u8, true);
     }
-    bm.edit().get_tile_mut_or_insert_empty(&tile).set(&block, b);
+    bm.edit()
+        .modify_tile_or_insert_empty(&tile, |tile| tile.set(&block, b));
     bm
 }
 

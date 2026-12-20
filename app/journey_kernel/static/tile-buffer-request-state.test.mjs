@@ -25,13 +25,15 @@ function demand({
   mapMoving = false,
   zoomingOut = false,
   matchesResolution = true,
+  improvesResolution = false,
   coversRange = true,
   overlapsRange = true,
 } = {}) {
   return {
     mapMoving,
     zoomingOut,
-    activeRequestMatchesResolution: matchesResolution,
+    activeRequestHasSufficientResolution: matchesResolution,
+    activeRequestImprovesResolution: improvesResolution,
     activeRequestCoversDesiredRange: coversRange,
     activeRequestOverlapsDesiredRange: overlapsRange,
   };
@@ -100,32 +102,22 @@ test("an explicit refresh cannot be satisfied by an older viewport response", ()
   );
 });
 
-test("a changed resolution or disjoint viewport cannot preserve a request", () => {
+test("intermediate responses must improve detail or extend visible coverage", () => {
   const queued = queue(createTileBufferRequestState());
   const { state } = startTileBufferRequest(queued, firstRange, 10);
-  assert.equal(
-    shouldPreserveActiveTileBufferRequest(
-      state,
-      demand({
-        mapMoving: true,
-        zoomingOut: true,
-        matchesResolution: false,
-      }),
-    ),
-    false,
-  );
-  assert.equal(
-    shouldPreserveActiveTileBufferRequest(
-      state,
-      demand({
-        mapMoving: true,
-        zoomingOut: true,
-        coversRange: false,
-        overlapsRange: false,
-      }),
-    ),
-    false,
-  );
+  for (const change of [
+    { zoomingOut: true, matchesResolution: false },
+    { zoomingOut: true, coversRange: false, overlapsRange: false },
+    { matchesResolution: false, improvesResolution: true, coversRange: false },
+  ]) {
+    assert.equal(
+      shouldPreserveActiveTileBufferRequest(
+        state,
+        demand({ mapMoving: true, ...change }),
+      ),
+      false,
+    );
+  }
 });
 
 test("settling old work retains the coalesced latest request", () => {
@@ -156,4 +148,19 @@ test("deferred viewport demand invalidates work without queueing a fetch", () =>
     canCommitActiveTileBufferRequest(state, active.requestId, demand()),
     false,
   );
+});
+
+test("a superseded request's null commit permit cannot be renewed", () => {
+  const queued = queue(createTileBufferRequestState());
+  let { state, active } = startTileBufferRequest(queued, firstRange, 10);
+  state = queue(state, "supersede");
+  const moving = demand({ mapMoving: true, zoomingOut: true });
+  assert.equal(shouldPreserveActiveTileBufferRequest(state, moving), false);
+  state = queue(state, "preserve");
+  assert.equal(state.active.commitThroughRequestId, null);
+  assert.equal(
+    canCommitActiveTileBufferRequest(state, active.requestId, moving),
+    false,
+  );
+  assert.equal(state.requestQueued, true);
 });

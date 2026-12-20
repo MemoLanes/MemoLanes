@@ -35,6 +35,7 @@ void main() {
   final service = PermissionService();
   final checked = <int>[];
   final requested = <int>[];
+  var always = PermissionStatus.granted;
   var location = PermissionStatus.granted;
   var locationStatusUnavailable = false;
   var motion = PermissionStatus.denied;
@@ -57,6 +58,7 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     checked.clear();
     requested.clear();
+    always = PermissionStatus.granted;
     location = PermissionStatus.granted;
     locationStatusUnavailable = false;
     motion = PermissionStatus.denied;
@@ -79,7 +81,7 @@ void main() {
             return location.index;
           }
           if (permission == Permission.locationAlways.value) {
-            return PermissionStatus.denied.index;
+            return always.index;
           }
           if (permission == Permission.sensors.value ||
               permission == Permission.activityRecognition.value) {
@@ -128,7 +130,16 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       location = PermissionStatus.denied;
 
-      expect(await service.runLocationRequest(), isEmpty);
+      always = PermissionStatus.denied;
+      expect(
+        await service.runLocationRequest(
+          confirmBackground: (_) async {
+            expect(requested, [Permission.location.value]);
+            return true;
+          },
+        ),
+        isEmpty,
+      );
       expect(requested, [
         Permission.location.value,
         Permission.locationAlways.value,
@@ -136,6 +147,74 @@ void main() {
       expect(await service.checkLocationPermission(), isTrue);
     },
   );
+
+  testWidgets('iOS Enable All waits for the Always alert before Fitness', (
+    tester,
+  ) async {
+    always = PermissionStatus.denied;
+    motionResult = PermissionStatus.granted;
+    await _pumpPermissionHost(tester);
+    await tester.tap(find.text('Permissions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('permission_sheet.enable_all')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('common.continue')));
+    await tester.pumpAndSettle();
+    expect(requested, [Permission.locationAlways.value]);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 10));
+    expect(requested, [Permission.locationAlways.value]);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(requested, [
+      Permission.locationAlways.value,
+      Permission.sensors.value,
+    ]);
+  });
+
+  testWidgets('iOS continues when the system shows no Always alert', (
+    tester,
+  ) async {
+    always = PermissionStatus.denied;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final request = service.runLocationRequest(
+      confirmBackground: (_) async => true,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(await request, isEmpty);
+    expect(await service.checkLocationPermission(), isTrue);
+  });
+
+  test('Always already granted skips disclosure and request', () async {
+    final effects = await service.runLocationRequest(
+      confirmBackground: (_) async => fail('Unexpected disclosure'),
+    );
+    expect(effects, isEmpty);
+    expect(requested, isEmpty);
+  });
+
+  test('previous refusal requires consent before opening settings', () async {
+    always = PermissionStatus.permanentlyDenied;
+    expect((await service.readPermissionSnapshot()).location.granted, isFalse);
+    for (final confirm in [false, true]) {
+      final effects = await service.runLocationRequest(
+        confirmBackground: (opensSettings) async {
+          expect(opensSettings, isTrue);
+          return confirm;
+        },
+      );
+      if (confirm) {
+        expect(effects.single.openAppSettings, isTrue);
+      } else {
+        expect(effects, isEmpty);
+      }
+      expect(requested, isEmpty);
+      expect(await service.checkLocationPermission(), isTrue);
+    }
+  });
 
   testWidgets('legacy Android setup offers motion only once after a skip', (
     tester,
@@ -158,7 +237,7 @@ void main() {
     await tryShowPermissionSheetIfFirstTime();
     await tester.pumpAndSettle();
     expect(find.text(tr('permission_sheet.title')), findsNothing);
-    expect(requested, [Permission.locationAlways.value]);
+    expect(requested, isEmpty);
   });
 
   for (final upgraded in [false, true]) {
@@ -180,7 +259,7 @@ void main() {
           preferences.values[MMKVKey.smartPowerSavingEnabled],
           upgraded ? false : null,
         );
-        expect(requested, [if (upgraded) Permission.locationAlways.value]);
+        expect(requested, isEmpty);
       },
     );
   }
@@ -409,6 +488,7 @@ void main() {
         if (preference != null) {
           MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, preference);
         }
+        if (version == 1) always = PermissionStatus.denied;
         motion = motionStatus;
         final api = _JourneyApi(hasOngoingJourney: version == 1);
         RustLib.initMock(api: api);
@@ -432,6 +512,11 @@ void main() {
           await tester.tap(find.text(tr('permission_sheet.enable_all')));
         }
         await tester.pumpAndSettle();
+        if (version == 1 && result != null) {
+          expect(requested, isEmpty);
+          await tester.tap(find.text(tr('location_service.not_now')));
+          await tester.pumpAndSettle();
+        }
         if (result != null && !result.isGranted) {
           await tester.tap(find.text(tr('common.ok')));
           await tester.pumpAndSettle();
@@ -445,10 +530,7 @@ void main() {
           result == PermissionStatus.granted ? preference : false,
         );
         expect(MMKVUtil.getBool(MMKVKey.isRecording), recording);
-        expect(requested, [
-          if (version == 1) Permission.locationAlways.value,
-          if (result != null) service.motionPermission.value,
-        ]);
+        expect(requested, [if (result != null) service.motionPermission.value]);
       },
     );
   }
@@ -474,7 +556,7 @@ void main() {
     expect(find.text(tr('permission_sheet.title')), findsNothing);
     expect(service.startupSheetCompletedVersion, 2);
     expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isFalse);
-    expect(requested, [Permission.locationAlways.value]);
+    expect(requested, isEmpty);
   });
 
   testWidgets('closing in background leaves the upgrade for the next startup', (
