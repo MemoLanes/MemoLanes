@@ -92,7 +92,8 @@ void main() {
     level: api.AppUpdateLevel.recordingReminder,
     banner: const {'en-US': 'Recording fix available'},
     message: {
-      'en-US': '**0.14.0**\n\nFixes **recording** on lock.\n\n'
+      'en-US':
+          '**0.14.0**\n\nFixes **recording** on lock.\n\n'
           '[Release notes](https://example.com/notes)',
       'zh-CN': '${'长正文。' * 160}\n\n[更新详情](https://example.com/zh/notes)',
     },

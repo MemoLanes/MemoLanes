@@ -45,7 +45,9 @@ class _UpdateDialog extends StatelessWidget {
         log.error('Failed to open update link: $error', stack);
       }
       if (context.mounted) {
-        await Fluttertoast.showToast(msg: context.tr('common.operation_failed'));
+        await Fluttertoast.showToast(
+          msg: context.tr('common.operation_failed'),
+        );
       }
     }
 
