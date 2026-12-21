@@ -83,13 +83,13 @@ void main() {
   const phone = _Viewport('phone', Size(375, 812), DuoBarEdge.unknown);
   final warning = api.AppUpdate(
     url: 'https://app.memolanes.com/',
-    level: 'warning',
+    level: api.AppUpdateLevel.warning,
     banner: const {},
     message: const {},
   );
   final reminder = api.AppUpdate(
     url: 'https://app.memolanes.com/',
-    level: 'recording_reminder',
+    level: api.AppUpdateLevel.recordingReminder,
     banner: const {'en-US': 'Recording fix available'},
     message: {
       'en-US': '**0.14.0**\n\nFixes **recording** on lock.\n\n'

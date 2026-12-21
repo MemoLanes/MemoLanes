@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/log.dart';
-import 'package:memolanes/src/rust/api/api.dart' show AppUpdate;
+import 'package:memolanes/src/rust/api/api.dart' show AppUpdate, AppUpdateLevel;
 
 typedef UpdateFetcher = Future<AppUpdate?> Function({required bool force});
 
@@ -52,6 +52,6 @@ class UpdateNotifier extends ChangeNotifier {
 }
 
 extension UpdateReminder on AppUpdate {
-  bool get beforeRecording => level == 'recording_reminder';
-  bool get hasBanner => beforeRecording || level == 'warning';
+  bool get beforeRecording => level == AppUpdateLevel.recordingReminder;
+  bool get hasBanner => beforeRecording || level == AppUpdateLevel.warning;
 }

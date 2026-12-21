@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/common/update_notifier.dart';
-import 'package:memolanes/src/rust/api/api.dart' show AppUpdate;
+import 'package:memolanes/src/rust/api/api.dart' show AppUpdate, AppUpdateLevel;
 
-AppUpdate _release([String? level]) => AppUpdate(
+AppUpdate _release([AppUpdateLevel level = AppUpdateLevel.normal]) => AppUpdate(
   url: 'https://example.com/update',
   level: level,
   message: const {},
@@ -26,7 +26,7 @@ void main() {
     final ready = Completer<void>();
     final response = Completer<AppUpdate?>();
     final requests = <bool>[];
-    final warning = _release('warning');
+    final warning = _release(AppUpdateLevel.warning);
     final notifier = UpdateNotifier(
       ready: ready.future,
       fetch: ({required force}) {
@@ -52,7 +52,7 @@ void main() {
 
   test('check waits for the cache before fetching', () async {
     final cache = Completer<AppUpdate?>();
-    final latest = _release('warning');
+    final latest = _release(AppUpdateLevel.warning);
     var fetched = false;
     final notifier = UpdateNotifier(
       cached: cache.future,
@@ -65,7 +65,7 @@ void main() {
     final check = notifier.checkForUpdate();
     await pumpEventQueue();
     expect(fetched, isFalse);
-    cache.complete(_release('normal'));
+    cache.complete(_release());
     await check;
     expect(notifier.update, latest);
   });
