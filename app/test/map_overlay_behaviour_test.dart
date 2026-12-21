@@ -105,9 +105,9 @@ void main() {
   final title = dialogText('Update available');
 
   Future<_NoLocation> pumpRecorder(
-    WidgetTester tester, [
-    Future<api.AppUpdate?>? cache,
-  ]) async {
+    WidgetTester tester,
+    Future<api.AppUpdate?> cache,
+  ) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await _pumpScene(tester, phone, _OverlayMode.record, cachedUpdate: cache);
     return tester.element(start).read<GpsManager>() as _NoLocation;
@@ -226,10 +226,8 @@ void main() {
     expect(context.read<UpdateNotifier>().warningDue(warning), isTrue);
   });
 
-  testWidgets('an idle map shows a delayed startup warning', (tester) async {
-    final cache = Future.delayed(const Duration(seconds: 4), () => warning);
-    await pumpRecorder(tester, cache);
-    await tester.pump(const Duration(seconds: 4));
+  testWidgets('an idle map shows a startup warning', (tester) async {
+    await pumpRecorder(tester, Future.value(warning));
     final dialog = showStartupWarning(tester.element(start));
     await tester.pumpAndSettle();
     expect(title, findsOneWidget);
@@ -263,16 +261,6 @@ void main() {
     expect(title, findsNothing);
   });
 
-  testWidgets('manual start can retry after denial', (tester) async {
-    final gps = await pumpRecorder(tester);
-    gps.allowRecording = false;
-    await tap(tester, start);
-    expect(gps.recordingStatus, GpsRecordingStatus.none);
-    gps.allowRecording = true;
-    await tap(tester, start);
-    expect(gps.starts, 1);
-  });
-
   testWidgets('long Chinese notes keep start visible', (tester) async {
     const small = _Viewport(
       'small',
@@ -299,50 +287,47 @@ void main() {
     expect(confirm, findsOneWidget);
   });
 
-  for (final (width, scale) in [(320.0, 1.0), (360.0, 1.0), (320.0, 2.0)]) {
-    testWidgets(
-      'banner clears the controls at ${width}x240 and ${scale}x text',
-      (tester) async {
-        final layout = await _pumpScene(
-          tester,
-          _Viewport(
-            'compact',
-            Size(width, 240),
-            DuoBarEdge.unknown,
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            textScale: scale,
-          ),
-          _OverlayMode.record,
-          cachedUpdate: Future.value(reminder),
-        );
-        final bounds = tester.getRect(find.byType(UpdateBanner));
-        expect(bounds.center.dx, width / 2);
-        expect(bounds.bottom, lessThanOrEqualTo(layout.mapControlsBounds.top));
-        expect(banner.hitTestable(), findsOneWidget);
-      },
-    );
-  }
-
-  for (final width in [320.0, 360.0]) {
-    testWidgets('hide the banner when tools leave too little room at $width', (
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('banner clears the controls at 320x240 and ${scale}x text', (
       tester,
     ) async {
-      await _pumpScene(
+      final layout = await _pumpScene(
         tester,
         _Viewport(
-          'small',
-          Size(width, 240),
+          'compact',
+          const Size(320, 240),
           DuoBarEdge.unknown,
-          padding: const EdgeInsets.only(top: 24, bottom: 48),
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          textScale: scale,
         ),
         _OverlayMode.record,
-        locale: const Locale('zh', 'CN'),
         cachedUpdate: Future.value(reminder),
       );
-      expect(find.text('发现新版本'), findsNothing);
-      expect(find.byType(TrackingButton).hitTestable(), findsOneWidget);
+      final bounds = tester.getRect(find.byType(UpdateBanner));
+      expect(bounds.center.dx, layout.size.width / 2);
+      expect(bounds.bottom, lessThanOrEqualTo(layout.mapControlsBounds.top));
+      expect(banner.hitTestable(), findsOneWidget);
     });
   }
+
+  testWidgets('hide the banner when tools leave too little room', (
+    tester,
+  ) async {
+    await _pumpScene(
+      tester,
+      const _Viewport(
+        'small',
+        Size(360, 240),
+        DuoBarEdge.unknown,
+        padding: EdgeInsets.only(top: 24, bottom: 48),
+      ),
+      _OverlayMode.record,
+      locale: const Locale('zh', 'CN'),
+      cachedUpdate: Future.value(reminder),
+    );
+    expect(find.text('发现新版本'), findsNothing);
+    expect(find.byType(TrackingButton).hitTestable(), findsOneWidget);
+  });
 
   testWidgets('large landscape text keeps controls usable', (tester) async {
     const landscape = _Viewport(

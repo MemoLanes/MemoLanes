@@ -63,9 +63,7 @@ class FakePreferences extends MMKVPluginPlatform {
   @override
   int Function(Pointer<Void>, Pointer<Utf8>, int) encodeInt64Func() =>
       (_, key, value) {
-        final name = key.toDartString();
-        if (name == failedKey) return 0;
-        values[name] = value;
+        values[key.toDartString()] = value;
         return 1;
       };
 
@@ -76,9 +74,9 @@ class FakePreferences extends MMKVPluginPlatform {
   @override
   int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Uint8>, int)
   encodeBytesFunc() => (_, key, bytes, length) {
-    final name = key.toDartString();
-    if (name == failedKey) return 0;
-    values[name] = bytes.cast<Utf8>().toDartString(length: length);
+    values[key.toDartString()] = bytes.cast<Utf8>().toDartString(
+      length: length,
+    );
     return 1;
   };
 

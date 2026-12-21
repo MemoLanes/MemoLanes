@@ -138,22 +138,6 @@ void main() {
     await EasyLocalization.ensureInitialized();
   });
 
-  testWidgets('startup and replay never show the map update banner', (
-    tester,
-  ) async {
-    await _pumpApp(tester);
-    for (final tour in [const OnboardingPage.overHomeMap(), _tour]) {
-      final result = tour.show(tester.element(find.byKey(_homeKey)));
-      await tester.pumpAndSettle();
-      expect(find.byType(UpdateBanner), findsNothing);
-      await _advanceTo(tester, OnboardingStep.mapControls);
-      expect(find.byType(UpdateBanner), findsNothing);
-      _controller(tester).finish();
-      await tester.pumpAndSettle();
-      expect(await result, isTrue);
-    }
-  });
-
   for (final (size, textScale, day) in const [
     (Size(360, 640), 1.0, 31),
     (Size(844, 390), 1.0, 31),
@@ -194,6 +178,10 @@ void main() {
             findsOneWidget,
             reason: step.name,
           );
+          if (step == OnboardingStep.recording ||
+              step == OnboardingStep.mapControls) {
+            expect(find.byType(UpdateBanner), findsNothing);
+          }
           final first = tester.getRect(_card);
           if (step != OnboardingStep.achievements &&
               step != OnboardingStep.settings) {
@@ -289,12 +277,14 @@ void main() {
     final result = _tour.show(home);
     await tester.pumpAndSettle();
     expect(_controller(tester).step, OnboardingStep.recording);
+    expect(find.byType(UpdateBanner), findsNothing);
     expect(find.text(home.tr('home.start_new_journey')), findsOneWidget);
     expect(find.text('REC'), findsOneWidget);
     expect(_controller(tester).targetBounds, isNotNull);
     await tester.tap(_next);
     await tester.pumpAndSettle();
     expect(_controller(tester).step, OnboardingStep.mapControls);
+    expect(find.byType(UpdateBanner), findsNothing);
     expect(find.byKey(const ValueKey('record-active')), findsOneWidget);
     await tester.tap(_next);
     await tester.pumpAndSettle();

@@ -39,6 +39,35 @@ class RecordingButtons extends StatefulWidget {
 class _RecordingButtonsState extends State<RecordingButtons> {
   bool _startingJourney = false;
 
+  Future<void> _startJourney() async {
+    if (_startingJourney) return;
+    _startingJourney = true;
+    try {
+      AppHaptics.heavy();
+      final gpsManager = context.read<GpsManager>();
+      final updates = context.read<UpdateNotifier>();
+      updates.skipStartupWarning();
+      final update = updates.update;
+      if (update != null && update.beforeRecording) {
+        final start = await showUpdateDialog(
+          context,
+          update,
+          beforeRecording: true,
+        );
+        if (!start || !mounted) return;
+      }
+
+      final permissions = PermissionService();
+      if (!permissions.isStartupSheetCompleted) {
+        await tryShowPermissionSheetIfFirstTime();
+        if (!await permissions.checkLocationPermission()) return;
+      }
+      await gpsManager.changeRecordingState(GpsRecordingStatus.recording);
+    } finally {
+      _startingJourney = false;
+    }
+  }
+
   Future<void> _showEndJourneyDialog() async {
     AppHaptics.warning();
     final gpsManager = context.read<GpsManager>();
@@ -78,34 +107,7 @@ class _RecordingButtonsState extends State<RecordingButtons> {
         child: switch (status) {
           GpsRecordingStatus.none => StartJourneyButton(
             key: const ValueKey('record-start'),
-            onPressed: () async {
-              if (_startingJourney) return;
-              _startingJourney = true;
-              try {
-                AppHaptics.heavy();
-                final updates = context.read<UpdateNotifier>();
-                updates.skipStartupWarning();
-                final update = updates.update;
-                if (update != null && update.beforeRecording) {
-                  final start = await showUpdateDialog(
-                    context,
-                    update,
-                    beforeRecording: true,
-                  );
-                  if (!start || !context.mounted) return;
-                }
-                final permissions = PermissionService();
-                if (!permissions.isStartupSheetCompleted) {
-                  await tryShowPermissionSheetIfFirstTime();
-                  if (!await permissions.checkLocationPermission()) return;
-                }
-                await gpsManager.changeRecordingState(
-                  GpsRecordingStatus.recording,
-                );
-              } finally {
-                _startingJourney = false;
-              }
-            },
+            onPressed: _startJourney,
           ),
           GpsRecordingStatus.recording => _ActiveJourneyControls(
             key: const ValueKey('record-active'),

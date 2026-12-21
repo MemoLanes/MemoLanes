@@ -122,6 +122,7 @@
     }
   },
   "common": {
+    "operation_failed": "Operation failed. Please try again.",
     "memolanes": "MemoLanes",
     "ok": "OK",
     "cancel": "Cancel",

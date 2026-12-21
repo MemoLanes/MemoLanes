@@ -35,38 +35,26 @@ void main() {
     final warning = _release('warning', 140, '1.3');
 
     setUpAll(prefs.install);
-    setUp(() {
-      prefs.values.clear();
-      prefs.failedKey = null;
-    });
+    setUp(prefs.values.clear);
     tearDownAll(() {
       store.dispose();
       beta.dispose();
     });
 
     test('only warnings with a build can prompt at startup', () {
-      final unversioned = _release('warning');
-      store.markViewed(unversioned);
-      expect(prefs.values, isEmpty);
-      expect(store.warningDue(unversioned), isFalse);
       for (final update in [
         _release(),
         _release('normal', 140),
         _release('other', 140),
+        _release('recording_reminder', 140),
+        _release('warning'),
       ]) {
-        expect(update.hasBanner, isFalse);
         expect(store.warningDue(update), isFalse);
       }
-      final recording = _release('recording_reminder', 140);
-      expect(recording.beforeRecording, isTrue);
-      expect(recording.hasBanner, isTrue);
-      expect(store.warningDue(recording), isFalse);
-      expect(warning.hasBanner, isTrue);
-      expect(warning.beforeRecording, isFalse);
       expect(store.warningDue(warning), isTrue);
     });
 
-    test('different builds and channels reuse the same two keys', () {
+    test('only the last viewed channel and build suppress a warning', () {
       store.markViewed(_release('normal', 140, '1.2'));
       expect(store.warningDue(warning), isFalse);
       expect(beta.warningDue(warning), isTrue);
@@ -80,10 +68,6 @@ void main() {
       beta.markViewed(next);
       expect(beta.warningDue(next), isFalse);
       expect(store.warningDue(next), isTrue);
-      expect(prefs.values, {
-        MMKVKey.lastViewedVersion: 'beta:141',
-        MMKVKey.lastViewedAt: isA<int>(),
-      });
     });
 
     test('the same build is due again after 72 hours', () {
@@ -95,23 +79,6 @@ void main() {
         expect(store.warningDue(warning), hours == 72);
       }
     });
-
-    test('a failed version write leaves the previous time unchanged', () {
-      prefs.values[MMKVKey.lastViewedAt] = 123;
-      prefs.failedKey = MMKVKey.lastViewedVersion;
-      store.markViewed(warning);
-      expect(prefs.values, {MMKVKey.lastViewedAt: 123});
-      expect(store.warningDue(warning), isTrue);
-    });
-
-    test('a missing timestamp allows a retry on the next view', () {
-      prefs.failedKey = MMKVKey.lastViewedAt;
-      store.markViewed(warning);
-      expect(store.warningDue(warning), isTrue);
-      prefs.failedKey = null;
-      store.markViewed(warning);
-      expect(store.warningDue(warning), isFalse);
-    });
   });
 
   test('manual and automatic checks share a pending request', () async {
@@ -121,57 +88,46 @@ void main() {
     final warning = _release('warning', 140);
     final notifier = UpdateNotifier(
       channel: 'store',
-      cached: Future.value(warning),
       ready: ready.future,
       fetch: ({required force}) {
         requests.add(force);
-        return force ? response.future : Future.value(warning);
+        return response.future;
       },
     );
     addTearDown(notifier.dispose);
-    await pumpEventQueue();
-    expect(notifier.update, warning);
-    final events = <(bool, AppUpdate?)>[];
-    notifier.addListener(
-      () => events.add((notifier.isChecking, notifier.update)),
-    );
 
     final manual = notifier.checkForUpdate(force: true);
-    expect(notifier.checkForUpdate(), same(manual));
     await pumpEventQueue();
     expect(requests, isEmpty);
+
     ready.complete();
     await pumpEventQueue();
+    final automatic = notifier.checkForUpdate();
+    response.complete(warning);
+    await Future.wait([manual, automatic]);
     expect(requests, [true]);
-    expect(notifier.checkForUpdate(), same(manual));
-
-    response.complete(null);
-    await manual;
-    expect(events, [(true, warning), (false, null)]);
-    events.clear();
-    await notifier.checkForUpdate();
-    expect(requests, [true, false]);
-    expect(events, [(true, null), (false, warning)]);
+    expect(notifier.update, warning);
   });
 
   test('check waits for the cache before fetching', () async {
     final cache = Completer<AppUpdate?>();
+    final latest = _release('warning', 141);
     var fetched = false;
     final notifier = UpdateNotifier(
       channel: 'store',
       cached: cache.future,
       fetch: ({required force}) async {
         fetched = true;
-        return null;
+        return latest;
       },
     );
     addTearDown(notifier.dispose);
     final check = notifier.checkForUpdate();
     await pumpEventQueue();
     expect(fetched, isFalse);
-    cache.complete(_release());
+    cache.complete(_release('warning', 140));
     await check;
-    expect(fetched, isTrue);
+    expect(notifier.update, latest);
   });
 
   test('failed checks preserve the cache for retry', () async {

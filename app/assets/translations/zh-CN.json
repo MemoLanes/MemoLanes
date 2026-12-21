@@ -122,6 +122,7 @@
     }
   },
   "common": {
+    "operation_failed": "操作失败，请重试。",
     "memolanes": "迹忆",
     "ok": "确定",
     "cancel": "取消",

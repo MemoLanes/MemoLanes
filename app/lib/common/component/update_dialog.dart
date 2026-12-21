@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
@@ -66,11 +67,14 @@ class _UpdateDialog extends StatelessWidget {
         final uri = Uri.parse(update.url);
         if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
           dismiss();
-        } else {
-          log.warning('Could not open update link on ${uri.host}');
+          return;
         }
+        log.warning('Could not open update link on ${uri.host}');
       } catch (error, stack) {
         log.error('Failed to open update link: $error', stack);
+      }
+      if (context.mounted) {
+        await Fluttertoast.showToast(msg: context.tr('common.operation_failed'));
       }
     }
 

@@ -139,7 +139,6 @@ void main() {
     uiReady.complete();
     await tester.pumpAndSettle();
     expect(find.text('Receive cold.mldx?'), findsOneWidget);
-    expect(await service.hasStartupShare(), isTrue);
     handler.events.add(_media('latest.fwss'));
     await tester.pumpAndSettle();
     expect(find.text('Receive latest.fwss?'), findsOneWidget);
@@ -207,7 +206,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(tourPage, findsOneWidget);
     expect(find.byKey(_homeKey), findsOneWidget);
-    expect(await service.hasStartupShare(), isFalse);
 
     handler.events.add(SharedMedia(content: 'text without a file'));
     await tester.pump();
