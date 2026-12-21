@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/achievement_body.dart';
 import 'package:memolanes/body/achievement/achievement_panel_layout.dart';
+import 'package:memolanes/body/achievement/achievement_region_area_list_page.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
-import 'package:memolanes/body/achievement/achievement_region_ranking.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/achievement_regions.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
@@ -33,27 +33,15 @@ const _toggle = ValueKey('achievement-panel-toggle');
 const _fade = ValueKey('achievement-top-fade');
 const _bottomFade = ValueKey('achievement-bottom-fade');
 
-class _Api implements RustLibApi {
+class _Api extends Fake implements RustLibApi {
   @override
   String crateApiAchievementWorldviewId({required Worldview that}) => that.name;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Stats extends AchievementStatsStore {
-  _Stats(this.empty);
-
-  final bool empty;
-
   @override
   AchievementAreaStats get stats =>
       const AchievementAreaStats(totalKm2: 3, groundKm2: 2, flightKm2: 1);
-
-  @override
-  RegionRows get countries => {
-    if (!empty) _country: regionRow('country.CAN', children: true, iso: 'CAN'),
-  };
 
   @override
   Future<void> refreshAreaStats() async {}
@@ -71,6 +59,7 @@ Future<AchievementRegionExplorerController> _pumpPanel(
   VoidCallback? onMapTap,
   Future<RegionRows> Function()? loadRoot,
   RegionRows? subdivisions,
+  RegionRows? initialCountries,
   bool empty = false,
 }) async {
   await tester.binding.setSurfaceSize(size);
@@ -79,9 +68,14 @@ Future<AchievementRegionExplorerController> _pumpPanel(
   await manager.initialize();
   final controller = AchievementRegionExplorerController(
     worldviewManager: manager,
+    initialCountries: initialCountries,
+    loadGroundMap: () async => FakeGroundMap(),
     loadRoot:
         loadRoot ??
-        () async => {if (!empty) _country: regionRow('Canada', children: true)},
+        () async => {
+          if (!empty)
+            _country: regionRow('country.CAN', children: true, iso: 'CAN'),
+        },
     loadChildren: (id) async =>
         subdivisions ??
         {
@@ -94,9 +88,7 @@ Future<AchievementRegionExplorerController> _pumpPanel(
   final shell = MultiProvider(
     providers: [
       ChangeNotifierProvider<GpsManager>(create: (_) => _Gps()),
-      ChangeNotifierProvider<AchievementStatsStore>(
-        create: (_) => _Stats(empty),
-      ),
+      ChangeNotifierProvider<AchievementStatsStore>(create: (_) => _Stats()),
     ],
     child: AppNavigationShell(
       navigationBuilder: (_, {required axis}) => const SizedBox(),
@@ -117,6 +109,13 @@ Future<AchievementRegionExplorerController> _pumpPanel(
   return controller;
 }
 
+extension on WidgetTester {
+  Future<void> tapAndSettle(Finder finder) async {
+    await tap(finder);
+    await pumpAndSettle();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -124,6 +123,7 @@ void main() {
     RustLib.initMock(api: _Api());
   });
   tearDownAll(RustLib.dispose);
+  final sort = find.byType(SegmentedButton<AchievementRegionSort>);
 
   testWidgets('the panel opens without moving the map and drags both ways', (
     tester,
@@ -213,11 +213,9 @@ void main() {
     await tester.ensureVisible(flag);
     await tester.pumpAndSettle();
     final position = tester.getCenter(flag);
-    await tester.tap(find.byKey(_toggle));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byKey(_toggle));
     expect(find.text('成就'), findsNothing);
-    await tester.tap(find.text('展开全部'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('展开全部'));
     expect(tester.getCenter(flag), position);
   });
 
@@ -269,7 +267,6 @@ void main() {
       controller.select(_country);
       await tester.pumpAndSettle();
       final fade = find.byKey(_fade);
-      final sort = find.byType(AchievementRegionSortControl);
       final listTop = tester.getTopLeft(find.byType(AchievementScrollFade)).dy;
       expect(fade, findsNothing);
       expect(find.byKey(_bottomFade), findsOneWidget);
@@ -281,8 +278,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(fade).dy, listTop);
 
-      await tester.tap(find.text('Province 2'));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text('Province 2'));
       expect(sort, findsNothing);
       controller.requestBack();
       await tester.pumpAndSettle();
@@ -328,8 +324,7 @@ void main() {
     expect(tester.getTopLeft(area).dy, lessThan(initialTop));
     expect(tester.getCenter(header), headerPosition);
     expect(controller.cameraRevision, 0);
-    await tester.tap(find.byKey(_toggle));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byKey(_toggle));
     expect(bar, findsNothing);
   });
 
@@ -359,7 +354,6 @@ void main() {
     controller.showCountryRanking();
     await tester.pumpAndSettle();
     final card = find.byType(OptionCard);
-    final sort = find.byType(AchievementRegionSortControl);
     final flags = find.byType(AchievementCountryFlagBadge);
     expect(find.byType(CapsuleBarContent), findsOneWidget);
     expect(find.text('国家与地区'), findsOneWidget);
@@ -379,19 +373,30 @@ void main() {
     final rate = tester.getRect(find.text('12.500%'));
     expect(rate.left, greaterThan(tester.getTopRight(find.text('km²')).dx));
     expect(rate.center.dy, inInclusiveRange(area.top, area.bottom));
-    await tester.tap(find.text('解锁率'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('解锁率'));
     expect(
       tester.widget<AchievementCountryFlagBadge>(flags.first).countryCode,
       'NZL',
     );
     expect(controller.outline, isNull);
-    await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byIcon(Icons.arrow_back_ios_new));
     expect(controller.showingRegions, isFalse);
   });
 
-  testWidgets('leaf countries and cities show a no-subdivisions card', (
+  testWidgets('locked subdivisions are distinct from unavailable statistics', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(
+      tester,
+      subdivisions: {_locked: regionRow('Quebec', area: 0)},
+    );
+    controller.select(_country);
+    await tester.pumpAndSettle();
+    expect(find.text('No subdivisions unlocked yet.'), findsOneWidget);
+    expect(find.text('Quebec'), findsNothing);
+  });
+
+  testWidgets('leaf regions report unavailable subdivision statistics', (
     tester,
   ) async {
     const uk = GeoEntityId(field0: 4);
@@ -412,13 +417,13 @@ void main() {
     Future<void> checkLeaf(String name, String sibling) async {
       expect(find.text(sibling), findsOneWidget);
       final listWidth = tester.getSize(find.byType(OptionCard)).width;
-      await tester.tap(find.text(name));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.text(name));
       expect(find.text(name), findsOneWidget);
       expect(find.text(sibling), findsNothing);
-      expect(find.byType(AchievementRegionSortControl), findsNothing);
+      expect(sort, findsNothing);
       expect(find.text(' / 20.00 m²'), findsOneWidget);
-      const message = 'This region has no subdivisions.';
+      const message =
+          'Subdivision statistics are not yet available for this region.';
       final card = tester.getRect(find.widgetWithText(EmptyStateCard, message));
       final viewport = tester.getRect(find.byType(AchievementRegionList));
       expect(card.width, listWidth);
@@ -434,16 +439,14 @@ void main() {
         greaterThan(card.center.dy),
       );
       expect(find.text(message).hitTestable(), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.byIcon(Icons.arrow_back_ios_new));
       expect(find.text(message), findsNothing);
       expect(find.text(sibling), findsOneWidget);
-      expect(find.byType(AchievementRegionSortControl), findsOneWidget);
+      expect(sort, findsOneWidget);
     }
 
     await checkLeaf('United Kingdom', 'China');
-    await tester.tap(find.text('China'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('China'));
     await checkLeaf('Hangzhou', 'Ningbo');
   });
 
@@ -550,9 +553,8 @@ void main() {
       checkHeader(find.text('Ontario'));
       expect(find.text('10.00 m²'), findsOneWidget);
       expect(find.text(' / 20.00 m²'), findsOneWidget);
-      expect(find.text('该地区没有下辖区域。').hitTestable(), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
-      await tester.pumpAndSettle();
+      expect(find.text('暂不支持该地区的下辖地区统计。').hitTestable(), findsOneWidget);
+      await tester.tapAndSettle(find.byIcon(Icons.arrow_back_ios_new));
       expect(name, findsOneWidget);
       expect(rate, findsOneWidget);
     },
@@ -580,8 +582,7 @@ void main() {
       find.descendant(of: card, matching: find.text('Retry')),
       findsOneWidget,
     );
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('Retry'));
     expect(
       find.descendant(
         of: card,
@@ -591,17 +592,42 @@ void main() {
     );
   });
 
+  testWidgets('a cached flag opens before refresh and closes if removed', (
+    tester,
+  ) async {
+    final refresh = Completer<RegionRows>();
+    final controller = await _pumpPanel(
+      tester,
+      initialCountries: {
+        _country: regionRow('country.CAN', children: true, iso: 'CAN'),
+      },
+      loadRoot: () => refresh.future,
+    );
+    final flag = find.text('Canada');
+    await tester.ensureVisible(flag);
+    await tester.pumpAndSettle();
+    await tester.tapAndSettle(flag);
+    expect(find.text('Ontario'), findsOneWidget);
+    expect(controller.outline?.entityId, _country);
+
+    refresh.complete({});
+    await tester.pumpAndSettle();
+    expect(controller.showingRegions, isFalse);
+    expect(controller.outline, isNull);
+    expect(flag, findsNothing);
+    expect(find.text('No countries unlocked yet.'), findsOneWidget);
+    expect(find.text('Achievements'), findsOneWidget);
+  });
+
   testWidgets('one tap focuses the region and opens its subdivisions', (
     tester,
   ) async {
     final controller = await _pumpPanel(tester);
     await tester.ensureVisible(find.text('View all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('View all'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('View all'));
     expect(controller.outline, isNull);
-    await tester.tap(find.text('Canada'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('Canada'));
     expect(controller.outline?.entityId, _country);
     final countryRevision = controller.cameraRevision;
     expect(controller.parent, _country);
@@ -615,8 +641,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
-    await tester.tap(find.text('Ontario'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('Ontario'));
     final province = controller.outline;
     expect(province?.entityId, _province);
     expect(controller.cameraRevision, greaterThan(countryRevision));
@@ -628,12 +653,14 @@ void main() {
     expect(collapsedPadding.bottom, lessThan(expandedPadding.bottom));
     for (final collapsed in [true, false]) {
       final revision = controller.cameraRevision;
-      await tester.tap(find.byKey(_toggle));
-      await tester.pumpAndSettle();
+      await tester.tapAndSettle(find.byKey(_toggle));
       expect(controller.collapsed, collapsed);
       expect(controller.canTakeScreenshot, collapsed);
       if (collapsed) {
-        expect(controller.selectedSummary?.name, 'Ontario');
+        expect(
+          controller.selectedEntity?.displayName(controller.worldviewId),
+          'Ontario',
+        );
         expect(find.text('Expand all'), findsOneWidget);
         expect(find.text('Ontario'), findsNothing);
       }
@@ -651,8 +678,7 @@ void main() {
     expect(controller.outline?.entityId, _country);
     expect(find.text('Ontario'), findsOneWidget);
     final beforeBack = controller.cameraRevision;
-    await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byIcon(Icons.arrow_back_ios_new));
     expect(find.text('Countries & Regions'), findsOneWidget);
     expect(controller.cameraRevision, beforeBack);
     expect(controller.outline, isNull);
@@ -668,8 +694,7 @@ void main() {
       empty: true,
     );
     expect(find.text('No countries unlocked yet.'), findsOneWidget);
-    await tester.tap(find.byKey(_toggle));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byKey(_toggle));
     expect(controller.collapsed, isTrue);
     expect(find.byKey(_toggle).hitTestable(), findsOneWidget);
     expect(controller.canTakeScreenshot, isFalse);
@@ -683,8 +708,7 @@ void main() {
     final controller = await _pumpPanel(tester, size: const Size(640, 360));
     await tester.ensureVisible(find.text('Canada'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Canada'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('Canada'));
     expect(controller.outline?.entityId, _country);
     expect(controller.parent, _country);
     expect(find.text('Ontario'), findsOneWidget);
@@ -694,12 +718,10 @@ void main() {
     await tester.ensureVisible(find.text('Ontario'));
     await tester.pumpAndSettle();
     expect(tester.getCenter(back), backPosition);
-    await tester.tap(find.text('Ontario'));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.text('Ontario'));
     expect(controller.selectedId, _province);
     expect(find.text('Ontario').hitTestable(), findsOneWidget);
-    await tester.tap(back);
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(back);
     expect(controller.selectedId, _country);
     final layout = AppLayoutScope.of(tester.element(find.byKey(_header)));
     final padding = layout.achievementFitPadding(false);
@@ -707,8 +729,7 @@ void main() {
       layout.size.height - padding.bottom,
       lessThan(layout.navigationBounds.top),
     );
-    await tester.tap(find.byKey(_toggle));
-    await tester.pumpAndSettle();
+    await tester.tapAndSettle(find.byKey(_toggle));
     expect(controller.collapsed, isTrue);
     expect(layout.achievementFitPadding(true).bottom, lessThan(padding.bottom));
     expect(controller.requestBack(), isTrue);

@@ -7,7 +7,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/body/map/screenshot/map_screenshot_flow.dart';
 import 'package:memolanes/body/map/screenshot/screenshot_composition.dart';
 import 'package:memolanes/body/map/screenshot/screenshot_preview_page.dart';
@@ -194,11 +193,8 @@ void main() {
             logicalSize: logicalSize,
             info: ScreenshotInfo.region(
               context,
-              RegionAreaSummary.fromEntity(
-                regionRow('country.CHN', area: 25000000, total: 250000000000),
-                'iso',
-                showFlag: false,
-              ),
+              regionRow('country.CHN', area: 25000000, total: 250000000000),
+              'iso',
             ),
           );
         },

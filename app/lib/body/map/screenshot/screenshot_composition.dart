@@ -5,10 +5,11 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart'
-    show RegionAreaSummary;
+    show RegionEntityDisplay;
 import 'package:memolanes/body/journey/compact_journey_info_card.dart'
     show formatJourneyInfoTime;
 import 'package:memolanes/common/journey_kind_visuals.dart';
+import 'package:memolanes/src/rust/achievement/region.dart' show RegionEntity;
 import 'package:memolanes/src/rust/journey_header.dart';
 
 enum ScreenshotLogoPosition { topRight, bottomRight, hidden }
@@ -33,7 +34,8 @@ class ScreenshotInfo {
 
   factory ScreenshotInfo.region(
     BuildContext context,
-    RegionAreaSummary region,
+    RegionEntity region,
+    String worldviewId,
   ) {
     final visited = region.formattedVisitedArea(context).text;
     final total = region.formattedTotalArea(context).text;
@@ -41,7 +43,7 @@ class ScreenshotInfo {
       icon: Icons.public_rounded,
       label: context.tr('screenshot.region_info_option'),
       tooltip: context.tr('screenshot.include_region_info'),
-      title: region.name,
+      title: region.displayName(worldviewId),
       details: [
         Text(
           '${context.tr('achievement.region_list.sort_area')}  $visited / $total',

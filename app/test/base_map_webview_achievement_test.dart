@@ -4,10 +4,17 @@ import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
+import 'package:memolanes/body/map/journey_flow_controller.dart';
+import 'package:memolanes/body/map/map_body.dart';
+import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
+import 'package:memolanes/src/rust/frb_generated.dart';
+import 'package:memolanes/src/rust/journey_header.dart';
 import 'package:provider/provider.dart';
 
 import 'support/fake_preferences.dart';
@@ -24,6 +31,61 @@ const _outline = RegionGeometry(
 );
 
 class _Renderer extends Fake implements api.MapRendererProxy {}
+
+class _MapApi extends Fake implements RustLibApi {
+  final main = _Renderer();
+  final timeline = _Renderer();
+  final empty = _Renderer();
+  final ground = _Renderer();
+  final dates = <DateTime>[];
+  final ranges = <(DateTime, DateTime, Set<JourneyKind>)>[];
+  Set<JourneyKind>? requestedKinds;
+
+  @override
+  api.MapRendererProxy crateApiApiGetEmptyMapRendererProxy() => empty;
+
+  @override
+  Future<List<DateTime>> crateApiApiJourneyDates({
+    Set<JourneyKind>? journeyKinds,
+  }) async {
+    requestedKinds = journeyKinds;
+    return dates.toList();
+  }
+
+  @override
+  api.MapRendererProxy crateApiApiGetMapRendererProxyForMainMap() => main;
+
+  @override
+  Stream<api.MainMapUpdate> crateApiApiSubscribeToMainMapUpdates() =>
+      const Stream.empty();
+
+  @override
+  api.LayerFilter crateApiApiGetCurrentMainMapLayerFilter() => api.LayerFilter(
+    currentJourney: true,
+    defaultKind: false,
+    flightKind: true,
+  );
+
+  @override
+  Future<DateTime?> crateApiApiEarliestJourneyDate() async =>
+      DateTime(2026, 1, 1);
+
+  @override
+  Future<api.MapRendererProxy>
+  crateApiApiGetMapRendererProxyForJourneyDateRange({
+    required DateTime fromDateInclusive,
+    required DateTime toDateInclusive,
+    required Set<JourneyKind> journeyKinds,
+  }) async {
+    ranges.add((fromDateInclusive, toDateInclusive, journeyKinds));
+    return journeyKinds.contains(JourneyKind.flight) ? timeline : ground;
+  }
+}
+
+class _MapGps extends NoLocationGps {
+  @override
+  Future<bool> toggleMapTracking(bool enable) async => true;
+}
 
 class _Platform extends InAppWebViewPlatform {
   @override
@@ -76,16 +138,14 @@ class _Controller extends PlatformInAppWebViewController {
   }
 
   void push(String name, [Object? payload]) => listeners[name]!.onPostMessage!(
-    WebMessage(data: jsonEncode(payload)),
+    WebMessage(data: payload is String ? payload : jsonEncode(payload)),
     null,
     true,
     _Reply(),
   );
 
   @override
-  Future<void> loadFile({required String assetFilePath}) async {
-    push('readyForDisplay', 0);
-  }
+  Future<void> loadFile({required String assetFilePath}) async {}
 
   @override
   Future<dynamic> evaluateJavascript({
@@ -111,7 +171,6 @@ class _Controller extends PlatformInAppWebViewController {
 
 class _Fixture {
   _Fixture(this.tester) {
-    InAppWebViewPlatform.instance = _Platform();
     addTearDown(gps.dispose);
   }
 
@@ -151,12 +210,15 @@ class _Fixture {
     await tester.pumpAndSettle();
   }
 
-  Future<void> connect() async {
+  Future<void> connect({bool ready = true}) async {
     webView.platform.params.onWebViewCreated!(native);
+    await tester.pump();
+    if (ready) controller.push('readyForDisplay', 0);
     await tester.pumpAndSettle();
   }
 
   Future<void> reload(int document) async {
+    webView.platform.params.onLoadStart!(native, WebUri('about:blank'));
     webView.platform.params.onLoadStop!(native, WebUri('about:blank'));
     controller.push('readyForDisplay', document);
     await tester.pumpAndSettle();
@@ -166,6 +228,118 @@ class _Fixture {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(initializeTestLocalization);
+  setUp(() async {
+    await FakePreferences().install();
+    InAppWebViewPlatform.instance = _Platform();
+  });
+
+  testWidgets('an early platform error stays visible after load stop', (
+    tester,
+  ) async {
+    final map = _Fixture(tester);
+    await map.show();
+    await map.connect(ready: false);
+    final params = map.webView.platform.params;
+    final url = WebUri('about:blank');
+    params.onLoadStart!(map.native, url);
+    map.controller.push('readyForDisplay', '');
+    params.onLoadStop!(map.native, url);
+    await tester.pumpAndSettle();
+    expect(map.controller.scripts, isEmpty);
+    expect(
+      tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+      0,
+    );
+    await tester.pump(const Duration(seconds: 16));
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+  });
+
+  testWidgets(
+    'Achievements uses only saved ground journeys and preserves the main layers',
+    (tester) async {
+      final maps = _MapApi();
+      RustLib.initMock(api: maps);
+      addTearDown(RustLib.dispose);
+      final journeys = JourneyFlowController();
+      addTearDown(journeys.dispose);
+      final regions = AchievementRegionExplorerController(
+        loadRoot: () async => {},
+      );
+      addTearDown(regions.dispose);
+      final mode = ValueNotifier(MapMode.timeMachine);
+      addTearDown(mode.dispose);
+      await pumpLocalizedApp(
+        tester,
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<GpsManager>(create: (_) => _MapGps()),
+            ChangeNotifierProvider(create: (_) => MainMapLayers()),
+          ],
+          child: AppLayoutBuilder(
+            builder: (_, _) => ListenableBuilder(
+              listenable: Listenable.merge([mode, regions]),
+              builder: (_, _) => MapBody(
+                mode: mode.value,
+                journeys: journeys,
+                onMapAttributionChanged: (_) {},
+                achievement: mode.value == MapMode.achievements
+                    ? (controller: regions, overlay: const SizedBox.shrink())
+                    : null,
+              ),
+            ),
+          ),
+        ),
+      );
+      final map = find.byType(BaseMapWebview);
+      final state = tester.state(map);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<BaseMapWebview>(map).mapRendererProxy,
+        same(maps.timeline),
+      );
+      maps.ranges.clear();
+      mode.value = MapMode.achievements;
+      await tester.pump();
+      expect(tester.state(map), same(state));
+      expect(
+        tester.widget<BaseMapWebview>(map).mapRendererProxy,
+        same(maps.empty),
+      );
+      regions.refresh();
+      await tester.pumpAndSettle();
+      expect(maps.requestedKinds, {JourneyKind.defaultKind});
+      expect(maps.ranges, isEmpty);
+      expect(
+        tester.widget<BaseMapWebview>(map).mapRendererProxy,
+        same(maps.empty),
+      );
+
+      final first = DateTime.utc(2020, 1, 1);
+      final last = DateTime.utc(2026, 2, 1);
+      maps.dates.addAll([last, first, DateTime.utc(2025)]);
+      regions.refresh();
+      await tester.pumpAndSettle();
+      expect(maps.ranges.single.$1, first);
+      expect(maps.ranges.single.$2, last);
+      expect(maps.ranges.single.$3, {JourneyKind.defaultKind});
+      expect(
+        tester.widget<BaseMapWebview>(map).mapRendererProxy,
+        same(maps.ground),
+      );
+
+      mode.value = MapMode.normal;
+      await tester.pumpAndSettle();
+      expect(tester.state(map), same(state));
+      final layers = tester.element(map).read<MainMapLayers>().selection;
+      expect(layers.defaultKind, isFalse);
+      expect(layers.flightKind, isTrue);
+      expect(layers.currentJourney, isTrue);
+      expect(
+        tester.widget<BaseMapWebview>(map).mapRendererProxy,
+        same(maps.main),
+      );
+    },
+  );
 
   testWidgets('only Record handles taps on the shared map', (tester) async {
     final map = _Fixture(tester);
@@ -213,7 +387,6 @@ void main() {
   testWidgets('selection, padding changes and reloads respect manual panning', (
     tester,
   ) async {
-    await FakePreferences().install();
     final map = _Fixture(tester);
     final commands = map.controller.commands;
     await map.show(revision: 1);

@@ -241,11 +241,14 @@ class _MyHomePageState extends State<MyHomePage> {
       _selectedIndex = index;
       _recordOverlay = RecordOverlay.normal;
       if (_mapMode == null) _hasMapAttribution = false;
-      _regions = _mapMode == MapMode.achievements
-          ? (AchievementRegionExplorerController(
-              loadRoot: context.read<AchievementStatsStore>().loadCountryRows,
-            )..addListener(_onOverlayChanged))
-          : null;
+      _regions = null;
+      if (_mapMode == MapMode.achievements) {
+        final store = context.read<AchievementStatsStore>();
+        _regions = AchievementRegionExplorerController(
+          initialCountries: store.countries,
+          loadRoot: store.loadCountryRows,
+        )..addListener(_onOverlayChanged);
+      }
     });
   }
 

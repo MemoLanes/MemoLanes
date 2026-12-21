@@ -3,13 +3,12 @@ import 'dart:math' as math;
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
-import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart' show GeoEntityId;
-import 'package:provider/provider.dart';
 
 // Preserve a readable flag/name item in the space supplied by OptionCard.
 int _countryColumns(BoxConstraints constraints) => math.max(
@@ -25,31 +24,23 @@ const _countryNameSlotHeight = 30.0;
 const _countryNameWidthFactor = 0.9;
 
 class AchievementCountriesCard extends StatelessWidget {
-  const AchievementCountriesCard({
-    super.key,
-    required this.onOpenExplorer,
-    required this.onOpenCountry,
-    required this.worldviewId,
-  });
+  const AchievementCountriesCard({super.key, required this.controller});
 
-  final String worldviewId;
-  final VoidCallback onOpenExplorer;
-  final ValueChanged<GeoEntityId> onOpenCountry;
+  final AchievementRegionExplorerController controller;
 
   @override
   Widget build(BuildContext context) {
-    final store = context.watch<AchievementStatsStore>();
-
-    if (!store.hasCountryStats) {
-      if (store.isCountryStatsLoading) {
-        return const _CountriesSkeletonCard();
-      }
-      if (store.countryStatsError != null) {
-        return const _CountriesErrorCard();
+    final countries = controller.countries;
+    if (countries == null) {
+      if (controller.isLoading) return const _CountriesSkeletonCard();
+      if (controller.listError != null) {
+        return AchievementErrorCard(
+          title: context.tr('achievement.countries.title'),
+          info: context.tr('achievement.countries.note'),
+          message: context.tr('achievement.countries.error'),
+        );
       }
     }
-
-    final countries = store.countries;
     return OptionCard.builder(
       contentBuilder: (context, constraints) {
         return [
@@ -59,17 +50,16 @@ class AchievementCountriesCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _CountriesHeader(
-                  count: countries.length,
-                  onOpenExplorer: onOpenExplorer,
+                  count: countries?.length ?? 0,
+                  onOpenExplorer: controller.showCountryRanking,
                 ),
                 const SizedBox(height: 18),
-                if (countries.isEmpty)
+                if (countries == null || countries.isEmpty)
                   const _CountriesEmptyState()
                 else
                   _CountriesGrid(
                     countries: countries.entries.toList(),
-                    worldviewId: worldviewId,
-                    onOpenCountry: onOpenCountry,
+                    controller: controller,
                     columnCount: _countryColumns(constraints),
                   ),
               ],
@@ -77,38 +67,6 @@ class AchievementCountriesCard extends StatelessWidget {
           ),
         ];
       },
-    );
-  }
-}
-
-class _CountriesErrorCard extends StatelessWidget {
-  const _CountriesErrorCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return OptionCard(
-      children: [
-        Padding(
-          padding: achievementCardPadding,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AchievementCardTitleRow(
-                title: context.tr('achievement.countries.title'),
-                info: context.tr('achievement.countries.note'),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                context.tr('achievement.countries.error'),
-                style: AppTypography.body.copyWith(
-                  color: context.appColors.mutedInkColor,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }
@@ -174,19 +132,17 @@ class _CountriesHeader extends StatelessWidget {
 class _CountriesGrid extends StatelessWidget {
   const _CountriesGrid({
     required this.countries,
-    required this.worldviewId,
+    required this.controller,
     required this.columnCount,
-    required this.onOpenCountry,
   });
 
   final int columnCount;
-  final String worldviewId;
-
+  final AchievementRegionExplorerController controller;
   final List<MapEntry<GeoEntityId, RegionEntity>> countries;
-  final ValueChanged<GeoEntityId> onOpenCountry;
 
   @override
   Widget build(BuildContext context) {
+    final worldviewId = controller.worldviewId;
     final rows = <Widget>[];
 
     for (var start = 0; start < countries.length; start += columnCount) {
@@ -205,7 +161,7 @@ class _CountriesGrid extends StatelessWidget {
                   child: _CountryFlagItem(
                     countryCode: country.value.isoA3Eh ?? '',
                     name: country.value.displayName(worldviewId),
-                    onTap: () => onOpenCountry(country.key),
+                    onTap: () => controller.select(country.key),
                   ),
                 ),
               ),

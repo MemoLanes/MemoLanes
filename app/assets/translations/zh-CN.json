@@ -362,7 +362,6 @@
     "region_list": {
       "country_title": "国家与地区",
       "region_empty": "还没有点亮下辖地区。",
-      "no_subdivisions": "该地区没有下辖区域。",
       "region_unsupported": "暂不支持该地区的下辖地区统计。",
       "error": "无法加载地区数据。",
       "retry": "重试",

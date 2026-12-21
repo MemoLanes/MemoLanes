@@ -102,11 +102,11 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   /// Main map proxy; initialized only here (main holds MapBody instance via
   /// GlobalKey).
   final _mapRendererProxy = api.getMapRendererProxyForMainMap();
+  late final _emptyMap = api.getEmptyMapRendererProxy();
   late final MainMapUpdates _mainMapUpdates;
   MapView? _roughMapView;
   final _detailPanelKey = GlobalKey<MapOverlayPanelState>();
   ({api.MapRendererProxy proxy, DateTimeRange range})? _timelineMap;
-  api.MapRendererProxy? _achievementProxy;
   TrackingMode _currentTrackingMode = TrackingMode.off;
 
   /// Map tracking controls only belong to Record mode. Other map tabs
@@ -135,7 +135,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
       return;
     }
     final mode = widget.mode;
-    final selectedId = widget.achievement?.controller.selectedId;
+    final regions = widget.achievement?.controller;
+    final selectedId = regions?.selectedId;
     setState(() => _screenshotInProgress = true);
     try {
       await showMapScreenshotPreview(
@@ -149,7 +150,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
         info: switch (mode) {
           MapMode.achievements => ScreenshotInfo.region(
             context,
-            widget.achievement!.controller.selectedSummary!,
+            regions!.selectedEntity!,
+            regions.worldviewId,
           ),
           MapMode.journeys => ScreenshotInfo.journey(
             context,
@@ -252,12 +254,6 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   void didUpdateWidget(covariant MapBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.mode == widget.mode) return;
-    // Preserve the visible tracks as well as the camera on entry.
-    _achievementProxy =
-        widget.mode == MapMode.achievements &&
-            oldWidget.mode == MapMode.timeMachine
-        ? _timelineMap?.proxy
-        : null;
     final gpsManager = Provider.of<GpsManager>(context, listen: false);
     if (widget.mode != MapMode.normal) {
       gpsManager.toggleMapTracking(false);
@@ -317,8 +313,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
         final mapState = MapState.fromJson(jsonDecode(mapStateString));
         trackingMode = mapState.trackingMode;
         mapView = (lat: mapState.lat, lng: mapState.lng, zoom: mapState.zoom);
-      } catch (_) {
-        // best effort
+      } catch (error, stackTrace) {
+        log.error('Reading saved map state failed: $error', stackTrace);
       }
     }
     setState(() {
@@ -343,20 +339,19 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     // After Time Machine date selection: reuse same WebView, only swap proxy;
     // didUpdateWidget triggers refreshMapData(), no full page reload.
     final session = widget.journeys.session;
-    final proxy =
-        switch (widget.mode) {
-          MapMode.normal => null,
-          MapMode.timeMachine => _timelineMap?.proxy,
-          MapMode.journeys => session?.mapData.$1,
-          MapMode.achievements => _achievementProxy,
-        } ??
-        _mapRendererProxy;
     final regions = widget.achievement?.controller;
+    final proxy = switch (widget.mode) {
+      MapMode.normal => _mapRendererProxy,
+      MapMode.achievements => regions!.groundMap ?? _emptyMap,
+      MapMode.timeMachine => _timelineMap?.proxy ?? _mapRendererProxy,
+      MapMode.journeys => session?.mapData.$1 ?? _mapRendererProxy,
+    };
+    final journeyBounds = session?.mapData.$2;
     return BaseMapWebview(
       key: _mainMapKey,
       mapRendererProxy: proxy,
       initialMapView: _roughMapView,
-      flyToBounds: widget.mode == MapMode.journeys ? session?.mapData.$2 : null,
+      flyToBounds: widget.mode == MapMode.journeys ? journeyBounds : null,
       achievementRegion: regions == null || regions.cameraRevision == 0
           ? null
           : (

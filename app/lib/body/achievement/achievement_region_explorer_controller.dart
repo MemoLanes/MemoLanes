@@ -1,22 +1,33 @@
 import 'package:flutter/foundation.dart';
-import 'package:memolanes/body/achievement/shared/achievement_common.dart'
-    show RegionAreaSummary;
 import 'package:memolanes/common/achievement_regions.dart';
+import 'package:memolanes/common/async_load_token.dart';
+import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/achievement/region.dart' show RegionEntity;
-import 'package:memolanes/src/rust/api/achievement.dart' as achievement;
+import 'package:memolanes/src/rust/api/achievement.dart'
+    show GeoEntityId, RegionGeometry, regionGeometry;
+import 'package:memolanes/src/rust/api/api.dart' show MapRendererProxy;
 
 /// Ancestors stay live so Back sees refreshes completed in a child.
 class _RegionLevel {
-  _RegionLevel([this.parent]);
+  _RegionLevel([this.id]);
 
-  final achievement.GeoEntityId? parent;
-  achievement.RegionGeometry? parentOutline;
-  RegionRows rows = const {};
-  bool hasStats = false;
+  final GeoEntityId? id;
+  RegionGeometry? outline;
   AchievementRegionSort sort = AchievementRegionSort.area;
   Object? error;
   Future<RegionRows>? request;
+
+  // The flag grid stays in area order even when the ranking is by coverage.
+  RegionRows? byArea;
+  RegionRows? byCoverage;
+
+  RegionRows get rows {
+    final areas = byArea;
+    if (areas == null) return const {};
+    if (sort == AchievementRegionSort.area) return areas;
+    return byCoverage ??= sort.rank(areas);
+  }
 }
 
 /// Keeps the region hierarchy and the shared map's selection in sync.
@@ -24,61 +35,61 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   AchievementRegionExplorerController({
     WorldviewManager? worldviewManager,
     required this._loadRoot,
+    RegionRows? initialCountries,
+    this._loadGroundMap = loadAchievementGroundMap,
     this._loadChildren = loadAchievementRegionChildren,
     this._loadGeometry,
-  }) : worldviewManager = worldviewManager ?? WorldviewManager.instance {
-    this.worldviewManager.activating.addListener(openRoot);
+  }) : _worldview = worldviewManager ?? WorldviewManager.instance {
+    _current.byArea = initialCountries;
+    _worldview.activating.addListener(openRoot);
   }
 
-  final WorldviewManager worldviewManager;
+  final WorldviewManager _worldview;
   // The store already filters and ranks the root for the flag grid.
   final Future<RegionRows> Function() _loadRoot;
-  final Future<RegionRows> Function(achievement.GeoEntityId) _loadChildren;
-  final Future<achievement.RegionGeometry?> Function(achievement.GeoEntityId)?
-  _loadGeometry;
+  final Future<MapRendererProxy?> Function() _loadGroundMap;
+  final _mapLoad = AsyncLoadToken();
+  MapRendererProxy? _groundMap;
+  MapRendererProxy? get groundMap => _groundMap;
+  final Future<RegionRows> Function(GeoEntityId) _loadChildren;
+  final Future<RegionGeometry?> Function(GeoEntityId)? _loadGeometry;
   final _levels = [_RegionLevel()];
-  _RegionLevel get _level => _levels.last;
   bool _showCountryList = false;
   bool _collapsed = false;
-  int _selectionGeneration = 0;
-  bool get _activating => worldviewManager.activating.value;
+  Object? _geometryRequest;
   bool _disposed = false;
-  achievement.GeoEntityId? _pendingCountry;
   Future<void>? _geometryRepair;
 
-  RegionRows get rows => _level.rows;
-  bool get hasRegionStats => _level.hasStats;
-  AchievementRegionSort get sortMode => _level.sort;
-  achievement.GeoEntityId? selectedId;
-  achievement.RegionGeometry? outline;
-  Object? get listError => _level.error;
+  bool get _activating => _worldview.activating.value;
+  _RegionLevel get _current => _levels.last;
+
+  // A leaf keeps its parent's list and sort order when opened.
+  bool get _isLeaf => selectedEntity?.hasChildren == false;
+  _RegionLevel get _list => _isLeaf ? _levels[depth - 1] : _current;
+
+  String get worldviewId => _worldview.currentWorldview.id;
+  int get depth => _levels.length - 1;
+  GeoEntityId? get selectedId => _current.id;
+  RegionEntity? get selectedEntity =>
+      depth == 0 ? null : _levels[depth - 1].byArea![selectedId];
+  GeoEntityId? get parent => _list.id;
+  RegionRows? get countries => _levels.first.byArea;
+  RegionRows get rows => _list.rows;
+  AchievementRegionSort get sortMode => _list.sort;
+  Object? get listError => _list.error;
+  bool get isLoading => _list.request != null;
+
+  RegionGeometry? get outline => _current.outline;
   Object? geometryError;
-  bool get isLoading => _level.request != null;
-  bool isGeometryLoading = false;
+  bool get isGeometryLoading => _geometryRequest != null;
   int cameraRevision = 0;
 
   bool get collapsed => _collapsed;
-  bool get showingRegions => _showCountryList || selectedId != null;
-  achievement.GeoEntityId? get parent => _level.parent;
-  int get depth => _levels.length - 1;
-  RegionEntity? get selectedEntity =>
-      rows[selectedId] ?? (depth > 0 ? _levels[depth - 1].rows[parent] : null);
-
+  bool get showingRegions => _showCountryList || depth > 0;
   bool get canTakeScreenshot =>
-      collapsed && outline != null && selectedEntity != null;
-
-  RegionAreaSummary? get selectedSummary {
-    final entity = selectedEntity;
-    if (entity == null) return null;
-    return RegionAreaSummary.fromEntity(
-      entity,
-      worldviewManager.currentWorldview.id,
-      showFlag: false,
-    );
-  }
+      collapsed && outline != null && _groundMap != null;
 
   void toggleCollapsed() {
-    _pendingCountry = null;
     _collapsed = !_collapsed;
     if (outline != null) cameraRevision++;
     notifyListeners();
@@ -89,15 +100,13 @@ class AchievementRegionExplorerController extends ChangeNotifier {
       toggleCollapsed();
       return true;
     }
-    _pendingCountry = null;
     if (!showingRegions) return false;
-    if (selectedId == null) {
-      _showCountryList = false;
-    } else if (selectedId == parent) {
-      // Only regions with subdivisions pushed another level.
+    if (depth > 0) {
       _levels.removeLast();
+    } else {
+      _showCountryList = false;
     }
-    _focus(parent);
+    _focusCurrent();
     return true;
   }
 
@@ -106,136 +115,110 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     _levels
       ..clear()
       ..add(_RegionLevel());
-    _clearSelection();
-    refresh();
+    if (!_activating) _loadRows(_current);
+    _focusCurrent();
   }
 
   /// Refresh the visible list and its ancestors without moving the camera.
   void refresh() {
     if (_disposed) return;
-    if (!_activating) {
-      for (final level in _levels) {
-        _loadRows(level);
-      }
+    _refreshGroundMap();
+    if (_activating) return;
+    final lists = _isLeaf ? _levels.take(depth) : _levels;
+    for (final level in lists) {
+      _loadRows(level);
     }
     notifyListeners();
   }
 
-  void select(achievement.GeoEntityId id) {
-    if (_disposed || _activating) return;
-    _pendingCountry = null;
-    if (id == selectedId) return;
-    final row = rows[id];
-    if (row == null) {
-      // The overview can show cached flags before the country list arrives.
-      if (parent == null && isLoading) _pendingCountry = id;
-      return;
+  Future<void> _refreshGroundMap() async {
+    final token = _mapLoad.begin();
+    try {
+      final map = await _loadGroundMap();
+      if (_disposed || !_mapLoad.isActive(token)) return;
+      _groundMap = map;
+      notifyListeners();
+    } catch (error, stackTrace) {
+      log.error('Loading achievement ground map failed: $error', stackTrace);
     }
-    // Fetch subdivisions and the boundary independently.
-    if (row.hasChildren) {
-      _levels.add(_RegionLevel(id));
-      _loadRows(_level);
-    }
-    _focus(id);
+  }
+
+  void select(GeoEntityId id) {
+    if (id == selectedId || _activating) return;
+    // A refresh can remove a row between pointer down and tap.
+    final row = _list.byArea?[id];
+    if (row == null) return;
+    if (_isLeaf) _levels.removeLast();
+    _levels.add(_RegionLevel(id));
+    if (row.hasChildren) _loadRows(_current);
+    _focusCurrent();
   }
 
   void showCountryRanking() {
-    if (parent != null) return;
     _showCountryList = true;
-    _clearSelection();
     notifyListeners();
   }
 
-  void _focus(achievement.GeoEntityId? id) {
-    _clearSelection();
-    if (id != null) {
-      selectedId = id;
-      if (id == parent && _level.parentOutline != null) {
-        outline = _level.parentOutline;
-        cameraRevision++;
-      } else {
-        _readGeometry(id);
-      }
+  void _focusCurrent() {
+    _geometryRequest = null;
+    geometryError = null;
+    if (outline != null) {
+      cameraRevision++;
+    } else if (selectedId case final id?) {
+      _readGeometry(id);
     }
     notifyListeners();
   }
 
   void changeSort(AchievementRegionSort mode) {
-    if (_activating || sortMode == mode) return;
-    _level.sort = mode;
-    _level.rows = mode.rank(rows);
+    if (sortMode == mode) return;
+    _list.sort = mode;
     notifyListeners();
-  }
-
-  void _clearSelection() {
-    _selectionGeneration++;
-    _pendingCountry = null;
-    selectedId = null;
-    outline = null;
-    geometryError = null;
-    isGeometryLoading = false;
   }
 
   void retrySelectedGeometry() {
-    final id = selectedId;
-    if (_activating || id == null || geometryError == null) return;
-    _readGeometry(id, repair: true);
-    notifyListeners();
+    if (_activating || geometryError == null) return;
+    _geometryRepair = _worldview
+        .repairGeoData(_worldview.currentWorldview)
+        .whenComplete(() {
+          _geometryRepair = null;
+        });
+    _focusCurrent();
   }
 
-  Future<void> _repairGeometry() async {
-    final pending = _geometryRepair ??= worldviewManager.repairGeoData(
-      worldviewManager.currentWorldview,
-    );
+  Future<void> _readGeometry(GeoEntityId id) async {
+    final request = Object();
+    _geometryRequest = request;
+    bool isCurrent() => !_disposed && request == _geometryRequest;
     try {
-      await pending;
-    } finally {
-      if (identical(_geometryRepair, pending)) _geometryRepair = null;
-    }
-  }
-
-  Future<void> _readGeometry(
-    achievement.GeoEntityId id, {
-    bool repair = false,
-  }) async {
-    final selection = ++_selectionGeneration;
-    isGeometryLoading = true;
-    geometryError = null;
-    bool isCurrent() =>
-        !_disposed &&
-        !_activating &&
-        selection == _selectionGeneration &&
-        selectedId == id;
-    try {
-      if (repair) {
-        await _repairGeometry();
-      } else if (_geometryRepair case final pending?) {
+      // A new selection shares an in-flight repair with the retried one.
+      if (_geometryRepair case final pending?) {
         await pending;
+        if (!isCurrent()) return;
       }
-      if (!isCurrent()) return;
       final result =
-          await (_loadGeometry?.call(id) ??
-              achievement.regionGeometry(entityId: id));
+          await (_loadGeometry?.call(id) ?? regionGeometry(entityId: id));
       if (!isCurrent()) return;
       if (result != null &&
           result.entityId == id &&
-          result.worldview == worldviewManager.currentWorldview) {
-        outline = result;
-        if (id == parent) _level.parentOutline = result;
+          result.worldview == _worldview.currentWorldview) {
+        _current.outline = result;
         cameraRevision++;
-      } else {
-        outline = null;
       }
-    } catch (error) {
+    } catch (error, stackTrace) {
+      log.error(
+        'Loading boundary for region ${id.field0} failed: $error',
+        stackTrace,
+      );
       if (!isCurrent()) return;
       geometryError = error;
     }
-    isGeometryLoading = false;
+    _geometryRequest = null;
     notifyListeners();
   }
 
   Future<void> _loadRows(_RegionLevel level) async {
-    final parent = level.parent;
+    final parent = level.id;
     final request = Future<RegionRows>.sync(
       () => parent == null ? _loadRoot() : _loadChildren(parent),
     );
@@ -246,46 +229,39 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     try {
       final result = await request;
       if (!isCurrent()) return;
-      level.hasStats = result.isNotEmpty;
-      level.rows = parent == null && level.sort == AchievementRegionSort.area
+      level.byArea = parent == null
           ? result
-          : level.sort.rank(result);
-    } catch (error) {
+          : AchievementRegionSort.area.rank(result);
+      level.byCoverage = null;
+    } catch (error, stackTrace) {
+      log.error(
+        'Loading regions under ${parent?.field0 ?? 'root'} failed: $error',
+        stackTrace,
+      );
       if (!isCurrent()) return;
       level.error = error;
     }
     level.request = null;
-    if (parent == null && _pendingCountry != null) {
-      final country = _pendingCountry!;
-      _pendingCountry = null;
-      if (level.error == null && level.rows.containsKey(country)) {
-        select(country);
-        return;
-      }
-    }
-    if (level.error == null) {
-      // A removed region invalidates its entire navigation subtree.
-      final index = _levels.indexOf(level);
-      final id = index < depth ? _levels[index + 1].parent : selectedId;
-      if (id != null && id != parent && !level.rows.containsKey(id)) {
-        _levels.removeRange(index + 1, _levels.length);
-        _focus(parent);
-        return;
-      }
+    // A removed region invalidates its entire navigation subtree.
+    final index = _levels.indexOf(level);
+    if (index < depth && !level.rows.containsKey(_levels[index + 1].id)) {
+      _levels.length = index + 1;
+      _focusCurrent();
+      return;
     }
     notifyListeners();
   }
 
   void retryList() {
     if (_activating || listError == null) return;
-    _loadRows(_level);
+    _loadRows(_list);
     notifyListeners();
   }
 
   @override
   void dispose() {
     _disposed = true;
-    worldviewManager.activating.removeListener(openRoot);
+    _worldview.activating.removeListener(openRoot);
     super.dispose();
   }
 }

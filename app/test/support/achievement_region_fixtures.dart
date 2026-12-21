@@ -1,7 +1,11 @@
+import 'package:flutter_test/flutter_test.dart' show Fake;
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
+import 'package:memolanes/src/rust/api/api.dart' show MapRendererProxy;
 import 'package:memolanes/src/rust/utils.dart' show MapBounds;
+
+class FakeGroundMap extends Fake implements MapRendererProxy {}
 
 const regionBounds = MapBounds(west: 0, south: 0, east: 1, north: 1);
 const regionPolygon =

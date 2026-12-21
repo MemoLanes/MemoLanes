@@ -131,7 +131,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
 
   final List<DateTime> _webGlRecoveryReloads = [];
 
-  late final MapFogStyle _selectedMapFogStyle = _loadMapFogStyleFromStorage();
+  late MapFogStyle _selectedMapFogStyle;
 
   // Dev server URL for loading map webview from a local dev server.
   // Usage: flutter run --dart-define=DEV_SERVER=http://ip:port
@@ -196,7 +196,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
-  /// Include gestures that haven't reached the map's idle callback yet.
+  /// Read the live camera before opening a journey, including recent gestures
+  /// that have not reached the throttled map-view callback yet.
   Future<MapView?> getCurrentMapView() async {
     final controller = _webViewController;
     if (controller == null || !_readyForDisplay) return _currentRoughMapView;
@@ -321,9 +322,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         throw StateError('Achievement region command not acknowledged');
       }
     } catch (error, stackTrace) {
-      if (!isCurrent()) return;
       log.error('[base_map_webview] Region sync failed: $error', stackTrace);
-      if (outline == null && retryClear) {
+      if (isCurrent() && outline == null && retryClear) {
         unawaited(_syncAchievementRegion(retryClear: false));
       }
     }
@@ -377,6 +377,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     _gpsManager = Provider.of<GpsManager>(context, listen: false);
     _gpsManager.addListener(_updateLocationMarker);
     _currentRoughMapView = widget.initialMapView;
+    _selectedMapFogStyle = _loadMapFogStyleFromStorage();
   }
 
   @override
@@ -431,116 +432,67 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     );
   }
 
+  void _onMapReady(String document) {
+    // Empty IDs are compatibility errors reported before parameter injection.
+    if (_readyForDisplay ||
+        (document.isNotEmpty && document != '$_mapDocument')) {
+      return;
+    }
+    _startupTimer?.cancel();
+    final recoveredAfterReload = _reloadInProgress;
+    setState(() {
+      _reloadInProgress = false;
+      _readyForDisplay = true;
+      _offerRetry = false;
+    });
+    if (document.isEmpty) return;
+
+    _updateLocationMarker();
+    unawaited(_syncMapTapListener());
+    if (_pendingMapDataSync) unawaited(_syncMapDataAndCamera());
+    if (widget.achievementRegion?.outline != null) {
+      unawaited(_syncAchievementRegion());
+    }
+    if (recoveredAfterReload) {
+      log.info('[base_map_webview] Map ready after WebView reload');
+    }
+  }
+
   Future<void> _onWebViewCreated(InAppWebViewController controller) async {
     if (!mounted) return;
     _webViewController = controller;
 
-    WebMessageListener mapListener(
-      String name, {
-      bool Function(WebMessage?)? accept,
-      required OnPostMessageCallback onPostMessage,
-    }) => WebMessageListener(
-      jsObjectName: name,
-      allowedOriginRules: {'*'},
-      onPostMessage: (message, origin, isMainFrame, reply) {
-        if (!mounted || !isMainFrame || accept?.call(message) == false) return;
-        onPostMessage(message, origin, isMainFrame, reply);
-      },
-    );
-
-    // Add web message listeners (JS channels) before loading the page.
-    // These create window.channelName.postMessage(str) objects on the JS side,
-    // matching the calling convention of webview_flutter's addJavaScriptChannel.
-    await Future.wait([
-      if (widget.onMapAttributionChanged != null)
+    // Built-in map channels post strings from the main frame.
+    Future<void> listen(String name, ValueChanged<String> handle) =>
         controller.addWebMessageListener(
-          mapListener(
-            'onMapAttributionChanged',
-            onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-              widget.onMapAttributionChanged?.call(message?.data == 'true');
+          WebMessageListener(
+            jsObjectName: name,
+            allowedOriginRules: {'*'},
+            onPostMessage: (message, _, isMainFrame, _) {
+              if (!mounted || !isMainFrame) return;
+              final data = message?.data;
+              if (data is String) handle(data);
             },
           ),
-        ),
-      controller.addWebMessageListener(
-        mapListener(
-          'onMapTap',
-          accept: (_) => _readyForDisplay,
-          onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            widget.onMapTap?.call();
-          },
-        ),
-      ),
-      controller.addWebMessageListener(
-        mapListener(
-          'onMapMoved',
-          accept: (_) => _readyForDisplay,
-          onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            if (widget.achievementRegion?.outline != null) {
-              _userMovedRegion = true;
-            }
-            widget.onMapMoved?.call();
-          },
-        ),
-      ),
-      controller.addWebMessageListener(
-        mapListener(
-          'readyForDisplay',
-          // A late message from the previous page must not finish a reload.
-          // Early platform errors can arrive before the document ID is set.
-          accept: (message) =>
-              !_readyForDisplay &&
-              (message?.data == '$_mapDocument' || message?.data == ''),
-          onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            _startupTimer?.cancel();
-            final recoveredAfterReload = _reloadInProgress;
-            _reloadInProgress = false;
-            _updateLocationMarker();
-            _setStateIfMounted(() {
-              _readyForDisplay = true;
-              _offerRetry = false;
-            });
-            unawaited(_syncMapTapListener());
-            if (_pendingMapDataSync) unawaited(_syncMapDataAndCamera());
-            if (widget.achievementRegion?.outline != null) {
-              unawaited(_syncAchievementRegion());
-            }
-            if (recoveredAfterReload) {
-              log.info('[base_map_webview] Map ready after WebView reload');
-            }
-          },
-        ),
-      ),
-      controller.addWebMessageListener(
-        mapListener(
-          'onWebGLContextEvent',
-          onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            final data = message?.data;
-            _handleWebGlContextEvent(data is String ? data : data.toString());
-          },
-        ),
-      ),
-      controller.addWebMessageListener(
-        mapListener(
-          'onMapViewChanged',
-          onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            final data = message?.data;
-            if (data is String) {
-              _handleMapViewPush(data);
-            }
-          },
-        ),
-      ),
-      controller.addWebMessageListener(
-        mapListener(
-          'onMapZoomChanged',
-          onPostMessage: (message, sourceOrigin, isMainFrame, replyProxy) {
-            final data = message?.data;
-            if (data is String) {
-              _handleMapZoomPush(data);
-            }
-          },
-        ),
-      ),
+        );
+
+    await Future.wait([
+      if (widget.onMapAttributionChanged != null)
+        listen('onMapAttributionChanged', (value) {
+          widget.onMapAttributionChanged?.call(value == 'true');
+        }),
+      listen('onMapTap', (_) {
+        if (_readyForDisplay) widget.onMapTap?.call();
+      }),
+      listen('onMapMoved', (_) {
+        if (!_readyForDisplay) return;
+        if (widget.achievementRegion?.outline != null) _userMovedRegion = true;
+        widget.onMapMoved?.call();
+      }),
+      listen('readyForDisplay', _onMapReady),
+      listen('onWebGLContextEvent', _handleWebGlContextEvent),
+      listen('onMapViewChanged', _handleMapViewPush),
+      listen('onMapZoomChanged', _handleMapZoomPush),
       for (final channel in widget.extraJavaScriptChannels)
         controller.addWebMessageListener(
           WebMessageListener(
@@ -662,24 +614,21 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
         _currentRoughMapView = mapView;
         widget.onRoughMapViewUpdate?.call(mapView);
       }
-    } catch (e) {
-      log.error('[base_map_webview] invalid mapView push: $message, error=$e');
+    } catch (error, stackTrace) {
+      log.error(
+        '[base_map_webview] Invalid map view: $message, error=$error',
+        stackTrace,
+      );
     }
   }
 
   void _handleMapZoomPush(String message) {
-    try {
-      final int? zoom = int.tryParse(message);
-
-      if (zoom == null) {
-        log.error('[base_map_webview] zoom is not a valid integer: $message');
-        return;
-      }
-
-      widget.onMapZoomChanged?.call(zoom);
-    } catch (e) {
-      log.error('[base_map_webview] error parsing zoom: $message, error=$e');
+    final zoom = int.tryParse(message);
+    if (zoom == null) {
+      log.error('[base_map_webview] Invalid map zoom: $message');
+      return;
     }
+    widget.onMapZoomChanged?.call(zoom);
   }
 
   void _handleWebGlContextEvent(String message) {
@@ -710,9 +659,10 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       }
 
       log.warning('[base_map_webview] Unknown WebGL context event: $message');
-    } catch (e) {
+    } catch (error, stackTrace) {
       log.error(
-        '[base_map_webview] Invalid WebGL context event: $message, error=$e',
+        '[base_map_webview] Invalid WebGL context event: $message, error=$error',
+        stackTrace,
       );
     }
   }
@@ -852,13 +802,14 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           },
           onLoadStart: (controller, url) {
             if (!mounted) return;
-            widget.onMapAttributionChanged?.call(false);
-            if (!_readyForDisplay) _watchStartup();
-          },
-          onLoadStop: (controller, url) {
-            if (!mounted) return;
             _mapDocument++;
             if (_readyForDisplay) setState(() => _readyForDisplay = false);
+            _watchStartup();
+            widget.onMapAttributionChanged?.call(false);
+          },
+          onLoadStop: (controller, url) {
+            // A compatibility error can already be visible before injection.
+            if (!mounted || _readyForDisplay) return;
             debugPrint('Page finished loading: $url');
             _injectApiEndpoint();
           },

@@ -7,6 +7,7 @@ import 'package:memolanes/common/component/cards/empty_state_card.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
 import 'package:memolanes/constants/app_typography.dart';
+import 'package:memolanes/src/rust/achievement/region.dart' show RegionEntity;
 import 'package:memolanes/theme/app_colors.dart';
 
 class AchievementRegionList extends StatelessWidget {
@@ -16,14 +17,21 @@ class AchievementRegionList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final worldview = controller.worldviewManager.currentWorldview.id;
-    final item = controller.selectedSummary;
+    final item = controller.selectedEntity;
     final summary = item == null
         ? null
         : _SelectedArea(controller: controller, item: item);
-    if (summary != null && controller.selectedEntity?.hasChildren == false) {
+    if (summary != null && !summary.item.hasChildren) {
       return _leafDetails(context, summary);
     }
+
+    final listContent = [
+      if (controller.rows.isNotEmpty) ...[
+        _sortControl(context),
+        const SizedBox(height: 12),
+      ],
+      OptionCard(useSafeArea: false, children: _rows(context)),
+    ];
     return LayoutBuilder(
       builder: (context, constraints) {
         // On short panels the summary scrolls with the subdivisions.
@@ -41,16 +49,7 @@ class AchievementRegionList extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
                   child: summary,
                 ),
-              if (controller.rows.isEmpty)
-                _listPlaceholder(context)
-              else ...[
-                AchievementRegionSortControl(
-                  value: controller.sortMode,
-                  onChanged: controller.changeSort,
-                ),
-                const SizedBox(height: 12),
-                _regionCard(worldview),
-              ],
+              ...listContent,
             ],
           ),
         );
@@ -96,7 +95,9 @@ class AchievementRegionList extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 24),
                 child: EmptyStateCard(
                   icon: Icons.map_outlined,
-                  title: context.tr('achievement.region_list.no_subdivisions'),
+                  title: context.tr(
+                    'achievement.region_list.region_unsupported',
+                  ),
                 ),
               ),
             ),
@@ -106,47 +107,80 @@ class AchievementRegionList extends StatelessWidget {
     );
   }
 
-  Widget _regionCard(String worldview) {
+  List<Widget> _rows(BuildContext context) {
     final countries = controller.parent == null;
-    final reserveChevronSpace = controller.rows.values.any(
-      (row) => row.hasChildren,
-    );
-    return OptionCard(
-      useSafeArea: false,
-      children: [
-        for (final row in controller.rows.entries)
-          _RegionAreaListTile(
-            item: RegionAreaSummary.fromEntity(
-              row.value,
-              worldview,
-              showFlag: countries,
-            ),
-            showIcon: countries,
-            reserveChevronSpace: reserveChevronSpace,
-            hasChildren: row.value.hasChildren,
-            onTap: () => controller.select(row.key),
+    final rows = controller.rows;
+    if (rows.isEmpty) {
+      if (controller.isLoading) {
+        return List.filled(
+          6,
+          _RegionAreaListSkeletonTile(countries: countries),
+        );
+      }
+      if (controller.listError != null) {
+        return [
+          _RegionAreaListMessage(
+            text: context.tr('achievement.region_list.error'),
+            onRetry: controller.retryList,
           ),
-      ],
-    );
+        ];
+      }
+      final message = countries
+          ? 'achievement.countries.empty'
+          : 'achievement.region_list.region_empty';
+      return [_RegionAreaListMessage(text: context.tr(message))];
+    }
+
+    final worldview = controller.worldviewId;
+    final reserveChevronSpace = rows.values.any((row) => row.hasChildren);
+    return [
+      for (final row in rows.entries)
+        _RegionAreaListTile(
+          item: row.value,
+          name: row.value.displayName(worldview),
+          showIcon: countries,
+          reserveChevronSpace: reserveChevronSpace,
+          onTap: () => controller.select(row.key),
+        ),
+    ];
   }
 
-  Widget _listPlaceholder(BuildContext context) {
-    final countries = controller.parent == null;
-    if (controller.isLoading) {
-      return _RegionAreaListSkeleton(
-        showIcons: countries,
-        showChevron: countries,
-      );
-    }
-    if (controller.listError != null) {
-      return _RegionAreaListErrorCard(onRetry: controller.retryList);
-    }
-    final message = countries
-        ? 'achievement.countries.empty'
-        : controller.hasRegionStats
-        ? 'achievement.region_list.region_empty'
-        : 'achievement.region_list.region_unsupported';
-    return _RegionAreaListEmptyCard(text: context.tr(message));
+  Widget _sortControl(BuildContext context) {
+    return SegmentedButton<AchievementRegionSort>(
+      expandedInsets: EdgeInsets.zero,
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(
+          value: AchievementRegionSort.area,
+          label: Text(context.tr('achievement.region_list.sort_area')),
+        ),
+        ButtonSegment(
+          value: AchievementRegionSort.coverage,
+          label: Text(context.tr('achievement.region_list.sort_coverage')),
+        ),
+      ],
+      selected: {controller.sortMode},
+      onSelectionChanged: (selected) => controller.changeSort(selected.first),
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return context.appColors.softGreen;
+          }
+          return context.appColors.surfaceColor;
+        }),
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return context.appColors.deepGreen;
+          }
+          return context.appColors.mutedInkColor;
+        }),
+        side: WidgetStatePropertyAll(
+          BorderSide(color: context.appColors.lineColor),
+        ),
+        textStyle: const WidgetStatePropertyAll(AppTypography.label),
+        visualDensity: VisualDensity.compact,
+      ),
+    );
   }
 }
 
@@ -165,7 +199,7 @@ Widget _areaLine(List<Widget> children) => FittedBox(
 class _SelectedArea extends StatelessWidget {
   const _SelectedArea({required this.controller, required this.item});
   final AchievementRegionExplorerController controller;
-  final RegionAreaSummary item;
+  final RegionEntity item;
 
   @override
   Widget build(BuildContext context) {
@@ -178,7 +212,7 @@ class _SelectedArea extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          item.name,
+          item.displayName(controller.worldviewId),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: AppTypography.compactPageTitle.copyWith(
@@ -232,67 +266,17 @@ class _SelectedArea extends StatelessWidget {
   }
 }
 
-class AchievementRegionSortControl extends StatelessWidget {
-  const AchievementRegionSortControl({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final AchievementRegionSort value;
-  final ValueChanged<AchievementRegionSort> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SegmentedButton<AchievementRegionSort>(
-      expandedInsets: EdgeInsets.zero,
-      showSelectedIcon: false,
-      segments: [
-        ButtonSegment(
-          value: AchievementRegionSort.area,
-          label: Text(context.tr('achievement.region_list.sort_area')),
-        ),
-        ButtonSegment(
-          value: AchievementRegionSort.coverage,
-          label: Text(context.tr('achievement.region_list.sort_coverage')),
-        ),
-      ],
-      selected: {value},
-      onSelectionChanged: (selected) => onChanged(selected.first),
-      style: ButtonStyle(
-        backgroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return context.appColors.softGreen;
-          }
-          return context.appColors.surfaceColor;
-        }),
-        foregroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return context.appColors.deepGreen;
-          }
-          return context.appColors.mutedInkColor;
-        }),
-        side: WidgetStatePropertyAll(
-          BorderSide(color: context.appColors.lineColor),
-        ),
-        textStyle: const WidgetStatePropertyAll(AppTypography.label),
-        visualDensity: VisualDensity.compact,
-      ),
-    );
-  }
-}
-
 class _RegionAreaListTile extends StatelessWidget {
   const _RegionAreaListTile({
     required this.item,
+    required this.name,
     required this.showIcon,
     required this.reserveChevronSpace,
-    required this.hasChildren,
     required this.onTap,
   });
 
-  final RegionAreaSummary item;
-  final bool hasChildren;
+  final RegionEntity item;
+  final String name;
   final VoidCallback onTap;
   final bool showIcon;
   final bool reserveChevronSpace;
@@ -307,7 +291,7 @@ class _RegionAreaListTile extends StatelessWidget {
       overflowSpacing: 4,
       children: [
         Text(
-          item.name,
+          name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: AppTypography.subpageTitle.copyWith(
@@ -340,59 +324,58 @@ class _RegionAreaListTile extends StatelessWidget {
     return Semantics(
       container: true,
       button: true,
-      label: context.tr(
-        'achievement.region_explorer.select',
-        args: [item.name],
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (showIcon) ...[
-                  item.flagCountryCode == null
-                      ? Container(
-                          width: 42,
-                          height: 42,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: context.appColors.softGreen,
-                            border: Border.all(
-                              color: context.appColors.lineColor,
-                            ),
+      label: context.tr('achievement.region_explorer.select', args: [name]),
+      child: _content(context),
+    );
+  }
+
+  Widget _content(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (showIcon) ...[
+                item.isoA3Eh == null
+                    ? Container(
+                        width: 42,
+                        height: 42,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: context.appColors.softGreen,
+                          border: Border.all(
+                            color: context.appColors.lineColor,
                           ),
-                          child: Icon(
-                            Icons.public_rounded,
-                            color: context.appColors.deepGreen,
-                            size: 23,
-                          ),
-                        )
-                      : AchievementCountryFlagBadge(
-                          countryCode: item.flagCountryCode!,
                         ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(child: _metrics(context)),
-                if (reserveChevronSpace) ...[
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 22,
-                    child: !hasChildren
-                        ? null
-                        : Icon(
-                            Icons.chevron_right_rounded,
-                            color: context.appColors.mutedInkColor,
-                            size: 22,
-                          ),
-                  ),
-                ],
+                        child: Icon(
+                          Icons.public_rounded,
+                          color: context.appColors.deepGreen,
+                          size: 23,
+                        ),
+                      )
+                    : AchievementCountryFlagBadge(countryCode: item.isoA3Eh!),
+                const SizedBox(width: 12),
               ],
-            ),
+              Expanded(child: _metrics(context)),
+              if (reserveChevronSpace) ...[
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 22,
+                  child: !item.hasChildren
+                      ? null
+                      : Icon(
+                          Icons.chevron_right_rounded,
+                          color: context.appColors.mutedInkColor,
+                          size: 22,
+                        ),
+                ),
+              ],
+            ],
           ),
         ),
       ),
@@ -400,38 +383,10 @@ class _RegionAreaListTile extends StatelessWidget {
   }
 }
 
-class _RegionAreaListSkeleton extends StatelessWidget {
-  const _RegionAreaListSkeleton({
-    required this.showIcons,
-    required this.showChevron,
-  });
-
-  final bool showIcons;
-  final bool showChevron;
-
-  @override
-  Widget build(BuildContext context) {
-    return OptionCard(
-      useSafeArea: false,
-      children: [
-        for (var i = 0; i < 6; i++)
-          _RegionAreaListSkeletonTile(
-            showIcon: showIcons,
-            showChevron: showChevron,
-          ),
-      ],
-    );
-  }
-}
-
 class _RegionAreaListSkeletonTile extends StatelessWidget {
-  const _RegionAreaListSkeletonTile({
-    required this.showIcon,
-    required this.showChevron,
-  });
+  const _RegionAreaListSkeletonTile({required this.countries});
 
-  final bool showIcon;
-  final bool showChevron;
+  final bool countries;
 
   @override
   Widget build(BuildContext context) {
@@ -439,7 +394,7 @@ class _RegionAreaListSkeletonTile extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Row(
         children: [
-          if (showIcon) ...[
+          if (countries) ...[
             const AchievementSkeletonBlock(
               backgroundAlpha: 0.78,
               width: 42,
@@ -467,7 +422,7 @@ class _RegionAreaListSkeletonTile extends StatelessWidget {
               ],
             ),
           ),
-          if (showChevron) ...[
+          if (countries) ...[
             const SizedBox(width: 8),
             const AchievementSkeletonBlock(
               backgroundAlpha: 0.78,
@@ -481,66 +436,39 @@ class _RegionAreaListSkeletonTile extends StatelessWidget {
   }
 }
 
-class _RegionAreaListEmptyCard extends StatelessWidget {
-  const _RegionAreaListEmptyCard({required this.text});
+class _RegionAreaListMessage extends StatelessWidget {
+  const _RegionAreaListMessage({required this.text, this.onRetry});
 
   final String text;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    return OptionCard(
-      useSafeArea: false,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
-          child: Text(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+      child: Column(
+        children: [
+          Text(
             text,
             textAlign: TextAlign.center,
             style: AppTypography.supporting.copyWith(
               color: context.appColors.mutedInkColor,
             ),
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RegionAreaListErrorCard extends StatelessWidget {
-  const _RegionAreaListErrorCard({required this.onRetry});
-
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return OptionCard(
-      useSafeArea: false,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
-          child: Column(
-            children: [
-              Text(
-                context.tr('achievement.region_list.error'),
-                textAlign: TextAlign.center,
-                style: AppTypography.supporting.copyWith(
-                  color: context.appColors.mutedInkColor,
-                ),
+          if (onRetry != null) ...[
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(context.tr('achievement.region_list.retry')),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: context.appColors.deepGreen,
+                side: BorderSide(color: context.appColors.primaryGreen),
               ),
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: Text(context.tr('achievement.region_list.retry')),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: context.appColors.deepGreen,
-                  side: BorderSide(color: context.appColors.primaryGreen),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

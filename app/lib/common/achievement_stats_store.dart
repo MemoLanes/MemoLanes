@@ -18,33 +18,8 @@ class AchievementAreaStats {
   final double groundKm2;
   final double flightKm2;
 
-  double get groundShare => _safeShare(groundKm2, totalKm2);
-  double get flightShare => _safeShare(flightKm2, totalKm2);
-
-  bool approximatelyEquals(
-    AchievementAreaStats other, {
-    double epsilonKm2 = 0.000001,
-  }) {
-    return (totalKm2 - other.totalKm2).abs() < epsilonKm2 &&
-        (groundKm2 - other.groundKm2).abs() < epsilonKm2 &&
-        (flightKm2 - other.flightKm2).abs() < epsilonKm2;
-  }
-
-  static double _safeShare(double value, double total) {
-    if (total <= 0) return 0;
-    return (value / total).clamp(0, 1).toDouble();
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is AchievementAreaStats &&
-        totalKm2 == other.totalKm2 &&
-        groundKm2 == other.groundKm2 &&
-        flightKm2 == other.flightKm2;
-  }
-
-  @override
-  int get hashCode => Object.hash(totalKm2, groundKm2, flightKm2);
+  double get groundShare => areaFraction(groundKm2, totalKm2);
+  double get flightShare => areaFraction(flightKm2, totalKm2);
 }
 
 class AchievementStatsStore extends ChangeNotifier {
@@ -58,28 +33,20 @@ class AchievementStatsStore extends ChangeNotifier {
   AchievementAreaStats? _stats;
   RegionRows? _countries;
   Object? _areaStatsError;
-  Object? _countryStatsError;
   Future<void>? _areaInFlight;
-  Future<void>? _countryStatsInFlight;
+  Future<RegionRows>? _countryInFlight;
 
   AchievementAreaStats? get stats => _stats;
-  RegionRows get countries => _countries ?? const {};
+  RegionRows? get countries => _countries;
   Object? get areaStatsError => _areaStatsError;
-  Object? get countryStatsError => _countryStatsError;
-  bool get isLoading => isAreaStatsLoading || isCountryStatsLoading;
   bool get isAreaStatsLoading => _areaInFlight != null;
-  bool get isCountryStatsLoading => _countryStatsInFlight != null;
-  bool get hasStats => _stats != null;
-  bool get hasCountryStats => _countries != null;
 
   // Invalidate both cached rows and pending reads before switching.
   void _onActivation() {
     if (!_worldview.activating.value) return;
     _countryGeneration++;
-    _countryStatsInFlight = null;
+    _countryInFlight = null;
     _countries = null;
-    _countryStatsError = null;
-    notifyListeners();
   }
 
   @override
@@ -90,83 +57,47 @@ class AchievementStatsStore extends ChangeNotifier {
     super.dispose();
   }
 
-  /// The overview and ranking share the same visited countries in area order.
-  Future<RegionRows> loadCountryRows() async {
-    await _refreshCountryStats();
-    if (!hasCountryStats && _countryStatsError != null) {
-      throw _countryStatsError!;
-    }
-    return countries;
-  }
-
   Future<void> refreshAreaStats() {
     final inFlight = _areaInFlight;
     if (inFlight != null) return inFlight;
 
     _areaStatsError = null;
-    final future = _loadAndUpdateAreaStats();
+    final future = _loadAreaStats();
     _areaInFlight = future;
     notifyListeners();
     return future;
   }
 
-  Future<void> _refreshCountryStats() {
-    if (_worldview.activating.value) return Future.value();
-    final inFlight = _countryStatsInFlight;
-    if (inFlight != null) return inFlight;
-
-    _countryStatsError = null;
-    final future = _loadAndUpdateCountryStats(_countryGeneration);
-    _countryStatsInFlight = future;
-    notifyListeners();
-    return future;
+  /// The overview and ranking share the same visited countries in area order.
+  Future<RegionRows> loadCountryRows() {
+    return _countryInFlight ??= _loadCountries(_countryGeneration);
   }
 
-  Future<void> _loadAndUpdateAreaStats() async {
-    var didChange = false;
-
+  Future<void> _loadAreaStats() async {
     try {
-      final nextStats = await _fetchAreaStats();
-      final currentStats = _stats;
-      if (currentStats == null ||
-          !currentStats.approximatelyEquals(nextStats)) {
-        _stats = nextStats;
-        didChange = true;
-      }
+      _stats = await _fetchAreaStats();
     } catch (error, stackTrace) {
-      log.error('load achievement stats failed: $error', stackTrace);
+      log.error('Loading achievement area failed: $error', stackTrace);
       _areaStatsError = error;
-      didChange = true;
     }
-
     if (_areaInFlight == null) return; // Disposed during the read.
     _areaInFlight = null;
-    if (didChange) notifyListeners();
+    notifyListeners();
   }
 
-  Future<void> _loadAndUpdateCountryStats(int generation) async {
-    var didChange = false;
-
+  Future<RegionRows> _loadCountries(int generation) async {
     try {
       final view = await achievement_api.regionLevelView(
         layer: AchievementLayer.default_,
         level: RegionKind.admin0,
       );
-      if (generation != _countryGeneration) return;
-      final next = AchievementRegionSort.area.rank(view.entries);
-      if (!mapEquals(_countries, next)) {
-        _countries = Map.unmodifiable(next);
-        didChange = true;
-      }
-    } catch (error, stackTrace) {
-      if (generation != _countryGeneration) return;
-      log.error('load achievement countries failed: $error', stackTrace);
-      _countryStatsError = error;
-      didChange = true;
+      if (generation != _countryGeneration) return const {};
+      return _countries = Map.unmodifiable(
+        AchievementRegionSort.area.rank(view.entries),
+      );
+    } finally {
+      if (generation == _countryGeneration) _countryInFlight = null;
     }
-
-    _countryStatsInFlight = null;
-    if (didChange) notifyListeners();
   }
 
   Future<AchievementAreaStats> _fetchAreaStats() async {
