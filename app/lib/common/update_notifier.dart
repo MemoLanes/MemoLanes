@@ -1,18 +1,14 @@
 import 'package:flutter/foundation.dart';
-import 'package:memolanes/common/log.dart';
 import 'package:memolanes/src/rust/api/api.dart' show AppUpdate, AppUpdateLevel;
 
 typedef UpdateFetcher = Future<AppUpdate?> Function({required bool force});
 
 class UpdateNotifier extends ChangeNotifier {
-  UpdateNotifier({Future<AppUpdate?>? cached, this._ready, this._fetch}) {
-    _cacheReady = cached == null ? null : _readCache(cached);
-  }
+  UpdateNotifier({AppUpdate? initialUpdate, this._fetch})
+    : _update = initialUpdate;
 
-  final Future<void>? _ready;
   final UpdateFetcher? _fetch;
   AppUpdate? _update;
-  late final Future<void>? _cacheReady;
   Future<void>? _pendingCheck;
 
   AppUpdate? get update => _update;
@@ -32,21 +28,11 @@ class UpdateNotifier extends ChangeNotifier {
 
   Future<void> _check(UpdateFetcher fetch, bool force) async {
     try {
-      await _ready;
-      await _cacheReady;
-      _update = await fetch(force: force);
+      // Register the pending check before fetch can throw synchronously.
+      _update = await Future.microtask(() => fetch(force: force));
     } finally {
       _pendingCheck = null;
       notifyListeners();
-    }
-  }
-
-  Future<void> _readCache(Future<AppUpdate?> snapshot) async {
-    try {
-      _update = await snapshot;
-      notifyListeners();
-    } catch (error, stack) {
-      log.error('Failed to load cached app update: $error', stack);
     }
   }
 }

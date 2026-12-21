@@ -23,12 +23,10 @@ void main() {
   });
 
   test('manual and automatic checks share a pending request', () async {
-    final ready = Completer<void>();
     final response = Completer<AppUpdate?>();
     final requests = <bool>[];
     final warning = _release(AppUpdateLevel.warning);
     final notifier = UpdateNotifier(
-      ready: ready.future,
       fetch: ({required force}) {
         requests.add(force);
         return response.future;
@@ -37,11 +35,6 @@ void main() {
     addTearDown(notifier.dispose);
 
     final manual = notifier.checkForUpdate(force: true);
-    await pumpEventQueue();
-    expect(requests, isEmpty);
-
-    ready.complete();
-    await pumpEventQueue();
     expect(notifier.isChecking, isTrue);
     final automatic = notifier.checkForUpdate();
     response.complete(warning);
@@ -50,36 +43,17 @@ void main() {
     expect(notifier.update, warning);
   });
 
-  test('check waits for the cache before fetching', () async {
-    final cache = Completer<AppUpdate?>();
-    final latest = _release(AppUpdateLevel.warning);
-    var fetched = false;
-    final notifier = UpdateNotifier(
-      cached: cache.future,
-      fetch: ({required force}) async {
-        fetched = true;
-        return latest;
-      },
-    );
-    addTearDown(notifier.dispose);
-    final check = notifier.checkForUpdate();
-    await pumpEventQueue();
-    expect(fetched, isFalse);
-    cache.complete(_release());
-    await check;
-    expect(notifier.update, latest);
-  });
-
-  test('failed checks preserve the cache for retry', () async {
+  test('sync errors preserve the initial update and allow retry', () async {
     final update = _release();
     final notifier = UpdateNotifier(
-      cached: Future.value(update),
-      fetch: ({required force}) async {
+      initialUpdate: update,
+      fetch: ({required force}) {
         if (!force) throw StateError('Network unavailable');
-        return null;
+        return Future.value(null);
       },
     );
     addTearDown(notifier.dispose);
+    expect(notifier.update, update);
     await expectLater(notifier.checkForUpdate(), throwsStateError);
     expect(notifier.isChecking, isFalse);
     expect(notifier.update, update);

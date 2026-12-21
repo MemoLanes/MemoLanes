@@ -105,9 +105,9 @@ void main() {
 
   Future<_NoLocation> pumpRecorder(
     WidgetTester tester,
-    Future<api.AppUpdate?> cache,
+    api.AppUpdate update,
   ) async {
-    await _pumpScene(tester, phone, _OverlayMode.record, cachedUpdate: cache);
+    await _pumpScene(tester, phone, _OverlayMode.record, initialUpdate: update);
     return tester.element(start).read<GpsManager>() as _NoLocation;
   }
 
@@ -122,7 +122,7 @@ void main() {
       tester,
       phone,
       _OverlayMode.record,
-      cachedUpdate: Future.value(reminder),
+      initialUpdate: reminder,
       fetchUpdate: ({required force}) async {
         requests++;
         return null;
@@ -144,27 +144,6 @@ void main() {
     expect(banner, findsNothing);
   });
 
-  testWidgets('a late cache only prompts on the next manual start', (
-    tester,
-  ) async {
-    final cache = Completer<api.AppUpdate?>();
-    final gps = await pumpRecorder(tester, cache.future);
-    await tap(tester, start);
-    expect(gps.starts, 1);
-    expect(title, findsNothing);
-
-    cache.complete(reminder);
-    await tester.pumpAndSettle();
-    expect(title, findsNothing);
-    expect(banner, findsNothing);
-
-    gps.setStatus(GpsRecordingStatus.none);
-    await tester.pumpAndSettle();
-    await tap(tester, start);
-    expect(title, findsOneWidget);
-    expect(gps.starts, 1);
-  });
-
   testWidgets('a pending remote check does not delay recording', (
     tester,
   ) async {
@@ -176,7 +155,7 @@ void main() {
       fetchUpdate: ({required force}) => response.future,
     );
     final context = tester.element(start);
-    final gps = context.read<GpsManager>();
+    final gps = context.read<GpsManager>() as _NoLocation;
     final check = context.read<UpdateNotifier>().checkForUpdate();
     await tester.pump();
     await tap(tester, start);
@@ -187,12 +166,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(title, findsNothing);
     expect(gps.recordingStatus, GpsRecordingStatus.recording);
+
+    gps.setStatus(GpsRecordingStatus.none);
+    await tester.pumpAndSettle();
+    await tap(tester, start);
+    expect(title, findsOneWidget);
+    expect(gps.starts, 1);
   });
 
   testWidgets('warning opens from the banner and never blocks recording', (
     tester,
   ) async {
-    final gps = await pumpRecorder(tester, Future.value(warning));
+    final gps = await pumpRecorder(tester, warning);
     final label = find.text('Update available');
     expect(title, findsNothing);
     await tap(tester, label);
@@ -205,7 +190,7 @@ void main() {
   });
 
   testWidgets('only a new journey prompts, even on double tap', (tester) async {
-    final gps = await pumpRecorder(tester, Future.value(reminder));
+    final gps = await pumpRecorder(tester, reminder);
     final onStart = tester.widget<StartJourneyButton>(start).onPressed!;
     onStart();
     onStart();
@@ -242,7 +227,7 @@ void main() {
       small,
       _OverlayMode.record,
       locale: const Locale('zh', 'CN'),
-      cachedUpdate: Future.value(reminder),
+      initialUpdate: reminder,
     );
     expect(find.text('发现新版本'), findsOneWidget);
     await tap(tester, start);
@@ -270,7 +255,7 @@ void main() {
           textScale: scale,
         ),
         _OverlayMode.record,
-        cachedUpdate: Future.value(reminder),
+        initialUpdate: reminder,
       );
       final bounds = tester.getRect(find.byType(UpdateBanner));
       expect(bounds.center.dx, layout.size.width / 2);
@@ -292,7 +277,7 @@ void main() {
       ),
       _OverlayMode.record,
       locale: const Locale('zh', 'CN'),
-      cachedUpdate: Future.value(reminder),
+      initialUpdate: reminder,
     );
     expect(find.text('发现新版本'), findsNothing);
     expect(find.byType(TrackingButton).hitTestable(), findsOneWidget);
@@ -310,7 +295,7 @@ void main() {
       tester,
       landscape,
       _OverlayMode.record,
-      cachedUpdate: Future.value(reminder),
+      initialUpdate: reminder,
     );
     final tracking = find.byType(TrackingButton);
     final bannerBounds = tester.getRect(find.byType(UpdateBanner));
@@ -1101,7 +1086,7 @@ Future<AppLayout> _pumpScene(
   _Viewport viewport,
   _OverlayMode mode, {
   Widget Function(AppLayout)? overlayBuilder,
-  Future<api.AppUpdate?>? cachedUpdate,
+  api.AppUpdate? initialUpdate,
   UpdateFetcher? fetchUpdate,
   Locale locale = const Locale('en', 'US'),
   bool navigationVisible = true,
@@ -1120,7 +1105,7 @@ Future<AppLayout> _pumpScene(
     textScaler: TextScaler.linear(viewport.textScale),
   );
   final updates = UpdateNotifier(
-    cached: cachedUpdate,
+    initialUpdate: initialUpdate,
     fetch:
         fetchUpdate ??
         ({required force}) async => fail('Unexpected update request'),
