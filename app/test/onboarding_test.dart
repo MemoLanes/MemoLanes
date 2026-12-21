@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
+import 'package:memolanes/body/map/overlay/update_banner.dart';
 import 'package:memolanes/body/onboarding/onboarding_controller.dart';
 import 'package:memolanes/body/onboarding/onboarding_overlay.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart';
@@ -177,6 +178,10 @@ void main() {
             findsOneWidget,
             reason: step.name,
           );
+          if (step == OnboardingStep.recording ||
+              step == OnboardingStep.mapControls) {
+            expect(find.byType(UpdateBanner), findsNothing);
+          }
           final first = tester.getRect(_card);
           if (step != OnboardingStep.achievements &&
               step != OnboardingStep.settings) {
@@ -272,12 +277,14 @@ void main() {
     final result = _tour.show(home);
     await tester.pumpAndSettle();
     expect(_controller(tester).step, OnboardingStep.recording);
+    expect(find.byType(UpdateBanner), findsNothing);
     expect(find.text(home.tr('home.start_new_journey')), findsOneWidget);
     expect(find.text('REC'), findsOneWidget);
     expect(_controller(tester).targetBounds, isNotNull);
     await tester.tap(_next);
     await tester.pumpAndSettle();
     expect(_controller(tester).step, OnboardingStep.mapControls);
+    expect(find.byType(UpdateBanner), findsNothing);
     expect(find.byKey(const ValueKey('record-active')), findsOneWidget);
     await tester.tap(_next);
     await tester.pumpAndSettle();

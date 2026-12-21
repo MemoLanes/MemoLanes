@@ -12,13 +12,13 @@ class BottomNavBar extends StatelessWidget {
     super.key,
     required this.selectedIndex,
     required this.onIndexChanged,
-    required this.hasUpdateNotification,
+    this.hasUpdate = false,
     this.axis = Axis.horizontal,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onIndexChanged;
-  final bool Function() hasUpdateNotification;
+  final bool hasUpdate;
   final Axis axis;
 
   static const _icons = [
@@ -174,7 +174,7 @@ class BottomNavBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(22),
         child: Center(
           child: badges.Badge(
-            showBadge: index == 4 && hasUpdateNotification(),
+            showBadge: index == 4 && hasUpdate,
             position: badges.BadgePosition.topEnd(top: -4, end: -5),
             badgeStyle: badges.BadgeStyle(
               badgeColor: context.appColors.warningColor,

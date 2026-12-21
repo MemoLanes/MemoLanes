@@ -122,6 +122,7 @@
     }
   },
   "common": {
+    "operation_failed": "Operation failed. Please try again.",
     "memolanes": "MemoLanes",
     "ok": "OK",
     "cancel": "Cancel",
@@ -564,6 +565,12 @@
       "system": "Follow system"
     },
     "data_attribution": "Map boundary data © OpenStreetMap contributors, via Overture Maps (ODbL)."
+  },
+  "update": {
+    "available_title": "Update available",
+    "view": "View",
+    "now": "Update now",
+    "not_now": "Not now"
   },
   "privacy": {
     "url": "https://app.memolanes.com/en/privacy/",

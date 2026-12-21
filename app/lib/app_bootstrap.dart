@@ -25,8 +25,8 @@ import 'package:path_provider/path_provider.dart';
 
 enum AppStartupStatus { ready, databaseVersionTooNew }
 
-void delayedInit(UpdateNotifier updateNotifier) {
-  Future.delayed(const Duration(milliseconds: 4000), () async {
+Future<void> delayedInit(UpdateNotifier updateNotifier) {
+  return Future.delayed(const Duration(milliseconds: 4000), () async {
     DeviceInfoPlugin deviceInfo = DeviceInfoPlugin();
     String? manufacturer;
     String? model;
@@ -82,7 +82,13 @@ void delayedInit(UpdateNotifier updateNotifier) {
       }
     }
 
-    doRepeatWork() async {}
+    Future<void> doRepeatWork() async {
+      try {
+        await updateNotifier.checkForUpdate();
+      } catch (error, stackTrace) {
+        log.error('Failed to check for updates: $error', stackTrace);
+      }
+    }
 
     await doRepeatWork();
     Timer.periodic(const Duration(minutes: 10), (_) async {
@@ -101,6 +107,8 @@ class AppBootstrap {
     uiReady: _uiReady.future,
   );
   static bool _didApplyInitialLocale = false;
+
+  static UpdateNotifier createUpdateNotifier() => UpdateNotifier();
 
   static Future<Locale> applyInitialLocale(BuildContext context) async {
     final locale = preferredAppLocale;
@@ -183,7 +191,7 @@ class AppBootstrap {
     );
     AppLifecycleService.instance.start();
 
-    delayedInit(updateNotifier);
+    unawaited(delayedInit(updateNotifier));
   }
 
   /// Runs the home page's startup UI in order, then releases pending shares.
