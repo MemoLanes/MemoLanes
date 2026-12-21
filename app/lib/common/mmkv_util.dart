@@ -18,8 +18,6 @@ class MMKVKey {
       "FirstLaunchSetup.completedVersion";
   static const String onboardingCompletedVersion =
       'Onboarding.onboardingCompletedVersion';
-  static const String lastViewedVersion = 'Update.lastViewedVersion';
-  static const String lastViewedAt = 'Update.lastViewedAt';
   static const String worldviewPreference = "Settings.worldview";
   static const String mapStyle = "mapStyle";
   static const String customBasemaps = "Settings.custom_basemaps";

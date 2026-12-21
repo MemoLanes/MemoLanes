@@ -9,7 +9,6 @@ import 'package:memolanes/body/first_launch_setup.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_lifecycle_service.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
-import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/common/shortcut_handler_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
@@ -23,7 +22,6 @@ import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:provider/provider.dart';
 
 enum AppStartupStatus { ready, databaseVersionTooNew }
 
@@ -110,10 +108,7 @@ class AppBootstrap {
   );
   static bool _didApplyInitialLocale = false;
 
-  static late final Future<void> _initialUpdateCheck;
-
-  static UpdateNotifier createUpdateNotifier() =>
-      UpdateNotifier(channel: 'oss');
+  static UpdateNotifier createUpdateNotifier() => UpdateNotifier();
 
   static Future<Locale> applyInitialLocale(BuildContext context) async {
     final locale = preferredAppLocale;
@@ -196,7 +191,7 @@ class AppBootstrap {
     );
     AppLifecycleService.instance.start();
 
-    _initialUpdateCheck = delayedInit(updateNotifier);
+    unawaited(delayedInit(updateNotifier));
   }
 
   /// Runs the home page's startup UI in order, then releases pending shares.
@@ -232,16 +227,5 @@ class AppBootstrap {
     if (!context.mounted) return;
 
     if (!_uiReady.isCompleted) _uiReady.complete();
-  }
-
-  static Future<void> showStartupUpdateIfNeeded(
-    BuildContext context, {
-    required bool Function() isMapIdle,
-  }) async {
-    if (!context.read<UpdateNotifier>().canCheck) return;
-    await _initialUpdateCheck;
-    if (await _shareImport.hasStartupShare()) return;
-    if (!context.mounted || !isMapIdle()) return;
-    await showStartupWarning(context);
   }
 }

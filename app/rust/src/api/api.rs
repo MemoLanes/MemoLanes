@@ -61,8 +61,6 @@ pub fn short_commit_hash() -> String {
 #[frb(unignore)]
 pub struct AppUpdate {
     pub url: String,
-    pub build: Option<u32>,
-    pub version: Option<String>,
     pub level: Option<String>,
     pub message: HashMap<String, String>,
     pub banner: HashMap<String, String>,

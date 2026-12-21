@@ -4,31 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
-import 'package:memolanes/common/gps_manager.dart';
-import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/log.dart';
-import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/src/rust/api/api.dart' show AppUpdate;
-import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-Future<void> showStartupWarning(BuildContext context) async {
-  final loading = GlobalLoadingManager.instance;
-  if (loading.isNavigationBlocked ||
-      loading.isLoading ||
-      WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
-      ModalRoute.isCurrentOf(context) != true ||
-      context.read<GpsManager>().recordingStatus != GpsRecordingStatus.none) {
-    return;
-  }
-
-  final updates = context.read<UpdateNotifier>();
-  final update = updates.update;
-  if (update != null && updates.warningDue(update)) {
-    await showUpdateDialog(context, update);
-  }
-}
 
 /// Only the explicit start action can return true.
 Future<bool> showUpdateDialog(
@@ -36,13 +15,12 @@ Future<bool> showUpdateDialog(
   AppUpdate update, {
   bool beforeRecording = false,
 }) async {
-  final result = showAppDialog<bool>(
+  final result = await showAppDialog<bool>(
     context,
     builder: (context) =>
         _UpdateDialog(update: update, beforeRecording: beforeRecording),
   );
-  context.read<UpdateNotifier>().markViewed(update);
-  return await result ?? false;
+  return result ?? false;
 }
 
 class _UpdateDialog extends StatelessWidget {
@@ -54,13 +32,6 @@ class _UpdateDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     void dismiss() => popCurrentRoute(context);
-
-    final locale = context.locale;
-    final message = update.message[locale.toLanguageTag()];
-    final changelog = Uri.https(
-      'app.memolanes.com',
-      '/${locale.languageCode}/changelog/',
-    );
 
     Future<void> download() async {
       try {
@@ -81,11 +52,7 @@ class _UpdateDialog extends StatelessWidget {
     final dialog = CommonDialog(
       title: context.tr('update.available_title'),
       markdown: true,
-      content: [
-        if (update.version case final version?) '**$version**',
-        ?message,
-        '[${context.tr('update.view_changelog')}]($changelog)',
-      ].join('\n\n'),
+      content: update.message[context.locale.toLanguageTag()] ?? '',
       buttons: [
         if (!beforeRecording)
           DialogButton(

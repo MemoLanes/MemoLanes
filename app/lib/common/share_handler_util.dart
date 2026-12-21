@@ -59,12 +59,6 @@ class ShareHandlerUtil {
     _initialShareRead = _readInitialShare();
   }
 
-  /// The latest paths stay available after cancellation or import.
-  Future<bool> hasStartupShare() async {
-    await _initialShareRead;
-    return _pendingPaths.value.isNotEmpty;
-  }
-
   /// Runs optional startup UI and lets it listen for shares queued while open.
   Future<void> runBeforeStartupShare(
     Future<void> Function(Listenable shareArrivals) action,

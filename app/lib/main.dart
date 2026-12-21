@@ -194,12 +194,6 @@ class _MyHomePageState extends State<MyHomePage> {
         context,
         showOnboarding: _showStartupTour,
       );
-      if (!mounted) return;
-      await AppBootstrap.showStartupUpdateIfNeeded(
-        context,
-        isMapIdle: () =>
-            _selectedIndex == 0 && _recordOverlay == RecordOverlay.normal,
-      );
     });
   }
 

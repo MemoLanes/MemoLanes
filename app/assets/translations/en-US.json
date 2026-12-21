@@ -569,7 +569,6 @@
   "update": {
     "available_title": "Update available",
     "view": "View",
-    "view_changelog": "See what’s new",
     "now": "Update now",
     "not_now": "Not now"
   },

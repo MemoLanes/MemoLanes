@@ -30,7 +30,6 @@ import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
 import 'package:memolanes/common/component/recording_buttons.dart';
-import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/component/app_calendar_mode_picker.dart';
 import 'package:memolanes/common/component/bottom_nav_bar.dart';
 import 'package:memolanes/common/component/liquid_glass_surface.dart';
@@ -42,7 +41,6 @@ import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/gps_manager.dart';
-import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
@@ -86,17 +84,18 @@ void main() {
   final warning = api.AppUpdate(
     url: 'https://app.memolanes.com/',
     level: 'warning',
-    build: 141,
     banner: const {},
     message: const {},
   );
   final reminder = api.AppUpdate(
     url: 'https://app.memolanes.com/',
     level: 'recording_reminder',
-    build: 140,
-    version: '0.14.0',
     banner: const {'en-US': 'Recording fix available'},
-    message: {'en-US': 'Fixes **recording** on lock.', 'zh-CN': '长正文。' * 160},
+    message: {
+      'en-US': '**0.14.0**\n\nFixes **recording** on lock.\n\n'
+          '[Release notes](https://example.com/notes)',
+      'zh-CN': '${'长正文。' * 160}\n\n[更新详情](https://example.com/zh/notes)',
+    },
   );
   final start = find.byType(StartJourneyButton);
   final banner = find.text('Recording fix available');
@@ -108,7 +107,6 @@ void main() {
     WidgetTester tester,
     Future<api.AppUpdate?> cache,
   ) async {
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await _pumpScene(tester, phone, _OverlayMode.record, cachedUpdate: cache);
     return tester.element(start).read<GpsManager>() as _NoLocation;
   }
@@ -134,7 +132,7 @@ void main() {
     await tap(tester, banner);
     expect(title, findsOneWidget);
     expect(find.text('0.14.0', findRichText: true), findsOneWidget);
-    expect(find.text('See what’s new', findRichText: true), findsOneWidget);
+    expect(find.text('Release notes', findRichText: true), findsOneWidget);
     expect(dialogText('Update now'), findsOneWidget);
     expect(dialogText('Start new journey'), findsNothing);
     await tap(tester, dialogText('Not now'));
@@ -191,48 +189,19 @@ void main() {
     expect(gps.recordingStatus, GpsRecordingStatus.recording);
   });
 
-  testWidgets('a late warning skips a pending manual start', (tester) async {
-    final cache = Completer<api.AppUpdate?>();
-    final gps = await pumpRecorder(tester, cache.future);
-    final permission = Completer<bool>();
-    gps.allowRecording = permission.future;
-    await tap(tester, start);
-    expect(gps.recordingStatus, GpsRecordingStatus.none);
-
-    cache.complete(warning);
-    await tester.pumpAndSettle();
-    unawaited(showStartupWarning(tester.element(start)));
-    await tester.pumpAndSettle();
-    expect(title, findsNothing);
-    expect(find.text('Update available'), findsOneWidget);
-
-    permission.complete(true);
-    await tester.pumpAndSettle();
-    expect(gps.starts, 1);
-  });
-
-  testWidgets('startup warning skips screenshot capture before the spinner', (
+  testWidgets('warning opens from the banner and never blocks recording', (
     tester,
   ) async {
-    await pumpRecorder(tester, Future.value(warning));
-    final context = tester.element(start);
-    final loading = GlobalLoadingManager.instance;
-    await loading.runWithLoading(() async {
-      expect(loading.isLoading, isFalse);
-      unawaited(showStartupWarning(context));
-      await tester.pump();
-      expect(title, findsNothing);
-    }, blockNavigation: true);
-    expect(context.read<UpdateNotifier>().warningDue(warning), isTrue);
-  });
-
-  testWidgets('an idle map shows a startup warning', (tester) async {
-    await pumpRecorder(tester, Future.value(warning));
-    final dialog = showStartupWarning(tester.element(start));
-    await tester.pumpAndSettle();
+    final gps = await pumpRecorder(tester, Future.value(warning));
+    final label = find.text('Update available');
+    expect(title, findsNothing);
+    await tap(tester, label);
     expect(title, findsOneWidget);
     await tap(tester, dialogText('Not now'));
-    await dialog;
+    expect(label, findsOneWidget);
+    await tap(tester, start);
+    expect(gps.starts, 1);
+    expect(title, findsNothing);
   });
 
   testWidgets('only a new journey prompts, even on double tap', (tester) async {
@@ -280,10 +249,10 @@ void main() {
     expect(dialogText('发现新版本'), findsOneWidget);
     final confirm = dialogText('开始新旅程').hitTestable();
     expect(confirm, findsOneWidget);
-    final changelog = find.text('查看更新内容', findRichText: true);
-    await tester.ensureVisible(changelog);
+    final notesLink = find.text('更新详情', findRichText: true);
+    await tester.ensureVisible(notesLink);
     await tester.pumpAndSettle();
-    expect(changelog.hitTestable(), findsOneWidget);
+    expect(notesLink.hitTestable(), findsOneWidget);
     expect(confirm, findsOneWidget);
   });
 
@@ -1151,7 +1120,6 @@ Future<AppLayout> _pumpScene(
     textScaler: TextScaler.linear(viewport.textScale),
   );
   final updates = UpdateNotifier(
-    channel: 'store',
     cached: cachedUpdate,
     fetch:
         fetchUpdate ??
@@ -1256,14 +1224,10 @@ class _NoLocation extends NoLocationGps {
   @override
   GpsRecordingStatus recordingStatus = GpsRecordingStatus.none;
   int starts = 0;
-  FutureOr<bool> allowRecording = true;
 
   @override
   Future<bool> changeRecordingState(GpsRecordingStatus to) async {
-    if (to == GpsRecordingStatus.recording) {
-      if (!await allowRecording) return false;
-      starts++;
-    }
+    if (to == GpsRecordingStatus.recording) starts++;
     setStatus(to);
     return true;
   }

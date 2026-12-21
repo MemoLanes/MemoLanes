@@ -45,9 +45,7 @@ class _RecordingButtonsState extends State<RecordingButtons> {
     try {
       AppHaptics.heavy();
       final gpsManager = context.read<GpsManager>();
-      final updates = context.read<UpdateNotifier>();
-      updates.skipStartupWarning();
-      final update = updates.update;
+      final update = context.read<UpdateNotifier>().update;
       if (update != null && update.beforeRecording) {
         final start = await showUpdateDialog(
           context,
