@@ -321,6 +321,19 @@ pub enum MapRendererProxy {
 }
 
 impl MapRendererProxy {
+    pub fn get_map_bounds(&mut self) -> Option<MapBounds> {
+        match self {
+            Self::StaticRenderer(mr) => mr.get_mut().unwrap().get_map_bounds(),
+            Self::DynamicRenderer(mr) => mr.lock().unwrap().get_map_bounds(),
+            Self::MainMapRenderer => get()
+                .main_map_state
+                .lock()
+                .unwrap()
+                .map_renderer
+                .get_map_bounds(),
+        }
+    }
+
     pub fn handle_request(
         &mut self,
         path: String,

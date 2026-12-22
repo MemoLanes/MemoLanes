@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:json_annotation/json_annotation.dart';
+import 'package:memolanes/body/journey/journey_body.dart' show JourneyDayMap;
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
 import 'package:memolanes/body/map/journey_flow_controller.dart';
 import 'package:memolanes/body/map/main_map_updates.dart';
@@ -11,6 +12,7 @@ import 'package:memolanes/body/map/overlay/journey_detail_overlay.dart';
 import 'package:memolanes/body/map/overlay/normal_map_overlay.dart';
 import 'package:memolanes/body/map/overlay/time_machine_overlay.dart';
 import 'package:memolanes/body/map/screenshot/map_screenshot_flow.dart';
+import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/component/fading_overlay.dart';
 import 'package:memolanes/common/component/map_controls/map_overlay_actions.dart';
@@ -94,6 +96,9 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   final _mapRendererProxy = api.getMapRendererProxyForMainMap();
   late final MainMapUpdates _mainMapUpdates;
   MapView? _roughMapView;
+  // Never show the entire recording history as a single day's preview.
+  late final _emptyJourneyMap = api.getEmptyMapRendererProxy();
+  JourneyDayMap? _dayMap;
   final _detailPanelKey = GlobalKey<MapOverlayPanelState>();
   ({api.MapRendererProxy proxy, DateTimeRange range})? _timelineMap;
   TrackingMode _currentTrackingMode = TrackingMode.off;
@@ -148,9 +153,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
             await _mainMapKey.currentState?.getCurrentMapView() ??
             _roughMapView,
       );
-      // The detail uses this WebView, but the persisted home camera should
-      // remain the one captured immediately before the journey was opened.
-      if (widget.journeys.session != null) _saveMapState();
+      // A day preview is temporary and must not replace the home camera.
+      if (_dayMap == null && widget.journeys.session != null) _saveMapState();
     } catch (error, stackTrace) {
       log.error('Loading journey map failed: $error', stackTrace);
       if (!mounted) return;
@@ -224,6 +228,7 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   void didUpdateWidget(covariant MapBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.mode == widget.mode) return;
+    _dayMap = null;
     final gpsManager = Provider.of<GpsManager>(context, listen: false);
     if (widget.mode != MapMode.normal) {
       gpsManager.toggleMapTracking(false);
@@ -308,32 +313,37 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   Widget _buildMapLayer() {
     // After Time Machine date selection: reuse same WebView, only swap proxy;
     // didUpdateWidget triggers refreshMapData(), no full page reload.
+    final layout = AppLayoutScope.of(context);
     final session = widget.journeys.session;
-    final proxy =
-        switch (widget.mode) {
-          MapMode.normal => null,
-          MapMode.timeMachine => _timelineMap?.proxy,
-          MapMode.journeys => session?.mapData.$1,
-        } ??
-        _mapRendererProxy;
-    final journeyBounds = session?.mapData.$2;
+    final journeyMap = session?.mapData ?? _dayMap;
+    final previewingDay = session == null && _dayMap != null;
+    final split = journeyMap == null ? null : layout.journeySplit;
+    final proxy = switch (widget.mode) {
+      MapMode.normal => _mapRendererProxy,
+      MapMode.timeMachine => _timelineMap?.proxy ?? _mapRendererProxy,
+      MapMode.journeys => journeyMap?.$1 ?? _emptyJourneyMap,
+    };
     return BaseMapWebview(
       key: _mainMapKey,
       mapRendererProxy: proxy,
       initialMapView: _roughMapView,
-      flyToBounds: widget.mode == MapMode.journeys ? journeyBounds : null,
+      flyToBounds: journeyMap?.$2,
+      boundsPadding:
+          split?.mapPadding ??
+          (previewingDay ? layout.pickerMapFitPadding : null),
       flyToView: widget.mode == MapMode.journeys
           ? widget.journeys.returnToView
           : null,
-      overlayPanel: widget.mode == MapMode.journeys ? _detailPanelKey : null,
+      overlayPanel: session != null && split == null ? _detailPanelKey : null,
       onMapAttributionChanged: widget.onMapAttributionChanged,
       trackingMode: _effectiveTrackingMode,
       onMapTap: widget.mode == MapMode.normal && widget.onRecordMapTap != null
           ? _handleRecordMapTap
           : null,
       onRoughMapViewUpdate: (roughMapView) {
+        if (journeyMap != null) return;
         _roughMapView = roughMapView;
-        if (widget.journeys.session == null) _saveMapState();
+        _saveMapState();
       },
       onMapMoved: () {
         if (widget.mode == MapMode.normal &&
@@ -371,6 +381,7 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
         final session = widget.journeys.session;
         return JourneyOverlay(
           onJourneySelected: _openJourneyDetails,
+          onDayMap: (map) => setState(() => _dayMap = map),
           isLoading: widget.journeys.phase == JourneyPhase.opening,
           refreshRevision: widget.journeys.pickerRevision,
           detail: session == null

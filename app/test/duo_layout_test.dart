@@ -45,6 +45,63 @@ void contained(Rect child, Rect bounds) {
 }
 
 void main() {
+  test('journeys split only when both landscape columns fit', () {
+    AppLayout screen(Size size) => layout(
+      size: size,
+      fold: DuoHardware.none,
+      edge: DuoBarEdge.unknown,
+      padding: const EdgeInsets.only(top: 24, bottom: 20),
+    );
+    expect(screen(const Size(669, 951)).journeySplit, isNull);
+    expect(screen(const Size(844, 390)).journeySplit, isNull);
+    final tablet = screen(const Size(1194, 834));
+    final split = tablet.journeySplit!;
+    expect(split.panel.width, 440);
+    final visible = split.mapPadding.deflateRect(Offset.zero & tablet.size);
+    expect(visible.center.dx, (split.panel.left - 16) / 2);
+    expect(split.panel.top, tablet.navigationBounds.top - split.panel.bottom);
+    expect(split.panel.overlaps(tablet.mapAttributionBounds), isFalse);
+  });
+
+  test('the keyboard moves the journey card without refitting the map', () {
+    JourneySplit detail(double keyboard) => layout(
+      size: const Size(1194, 834),
+      fold: DuoHardware.none,
+      edge: DuoBarEdge.unknown,
+      padding: const EdgeInsets.only(top: 24, bottom: 20),
+      navigation: false,
+      keyboard: EdgeInsets.only(bottom: keyboard),
+    ).journeySplit!;
+    final before = detail(0);
+    final editing = detail(300);
+    expect(editing.mapPadding, before.mapPadding);
+    expect(editing.detail.bottom, before.detail.bottom - 300);
+  });
+
+  test('journey columns respect the hinge and side navigation', () {
+    const hinge = Rect.fromLTRB(455.5, 0, 495.5, 669);
+    final frame = layout(
+      padding: const EdgeInsets.only(right: 84, bottom: 34),
+      fold: _duo.copyWith(
+        status: DuoHingeStatus.partiallyOpen,
+        folds: [const DuoRegion(hinge, isActive: true)],
+        cameras: [
+          const DuoRegion(Rect.fromLTWH(867, 0, 84, 120), isActive: true),
+        ],
+      ),
+    );
+    final split = frame.journeySplit!;
+    final visible = split.mapPadding.deflateRect(Offset.zero & frame.size);
+    expect(visible.center.dx, hinge.left / 2);
+    expect(split.panel.left, greaterThan(hinge.right));
+    expect(split.panel.top, frame.size.height - split.panel.bottom);
+    expect(split.panel.overlaps(frame.navigationBounds), isFalse);
+    expect(
+      frame.mapAttributionBounds.bottomRight,
+      frame.controlRegion.bottomRight,
+    );
+  });
+
   test('Duo screenshot clears the fold and the visible navigation', () {
     const fold = DuoRegion(Rect.fromLTWH(413, 0, 40, 669), isActive: true);
     const footprint = Size.square(StyleConstants.mapControlSize);

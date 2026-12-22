@@ -5,16 +5,17 @@ enum _PanelKind { picker, detail, controls, toolbar }
 
 /// Places persistent map content using the same resolved geometry as modals.
 class MapOverlayPanel extends StatefulWidget {
-  const MapOverlayPanel.picker({super.key, required this.child})
+  const MapOverlayPanel.picker({super.key, required this.child, this.split})
     : _kind = _PanelKind.picker,
       minimumHeight = 0,
       minimumPadding = 0;
-  const MapOverlayPanel.detail({super.key, required this.child})
+  const MapOverlayPanel.detail({super.key, required this.child, this.split})
     : _kind = _PanelKind.detail,
       minimumHeight = 0,
       minimumPadding = 0;
   const MapOverlayPanel.controls({super.key, required this.child})
     : _kind = _PanelKind.controls,
+      split = null,
       minimumHeight = 0,
       minimumPadding = 0;
   const MapOverlayPanel.toolbar({
@@ -22,9 +23,11 @@ class MapOverlayPanel extends StatefulWidget {
     required this.child,
     required this.minimumHeight,
     this.minimumPadding = 16,
-  }) : _kind = _PanelKind.toolbar;
+  }) : _kind = _PanelKind.toolbar,
+       split = null;
 
   final Widget child;
+  final JourneySplit? split;
   final _PanelKind _kind;
 
   final double minimumHeight;
@@ -77,16 +80,19 @@ class MapOverlayPanelState extends State<MapOverlayPanel> {
         child: child,
       );
     }
+    final split = widget.split;
     final bounds = switch (widget._kind) {
-      _PanelKind.picker => layout.pickerBounds,
-      _PanelKind.detail => layout.detailBounds,
+      _PanelKind.picker => split?.panel ?? layout.pickerBounds,
+      _PanelKind.detail => split?.detail ?? layout.detailBounds,
       _PanelKind.toolbar => layout.toolbarBoundsFor(widget.minimumHeight),
       _PanelKind.controls => throw StateError('Controls use natural height'),
     };
     return Positioned(
       left: bounds.left,
       right: layout.size.width - bounds.right,
-      top: widget._kind == _PanelKind.detail ? bounds.top : null,
+      top: widget._kind == _PanelKind.detail || split != null
+          ? bounds.top
+          : null,
       bottom: layout.size.height - bounds.bottom,
       child: switch (widget._kind) {
         _PanelKind.picker => ConstrainedBox(

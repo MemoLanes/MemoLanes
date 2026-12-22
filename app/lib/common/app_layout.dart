@@ -11,6 +11,8 @@ import 'package:memolanes/common/layout_geometry.dart' as geometry;
 import 'package:memolanes/common/map_viewport.dart' as map_viewport;
 import 'package:memolanes/constants/style_constants.dart';
 
+typedef JourneySplit = ({EdgeInsets mapPadding, Rect panel, Rect detail});
+
 /// Local placement geometry; the map and the existing cards stay mounted.
 /// Sizes below describe our components, never a particular device or pose.
 @immutable
@@ -337,18 +339,17 @@ class AppLayout {
       _keyboardInset +
       StyleConstants.mapPrimaryControlNavBarSpacing;
 
-  Offset get trailingOverlayInsets => _usesRegions
-      ? Offset(
-          size.width - controlRegion.right + 8,
-          size.height - controlRegion.bottom + 4,
-        )
-      : Offset(
-          _media.viewPadding.right + 8,
-          _navigationBottomInset +
-              StyleConstants.navBarHeight +
-              6 +
-              _keyboardInset,
-        );
+  double get _mapViewportBottom =>
+      navigationAxis == Axis.horizontal && !navigationBounds.isEmpty
+      ? navigationBounds.top
+      : size.height - _keyboardInset;
+
+  /// The hit target sits flush with the clear region. Its icon is inset
+  /// within that target, so the panel needs no extra gutter.
+  Rect get mapAttributionBounds => Alignment.bottomRight.inscribe(
+    const Size.square(StyleConstants.mapAttributionTapSize),
+    controlRegion.intersect(Offset.zero & Size(size.width, _mapViewportBottom)),
+  );
 
   /// Side clearance belongs outside the viewport; vertical clearance scrolls
   /// with the content so system areas never create a clipped bottom strip.
@@ -471,6 +472,59 @@ class AppLayout {
     return Alignment.bottomCenter.inscribe(budget.biggest, available);
   }
 
+  /// Use the two clear panes when separated, otherwise share the viewport.
+  JourneySplit? get journeySplit {
+    if (size.width <= size.height) return null;
+    const margin = 16.0;
+    const maxPanelWidth = 440.0;
+    final left = regionFor(safeBounds.centerLeft);
+    final right = regionFor(safeBounds.centerRight);
+    final divider = left == right ? size.width / 2 : right.left;
+    final bottom = _mapViewportBottom;
+    final padding = _media.viewPadding;
+    final gap = math.max(margin, math.max(padding.top, padding.bottom));
+    final column = right.intersect(
+      Rect.fromLTRB(divider + margin, gap, right.right - margin, bottom - gap),
+    );
+    final corner = mapAttributionBounds;
+    final edge = !navigationBounds.isEmpty && column.overlaps(corner)
+        ? corner.left
+        : column.right;
+    final panel = Rect.fromLTRB(
+      math.max(column.left, edge - maxPanelWidth),
+      column.top,
+      edge,
+      column.bottom,
+    );
+    // The keyboard shortens the card, while the map keeps its window bounds.
+    final paneBottom = left.bottom == safeBounds.bottom
+        ? size.height - padding.bottom
+        : left.bottom;
+    final map = Rect.fromLTRB(
+      left.left,
+      left.top,
+      math.min(left.right, panel.left - margin),
+      math.min(paneBottom, bottom + _keyboardInset),
+    );
+    if (map.width < StyleConstants.contentMinWidth + 2 * margin ||
+        panel.width < StyleConstants.contentMinWidth ||
+        panel.height + _keyboardInset < StyleConstants.mapPickerMinHeight) {
+      return null;
+    }
+    // Leave space for the actions above the detail card.
+    const actions =
+        StyleConstants.mapControlSize + StyleConstants.mapControlSpacing;
+    final detail = geometry.insetRect(
+      panel,
+      const EdgeInsets.only(top: actions),
+    );
+    return (
+      mapPadding: insetsFor(map.deflate(24)),
+      panel: panel,
+      detail: detail,
+    );
+  }
+
   /// Browsing cards share the page width while leaving map space vertically.
   Rect get pickerBounds {
     final available = geometry.insetRect(
@@ -488,6 +542,13 @@ class AppLayout {
       available,
     );
   }
+
+  // The bottom navigation sits outside the picker's usable map area.
+  EdgeInsets get pickerMapFitPadding => map_viewport.fitPaddingAroundOverlay(
+    viewportSize: size,
+    regions: _usesRegions ? regions : [_panelRegion],
+    occupied: pickerBounds,
+  );
 
   Rect get detailBounds {
     final panel = panelBounds;

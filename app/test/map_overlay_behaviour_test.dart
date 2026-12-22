@@ -13,6 +13,7 @@ import 'support/fake_preferences.dart';
 import 'support/no_location_gps.dart';
 
 import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/common/update_notifier.dart';
 
 import 'package:memolanes/body/journey/compact_journey_info_card.dart';
@@ -457,21 +458,58 @@ void main() {
     fixtureApi.journeyCount = 25;
     addTearDown(() => fixtureApi.journeyCount = 1);
     for (final (viewport, stacked) in [
+      (const _Viewport('tablet', Size(1194, 834), DuoBarEdge.unknown), true),
       (const _Viewport('phone', Size(393, 852), DuoBarEdge.unknown), true),
       (_viewports.firstWhere((scene) => scene.name == 'inner-portrait'), false),
       (const _Viewport('short', Size(560, 360), DuoBarEdge.unknown), true),
     ]) {
       JourneyHeader? selected;
-      await _pumpScene(
+      JourneyDayMap? preview;
+      final frame = await _pumpScene(
         tester,
         viewport,
         _OverlayMode.journeys,
         overlayBuilder: (_) => JourneyOverlay(
           onJourneySelected: (journey) async => selected = journey,
+          onDayMap: (map) => preview = map,
           isLoading: false,
           refreshRevision: 0,
         ),
       );
+      final controller = tester
+          .widget<JourneyListCalendar>(
+            find.byType(JourneyListCalendar, skipOffstage: false),
+          )
+          .controller;
+      final date = controller.selectedDate;
+      final previous = DateTime.utc(date.year, date.month, date.day - 1);
+      final lateBounds = Completer<MapBounds?>.sync();
+      fixtureApi.pendingBounds = lateBounds.future;
+      await controller.selectDate(date);
+      await tester.pump();
+      fixtureApi.pendingBounds = null;
+      preview = null;
+      final switching = controller.selectDate(previous.toSimpleDate());
+      lateBounds.complete(_DayRenderer.bounds);
+      expect(preview, isNull);
+      await switching;
+      await tester.pumpAndSettle();
+      expect((preview!.$1 as _DayRenderer).range, (previous, previous));
+      expect(preview!.$2, _DayRenderer.bounds);
+      expect(selected, isNull);
+      await controller.selectDate(date);
+      await tester.pumpAndSettle();
+      if (frame.journeySplit case final split?) {
+        expect(
+          tester.getRect(find.byType(JourneyInfoPanelSurface)),
+          split.panel,
+        );
+      } else if (frame.size.height > frame.size.width) {
+        final visible = frame.pickerMapFitPadding.deflateRect(
+          Offset.zero & frame.size,
+        );
+        expect(visible.bottom, lessThanOrEqualTo(frame.pickerBounds.top));
+      }
       final list = find.descendant(
         of: find.byType(JourneyBody),
         matching: find.byType(CustomScrollView),
@@ -1224,7 +1262,27 @@ class _NoLocation extends NoLocationGps {
   }
 }
 
+class _DayRenderer extends Fake implements api.MapRendererProxy {
+  _DayRenderer(this.range, this.pendingBounds);
+  final Future<MapBounds?>? pendingBounds;
+  final (DateTime, DateTime) range;
+  static const bounds = MapBounds(west: 110, south: 30, east: 120, north: 31);
+
+  @override
+  Future<MapBounds?> getMapBounds() => pendingBounds ?? Future.value(bounds);
+}
+
 class _FixtureApi extends Fake implements RustLibApi {
+  Future<MapBounds?>? pendingBounds;
+
+  @override
+  Future<api.MapRendererProxy>
+  crateApiApiGetMapRendererProxyForJourneyDateRange({
+    required DateTime fromDateInclusive,
+    required DateTime toDateInclusive,
+    required Set<JourneyKind> journeyKinds,
+  }) async => _DayRenderer((fromDateInclusive, toDateInclusive), pendingBounds);
+
   final fixtureDate = DateTime.now();
   int journeyCount = 1;
   final layerChanges = <api.LayerFilter>[];
