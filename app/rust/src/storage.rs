@@ -7,7 +7,6 @@ use crate::geo::{GeoAssetError, GeoIndex, GeoLookup};
 use crate::gps::ExtendedRawGPSPoint;
 use crate::gps_processor::ProcessResult;
 use crate::journey_bitmap::JourneyBitmap;
-use crate::journey_header::JourneyKind;
 use crate::journey_snapshot::JourneySnapshot;
 use crate::legacy_raw_data::{self, LegacyRawDataFile};
 use crate::main_db::{self, Action, MainDb};
@@ -479,18 +478,14 @@ impl Storage {
         })
     }
 
-    /// Saved journeys only. A missing range includes all dates, a missing kind includes all kinds.
+    /// Saved journeys only. A missing range includes all dates.
     #[auto_context]
     pub fn get_range_bitmap(
         &self,
         range: Option<(NaiveDate, NaiveDate)>,
-        kind: Option<&JourneyKind>,
+        layer: LayerKind,
     ) -> Result<JourneyBitmap> {
-        let layer_kind = match kind {
-            Some(kind) => LayerKind::JourneyKind(*kind),
-            None => LayerKind::All,
-        };
-        self.with_journey_snapshot(|snapshot| snapshot.finalized_bitmap(&layer_kind, range))
+        self.with_journey_snapshot(|snapshot| snapshot.finalized_bitmap(&layer, range))
     }
 
     #[auto_context]

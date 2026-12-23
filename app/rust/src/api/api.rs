@@ -368,22 +368,28 @@ pub fn get_empty_map_renderer_proxy() -> MapRendererProxy {
     MapRendererProxy::StaticRenderer(Mutex::new(map_renderer))
 }
 
+fn selected_layer(default_kind: bool, flight_kind: bool) -> Option<LayerKind> {
+    match (default_kind, flight_kind) {
+        (true, true) => Some(LayerKind::All),
+        (true, false) => Some(LayerKind::JourneyKind(JourneyKind::DefaultKind)),
+        (false, true) => Some(LayerKind::JourneyKind(JourneyKind::Flight)),
+        (false, false) => None,
+    }
+}
+
 /// Saved journeys in an inclusive date range, or all dates when omitted.
 /// An empty set of journey kinds produces an empty map.
 pub fn get_map_renderer_proxy_for_journey_date_range(
     range: Option<(NaiveDate, NaiveDate)>,
     journey_kinds: HashSet<JourneyKind>,
 ) -> Result<MapRendererProxy> {
-    let kind = match (
+    let Some(layer) = selected_layer(
         journey_kinds.contains(&JourneyKind::DefaultKind),
         journey_kinds.contains(&JourneyKind::Flight),
-    ) {
-        (false, false) => return Ok(get_empty_map_renderer_proxy()),
-        (true, false) => Some(&JourneyKind::DefaultKind),
-        (false, true) => Some(&JourneyKind::Flight),
-        (true, true) => None,
+    ) else {
+        return Ok(get_empty_map_renderer_proxy());
     };
-    let bitmap = get().storage.get_range_bitmap(range, kind)?;
+    let bitmap = get().storage.get_range_bitmap(range, layer)?;
     Ok(MapRendererProxy::StaticRenderer(Mutex::new(
         MapRenderer::new(bitmap),
     )))
@@ -531,12 +537,7 @@ impl MainMapState {
             self.layer_filter = filter;
             return Ok(());
         }
-        let kind = match (filter.default_kind, filter.flight_kind) {
-            (true, true) => Some(LayerKind::All),
-            (true, false) => Some(LayerKind::JourneyKind(JourneyKind::DefaultKind)),
-            (false, true) => Some(LayerKind::JourneyKind(JourneyKind::Flight)),
-            (false, false) => None,
-        };
+        let kind = selected_layer(filter.default_kind, filter.flight_kind);
         let bitmap =
             storage.get_latest_bitmap_for_main_map_renderer(&kind, filter.current_journey)?;
         self.map_renderer.replace(bitmap);
