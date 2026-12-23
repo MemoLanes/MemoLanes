@@ -343,7 +343,7 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     final session = widget.journeys.session;
     final journeyMap = session?.mapData ?? _dayMap;
     final previewingDay = session == null && _dayMap != null;
-    final split = journeyMap == null ? null : layout.journeySplit;
+    final split = journeyMap == null ? null : layout.mapPanelSplit;
     final regions = widget.achievement?.controller;
     final proxy = switch (widget.mode) {
       MapMode.normal => _mapRendererProxy,

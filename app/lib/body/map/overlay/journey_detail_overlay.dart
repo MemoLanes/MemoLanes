@@ -248,7 +248,7 @@ class _JourneyDetailOverlayState extends State<JourneyDetailOverlay> {
       children: [
         MapOverlayPanel.detail(
           key: widget.panelKey,
-          split: layout.journeySplit,
+          split: layout.mapPanelSplit,
           child: PointerInterceptor(
             child: CollapsibleJourneyDetail(
               key: ValueKey(_journey.id),

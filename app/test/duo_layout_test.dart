@@ -45,17 +45,17 @@ void contained(Rect child, Rect bounds) {
 }
 
 void main() {
-  test('journeys split only when both landscape columns fit', () {
+  test('map panels split only when both landscape columns fit', () {
     AppLayout screen(Size size) => layout(
       size: size,
       fold: DuoHardware.none,
       edge: DuoBarEdge.unknown,
       padding: const EdgeInsets.only(top: 24, bottom: 20),
     );
-    expect(screen(const Size(669, 951)).journeySplit, isNull);
-    expect(screen(const Size(844, 390)).journeySplit, isNull);
+    expect(screen(const Size(669, 951)).mapPanelSplit, isNull);
+    expect(screen(const Size(844, 390)).mapPanelSplit, isNull);
     final tablet = screen(const Size(1194, 834));
-    final split = tablet.journeySplit!;
+    final split = tablet.mapPanelSplit!;
     expect(split.panel.width, 440);
     final visible = split.mapPadding.deflateRect(Offset.zero & tablet.size);
     expect(visible.center.dx, (split.panel.left - 16) / 2);
@@ -64,21 +64,21 @@ void main() {
   });
 
   test('the keyboard moves the journey card without refitting the map', () {
-    JourneySplit detail(double keyboard) => layout(
+    MapPanelSplit detail(double keyboard) => layout(
       size: const Size(1194, 834),
       fold: DuoHardware.none,
       edge: DuoBarEdge.unknown,
       padding: const EdgeInsets.only(top: 24, bottom: 20),
       navigation: false,
       keyboard: EdgeInsets.only(bottom: keyboard),
-    ).journeySplit!;
+    ).mapPanelSplit!;
     final before = detail(0);
     final editing = detail(300);
     expect(editing.mapPadding, before.mapPadding);
     expect(editing.detail.bottom, before.detail.bottom - 300);
   });
 
-  test('journey columns respect the hinge and side navigation', () {
+  test('map columns respect the hinge and side navigation', () {
     const hinge = Rect.fromLTRB(455.5, 0, 495.5, 669);
     final frame = layout(
       padding: const EdgeInsets.only(right: 84, bottom: 34),
@@ -90,7 +90,7 @@ void main() {
         ],
       ),
     );
-    final split = frame.journeySplit!;
+    final split = frame.mapPanelSplit!;
     final visible = split.mapPadding.deflateRect(Offset.zero & frame.size);
     expect(visible.center.dx, hinge.left / 2);
     expect(split.panel.left, greaterThan(hinge.right));

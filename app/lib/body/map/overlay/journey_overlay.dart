@@ -33,7 +33,7 @@ class JourneyOverlay extends StatelessWidget {
   Widget build(BuildContext context) => JourneyPickerOverlay(
     isLoading: isLoading,
     detail: detail,
-    split: AppLayoutScope.of(context).journeySplit,
+    split: AppLayoutScope.of(context).mapPanelSplit,
     child: JourneyBody(
       onJourneySelected: onJourneySelected,
       onDayMap: onDayMap,
@@ -52,7 +52,7 @@ class JourneyPickerOverlay extends StatelessWidget {
   });
 
   final Widget child;
-  final JourneySplit? split;
+  final MapPanelSplit? split;
   final bool isLoading;
   final Widget? detail;
 

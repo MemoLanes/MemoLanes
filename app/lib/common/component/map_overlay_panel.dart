@@ -27,7 +27,7 @@ class MapOverlayPanel extends StatefulWidget {
        split = null;
 
   final Widget child;
-  final JourneySplit? split;
+  final MapPanelSplit? split;
   final _PanelKind _kind;
 
   final double minimumHeight;

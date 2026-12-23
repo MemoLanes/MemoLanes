@@ -499,7 +499,7 @@ void main() {
       expect(selected, isNull);
       await controller.selectDate(date);
       await tester.pumpAndSettle();
-      if (frame.journeySplit case final split?) {
+      if (frame.mapPanelSplit case final split?) {
         expect(
           tester.getRect(find.byType(JourneyInfoPanelSurface)),
           split.panel,

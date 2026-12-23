@@ -11,7 +11,7 @@ import 'package:memolanes/common/layout_geometry.dart' as geometry;
 import 'package:memolanes/common/map_viewport.dart' as map_viewport;
 import 'package:memolanes/constants/style_constants.dart';
 
-typedef JourneySplit = ({EdgeInsets mapPadding, Rect panel, Rect detail});
+typedef MapPanelSplit = ({EdgeInsets mapPadding, Rect panel, Rect detail});
 
 /// Local placement geometry; the map and the existing cards stay mounted.
 /// Sizes below describe our components, never a particular device or pose.
@@ -473,7 +473,7 @@ class AppLayout {
   }
 
   /// Use the two clear panes when separated, otherwise share the viewport.
-  JourneySplit? get journeySplit {
+  MapPanelSplit? get mapPanelSplit {
     if (size.width <= size.height) return null;
     const margin = 16.0;
     const maxPanelWidth = 440.0;

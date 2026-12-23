@@ -121,7 +121,7 @@ void main() {
       expect(button.size, const Size.square(22));
       await tester.tapAt(button.bottomRight - const Offset(1, 1));
       expect(attributionTaps, 1);
-      expect(button.overlaps(layout.journeySplit!.panel), isFalse);
+      expect(button.overlaps(layout.mapPanelSplit!.panel), isFalse);
       expect(button.overlaps(layout.navigationBounds), isFalse);
       expect(MediaQuery.of(context).displayFeatures, isEmpty);
       expect(native.DuoHardware.of(context).folds.single.frame, _hinge);

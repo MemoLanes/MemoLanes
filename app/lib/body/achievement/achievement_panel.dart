@@ -34,16 +34,18 @@ class _AchievementPanelState extends State<AchievementPanel> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final layout = AppLayoutScope.of(context);
-    final compact = layout.achievementPanelBounds(true).size;
-    final expanded = layout.achievementPanelBounds(false).size;
+    final bounds = AppLayoutScope.of(context).achievementPanel;
     final panel = TweenAnimationBuilder<double>(
       tween: Tween(end: controller.collapsed ? 0.0 : 1.0),
       duration: controller.collapsed
           ? AppDialogTransition.exitDuration(context)
           : AppDialogTransition.enterDuration(context),
-      builder: (_, progress, content) =>
-          _panelTransition(progress, compact, expanded, content!),
+      builder: (_, progress, content) => _panelTransition(
+        progress,
+        bounds.collapsed.size,
+        bounds.expanded.size,
+        content!,
+      ),
       child: PageStorage(
         bucket: _scrollPositions,
         child: Column(
@@ -63,6 +65,7 @@ class _AchievementPanelState extends State<AchievementPanel> {
       ),
     );
     return MapOverlayPanel.picker(
+      split: bounds.split,
       child: Align(
         alignment: Alignment.bottomCenter,
         heightFactor: 1,
