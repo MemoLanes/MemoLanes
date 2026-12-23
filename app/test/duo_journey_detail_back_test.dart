@@ -204,7 +204,7 @@ Future<JourneyFlowController> _openDetail(
   final card = tester.getRect(
     find.byKey(const ValueKey('journey-detail-card')),
   );
-  expect(card.center.dx, closeTo(layout.safeBounds.center.dx, 0.01));
+  expect(card.bottomCenter, layout.mapPanelSplit!.detail.bottomCenter);
   return flow;
 }
 

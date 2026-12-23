@@ -247,6 +247,20 @@ void main() {
     );
   }
 
+  testWidgets('a short bottom card leaves map space and scrolls to Edit', (
+    tester,
+  ) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(560, 360));
+    await openDetail(tester);
+    final card = find.byKey(const ValueKey('journey-detail-card'));
+    expect(tester.getRect(card).top, greaterThanOrEqualTo(120));
+    final edit = find.text(tr('common.edit'));
+    await tester.ensureVisible(edit);
+    await tester.pumpAndSettle();
+    expect(edit.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('cancel discards the draft without saving or closing details', (
     tester,
   ) async {

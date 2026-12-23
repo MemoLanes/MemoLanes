@@ -452,6 +452,40 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
 
+  testWidgets('changing dates discards the previous day’s pending preview', (
+    tester,
+  ) async {
+    final pending = Completer<MapBounds?>.sync();
+    fixtureApi.pendingBounds = pending.future;
+    addTearDown(() => fixtureApi.pendingBounds = null);
+    final previews = <JourneyDayMap?>[];
+    await _pumpScene(
+      tester,
+      _viewports.first,
+      _OverlayMode.journeys,
+      overlayBuilder: (_) => JourneyOverlay(
+        onJourneySelected: (_) => fail('Changing dates opened a journey'),
+        onDayMap: previews.add,
+        isLoading: false,
+        refreshRevision: 0,
+      ),
+    );
+    final controller = tester
+        .widget<JourneyListCalendar>(find.byType(JourneyListCalendar))
+        .controller;
+    final date = controller.selectedDate;
+    final previous = DateTime.utc(date.year, date.month, date.day - 1);
+    fixtureApi.pendingBounds = null;
+    final switching = controller.selectDate(previous.toSimpleDate());
+    pending.complete(_DayRenderer.bounds);
+    expect(previews, isEmpty);
+    await switching;
+    await tester.pumpAndSettle();
+    final preview = previews.single!;
+    expect((preview.$1 as _DayRenderer).range, (previous, previous));
+    expect(preview.$2, _DayRenderer.bounds);
+  });
+
   testWidgets('journey records stay reachable in narrow and wide cards', (
     tester,
   ) async {
@@ -461,54 +495,30 @@ void main() {
       (const _Viewport('tablet', Size(1194, 834), DuoBarEdge.unknown), true),
       (const _Viewport('phone', Size(393, 852), DuoBarEdge.unknown), true),
       (_viewports.firstWhere((scene) => scene.name == 'inner-portrait'), false),
+      (const _Viewport('landscape', Size(667, 375), DuoBarEdge.unknown), true),
       (const _Viewport('short', Size(560, 360), DuoBarEdge.unknown), true),
     ]) {
       JourneyHeader? selected;
-      JourneyDayMap? preview;
       final frame = await _pumpScene(
         tester,
         viewport,
         _OverlayMode.journeys,
         overlayBuilder: (_) => JourneyOverlay(
           onJourneySelected: (journey) async => selected = journey,
-          onDayMap: (map) => preview = map,
           isLoading: false,
           refreshRevision: 0,
         ),
       );
-      final controller = tester
-          .widget<JourneyListCalendar>(
-            find.byType(JourneyListCalendar, skipOffstage: false),
-          )
-          .controller;
-      final date = controller.selectedDate;
-      final previous = DateTime.utc(date.year, date.month, date.day - 1);
-      final lateBounds = Completer<MapBounds?>.sync();
-      fixtureApi.pendingBounds = lateBounds.future;
-      await controller.selectDate(date);
-      await tester.pump();
-      fixtureApi.pendingBounds = null;
-      preview = null;
-      final switching = controller.selectDate(previous.toSimpleDate());
-      lateBounds.complete(_DayRenderer.bounds);
-      expect(preview, isNull);
-      await switching;
-      await tester.pumpAndSettle();
-      expect((preview!.$1 as _DayRenderer).range, (previous, previous));
-      expect(preview!.$2, _DayRenderer.bounds);
-      expect(selected, isNull);
-      await controller.selectDate(date);
-      await tester.pumpAndSettle();
-      if (frame.mapPanelSplit case final split?) {
-        expect(
-          tester.getRect(find.byType(JourneyInfoPanelSurface)),
-          split.panel,
-        );
-      } else if (frame.size.height > frame.size.width) {
-        final visible = frame.pickerMapFitPadding.deflateRect(
-          Offset.zero & frame.size,
-        );
-        expect(visible.bottom, lessThanOrEqualTo(frame.pickerBounds.top));
+      final panel = tester.getRect(find.byType(JourneyInfoPanelSurface));
+      final split = frame.mapPanelSplit;
+      final padding = split?.mapPadding ?? frame.pickerMapFitPadding;
+      expect(panel, split?.panel ?? frame.pickerBounds);
+      expect(
+        padding.deflateRect(Offset.zero & frame.size).overlaps(panel),
+        isFalse,
+      );
+      if (split == null) {
+        expect(panel.top - frame.safeBounds.top, greaterThanOrEqualTo(120));
       }
       final list = find.descendant(
         of: find.byType(JourneyBody),

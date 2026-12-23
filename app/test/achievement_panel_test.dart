@@ -599,7 +599,7 @@ void main() {
     expect(controller.outline?.entityId, _country);
   });
 
-  testWidgets('landscape flag tap focuses above the navigation bar', (
+  testWidgets('the selected region stays visible as landscape narrows', (
     tester,
   ) async {
     final controller = await _pumpPanel(tester, size: const Size(640, 360));
@@ -609,6 +609,18 @@ void main() {
     expect(controller.outline?.entityId, _country);
     expect(find.text('Ontario'), findsOneWidget);
     expect(find.text('50.000%').first.hitTestable(), findsOneWidget);
+    final surface = find.byType(AppDialogSurface);
+    final phone = AppLayoutScope.of(tester.element(surface));
+    expect(tester.getRect(surface), phone.mapPanelSplit!.panel);
+
+    await tester.binding.setSurfaceSize(const Size(560, 360));
+    await tester.pumpAndSettle();
+    final layout = AppLayoutScope.of(tester.element(surface));
+    final padding = layout.achievementFitPadding(false);
+    expect(
+      layout.size.height - padding.bottom,
+      lessThan(tester.getTopLeft(surface).dy),
+    );
     final back = find.byIcon(Icons.arrow_back_ios_new);
     final backPosition = tester.getCenter(back);
     await tester.ensureVisible(find.text('Ontario'));
@@ -619,12 +631,6 @@ void main() {
     expect(sort, findsNothing);
     await tester.tapAndSettle(back);
     expect(sort, findsOneWidget);
-    final layout = AppLayoutScope.of(tester.element(find.byKey(_header)));
-    final padding = layout.achievementFitPadding(false);
-    expect(
-      layout.size.height - padding.bottom,
-      lessThan(layout.navigationBounds.top),
-    );
     await tester.tapAndSettle(find.byKey(_toggle));
     expect(controller.collapsed, isTrue);
     expect(layout.achievementFitPadding(true).bottom, lessThan(padding.bottom));

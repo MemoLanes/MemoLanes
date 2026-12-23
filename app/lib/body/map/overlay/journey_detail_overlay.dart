@@ -237,6 +237,7 @@ class _JourneyDetailOverlayState extends State<JourneyDetailOverlay> {
     final mediaQuery = MediaQuery.of(context);
     final viewPadding = mediaQuery.viewPadding;
     final layout = AppLayoutScope.of(context);
+    final split = layout.mapPanelSplit;
     final overlayActions = MapOverlayActions(
       back: _controller.isEditing
           ? null
@@ -248,19 +249,26 @@ class _JourneyDetailOverlayState extends State<JourneyDetailOverlay> {
       children: [
         MapOverlayPanel.detail(
           key: widget.panelKey,
-          split: layout.mapPanelSplit,
-          child: PointerInterceptor(
-            child: CollapsibleJourneyDetail(
-              key: ValueKey(_journey.id),
-              child: JourneyDetailCard(
-                journey: _journey,
-                isEditing: _controller.isEditing,
-                isSaving: _controller.phase == JourneyPhase.saving,
-                onExport: _exportJourney,
-                onEdit: _showEditChoice,
-                onMore: _showMore,
-                onCancel: _requestBack,
-                onSave: _saveJourneyInformation,
+          split: split,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: split == null
+                  ? layout.bottomMapCardMaxHeight
+                  : double.infinity,
+            ),
+            child: PointerInterceptor(
+              child: CollapsibleJourneyDetail(
+                key: ValueKey(_journey.id),
+                child: JourneyDetailCard(
+                  journey: _journey,
+                  isEditing: _controller.isEditing,
+                  isSaving: _controller.phase == JourneyPhase.saving,
+                  onExport: _exportJourney,
+                  onEdit: _showEditChoice,
+                  onMore: _showMore,
+                  onCancel: _requestBack,
+                  onSave: _saveJourneyInformation,
+                ),
               ),
             ),
           ),

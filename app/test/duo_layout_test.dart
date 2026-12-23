@@ -53,7 +53,9 @@ void main() {
       padding: const EdgeInsets.only(top: 24, bottom: 20),
     );
     expect(screen(const Size(669, 951)).mapPanelSplit, isNull);
-    expect(screen(const Size(844, 390)).mapPanelSplit, isNull);
+    expect(screen(const Size(560, 360)).mapPanelSplit, isNull);
+    expect(screen(const Size(844, 320)).mapPanelSplit, isNull);
+    expect(screen(const Size(640, 360)).mapPanelSplit!.panel.width, 300);
     final tablet = screen(const Size(1194, 834));
     final split = tablet.mapPanelSplit!;
     expect(split.panel.width, 440);
@@ -61,6 +63,22 @@ void main() {
     expect(visible.center.dx, (split.panel.left - 16) / 2);
     expect(split.panel.top, tablet.navigationBounds.top - split.panel.bottom);
     expect(split.panel.overlaps(tablet.mapAttributionBounds), isFalse);
+  });
+
+  test('landscape phone detail clears the status bar and map action', () {
+    final phone = layout(
+      size: const Size(667, 375),
+      padding: const EdgeInsets.only(top: 24),
+      edge: DuoBarEdge.unknown,
+      fold: DuoHardware.none,
+      navigation: false,
+      platform: TargetPlatform.android,
+    );
+    final action = phone.mapActionBoundsFor(
+      const Size.square(StyleConstants.mapControlSize),
+      back: phone.primaryNavigationBounds,
+    );
+    expect(phone.mapPanelSplit!.detail.top, greaterThan(action.bottom));
   });
 
   test('the keyboard moves the journey card without refitting the map', () {
@@ -182,6 +200,12 @@ void main() {
       padding: phoneInsets,
       fold: DuoHardware.none,
       edge: DuoBarEdge.unknown,
+    );
+    final split = phone.mapPanelSplit!;
+    contained(split.panel, phone.safeBounds);
+    contained(
+      split.mapPadding.deflateRect(Offset.zero & phoneSize),
+      phone.safeBounds,
     );
     expect(phone.navigationBounds.width, StyleConstants.pageContentMaxWidth);
     expect(phone.pickerBounds.center.dx, phone.navigationBounds.center.dx);
