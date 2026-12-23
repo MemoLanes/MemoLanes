@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import 'package:memolanes/theme/app_colors.dart';
-
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/achievement_panel.dart';
+import 'package:memolanes/body/achievement/achievement_region_area_list_page.dart';
+import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/cards/achievement_coming_soon_card.dart';
 import 'package:memolanes/body/achievement/cards/achievement_countries_card.dart';
 import 'package:memolanes/body/achievement/cards/achievement_source_card.dart';
@@ -13,92 +14,104 @@ import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/constants/app_typography.dart';
-import 'package:memolanes/constants/style_constants.dart';
+import 'package:memolanes/theme/app_colors.dart';
 import 'package:provider/provider.dart';
 
 class AchievementBody extends StatefulWidget {
-  const AchievementBody({
-    super.key,
-    required this.topSafeArea,
-    required this.bottomSafeArea,
-  });
+  const AchievementBody({super.key, required this.controller});
 
-  final double topSafeArea;
-  final double bottomSafeArea;
+  final AchievementRegionExplorerController controller;
 
   @override
   State<AchievementBody> createState() => _AchievementBodyState();
 }
 
 class _AchievementBodyState extends State<AchievementBody> {
-  GpsManager? _gpsManager;
-  StreamSubscription<void>? _journeyFinalizedSub;
+  final _overviewScroll = ScrollController();
+  late final StreamSubscription<void> _journeyFinalizedSub;
 
   @override
   void initState() {
     super.initState();
+    _journeyFinalizedSub = context.read<GpsManager>().journeyFinalized.listen(
+      (_) => _refreshStats(),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _refreshStats();
+      if (mounted) _refreshStats();
     });
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final gpsManager = context.read<GpsManager>();
-    if (_gpsManager != gpsManager) {
-      _journeyFinalizedSub?.cancel();
-      _gpsManager = gpsManager;
-      _journeyFinalizedSub = gpsManager.journeyFinalized.listen((_) {
-        if (!mounted) return;
-        _refreshStats();
-      });
-    }
-  }
-
-  @override
   void dispose() {
-    _journeyFinalizedSub?.cancel();
+    _overviewScroll.dispose();
+    unawaited(_journeyFinalizedSub.cancel());
     super.dispose();
   }
 
   void _refreshStats() {
-    context.read<AchievementStatsStore>().refresh();
+    unawaited(context.read<AchievementStatsStore>().refreshAreaStats());
+    widget.controller.refresh();
   }
 
   @override
   Widget build(BuildContext context) {
-    final hasOngoingJourney =
-        context.watch<GpsManager>().recordingStatus != GpsRecordingStatus.none;
+    final controller = widget.controller;
+    return AchievementPanel(
+      controller: controller,
+      child: controller.showingRegions
+          ? AchievementRegionList(controller: controller)
+          : _overview(),
+    );
+  }
 
-    return PageContentLayout.tab(
-      topSafeArea: widget.topSafeArea,
-      bottomSafeArea: widget.bottomSafeArea,
-      children: [
-        SizedBox(
-          width: double.infinity,
-          child: Text(
-            context.tr('achievement.title'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.left,
-            style: AppTypography.pageTitle.copyWith(
-              color: context.appColors.inkColor,
-            ),
-          ),
+  Widget _overviewScrollbar(Widget child) {
+    final color = context.appColors.deepGreen;
+    // PageContentLayout inherits this controller for its vertical scroll view.
+    return PrimaryScrollController(
+      controller: _overviewScroll,
+      automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: RawScrollbar(
+          scrollbarOrientation: ScrollbarOrientation.right,
+          thumbVisibility: true,
+          trackVisibility: true,
+          interactive: true,
+          thumbColor: color.withValues(alpha: .86),
+          trackColor: color.withValues(alpha: .16),
+          thickness: 5,
+          radius: const Radius.circular(4),
+          trackRadius: const Radius.circular(4),
+          padding: const EdgeInsets.only(top: 2, right: 6, bottom: 18),
+          child: AchievementScrollFade(child: child),
         ),
-        const SizedBox(height: StyleConstants.pageTitleCardSpacing),
-        if (hasOngoingJourney) ...[
-          const _OngoingJourneyBanner(),
+      ),
+    );
+  }
+
+  Widget _overview() {
+    final hasOngoingJourney = context.select(
+      (GpsManager gps) => gps.recordingStatus != GpsRecordingStatus.none,
+    );
+    return _overviewScrollbar(
+      PageContentLayout(
+        key: const PageStorageKey('achievement-overview'),
+        topPadding: 0,
+        bottomPadding: 16,
+        framePadding: const EdgeInsets.only(left: 8, right: 16),
+        consumeChildMargins: true,
+        children: [
+          if (hasOngoingJourney) ...[
+            const _OngoingJourneyBanner(),
+            const SizedBox(height: 14),
+          ],
+          const _AchievementStatsCards(),
           const SizedBox(height: 14),
+          AchievementCountriesCard(controller: widget.controller),
+          const SizedBox(height: 14),
+          const AchievementComingSoonCard(),
         ],
-        const _AchievementStatsCards(),
-        const SizedBox(height: 14),
-        const AchievementCountriesCard(),
-        const SizedBox(height: 14),
-        const AchievementComingSoonCard(),
-      ],
+      ),
     );
   }
 }
@@ -116,44 +129,16 @@ class _AchievementStatsCards extends StatelessWidget {
         return const _SourceSkeletonCard();
       }
       if (store.areaStatsError != null) {
-        return const _AchievementStatsErrorCard();
+        return AchievementErrorCard(
+          title: context.tr('achievement.source.title'),
+          info: context.tr('achievement.source.overlap_note'),
+          message: context.tr('achievement.source.error'),
+        );
       }
       return const SizedBox.shrink();
     }
 
     return AchievementSourceCard(stats: stats);
-  }
-}
-
-class _AchievementStatsErrorCard extends StatelessWidget {
-  const _AchievementStatsErrorCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return OptionCard(
-      children: [
-        Padding(
-          padding: achievementCardPadding,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AchievementCardTitleRow(
-                title: context.tr('achievement.source.title'),
-                info: context.tr('achievement.source.overlap_note'),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                context.tr('achievement.source.error'),
-                style: AppTypography.body.copyWith(
-                  color: context.appColors.mutedInkColor,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
   }
 }
 

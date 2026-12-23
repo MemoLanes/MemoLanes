@@ -1278,10 +1278,9 @@ class _FixtureApi extends Fake implements RustLibApi {
   @override
   Future<api.MapRendererProxy>
   crateApiApiGetMapRendererProxyForJourneyDateRange({
-    required DateTime fromDateInclusive,
-    required DateTime toDateInclusive,
+    (DateTime, DateTime)? range,
     required Set<JourneyKind> journeyKinds,
-  }) async => _DayRenderer((fromDateInclusive, toDateInclusive), pendingBounds);
+  }) async => _DayRenderer(range!, pendingBounds);
 
   final fixtureDate = DateTime.now();
   int journeyCount = 1;

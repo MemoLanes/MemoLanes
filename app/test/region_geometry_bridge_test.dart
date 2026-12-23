@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -22,10 +23,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    final root = await Directory.systemTemp.createTemp(
-      'region_geometry_bridge',
-    );
-    addTearDown(() => root.delete(recursive: true));
+    // Windows cannot delete SQLite files held by Rust until the test host exits.
+    final root =
+        await (Platform.isWindows ? Directory('build') : Directory.systemTemp)
+            .createTemp('region_geometry_bridge');
+    if (!Platform.isWindows) addTearDown(() => root.delete(recursive: true));
     Future<String> createDir(String name) async =>
         (await Directory('${root.path}/$name').create()).path;
 
@@ -70,5 +72,9 @@ void main() {
     final geometry = await achievement.regionGeometry(entityId: indonesia);
     expect(geometry?.entityId, indonesia);
     expect(geometry?.worldview, achievement.Worldview.iso);
+    final feature = jsonDecode(utf8.decode(geometry!.featureGeojson));
+    expect(feature['type'], 'Feature');
+    expect(feature['id'], indonesia.field0);
+    expect(feature['geometry']['type'], 'MultiPolygon');
   });
 }

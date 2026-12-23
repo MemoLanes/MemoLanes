@@ -95,7 +95,7 @@ export class MapController {
   private pollIntervalId: ReturnType<typeof setInterval> | null = null;
   private polarGlobeLocked = false;
   private polarCameraTargetLatitude: number | null = null;
-  private polarBoundsPadding: PaddingOptions | null = null;
+  private originalBoundsPadding: PaddingOptions | null = null;
   private webGLContextLost = false;
   private webGLContextLossCount = 0;
   private webGLContextLostAt: number | null = null;
@@ -223,8 +223,9 @@ export class MapController {
     this.webGLContextLossCount++;
     this.webGLContextLostAt = Date.now();
     this.webGLContextLost = true;
-    // MapLibre destroys the old style (and invokes custom-layer onRemove)
-    // before emitting this event. Do not call remove() on that dead context.
+    // MapLibre can already have detached the mesh. The layer still owns
+    // the tile provider callback, which survives a context restoration.
+    this.currentJourneyLayer?.remove();
     this.currentJourneyLayer = null;
     this.reportWebGLContextEvent("lost", event.originalEvent.statusMessage);
   };
@@ -358,6 +359,12 @@ export class MapController {
     return this.map;
   }
 
+  cancelCamera({ keepPadding = false } = {}): void {
+    this.map.stop();
+    this.polarCameraTargetLatitude = null;
+    if (!keepPadding) this.restoreBoundsPadding();
+  }
+
   captureScreenshot(): Promise<string> {
     return captureMapScreenshot(this.map);
   }
@@ -384,14 +391,20 @@ export class MapController {
   }
 
   fitBounds(bounds: LngLatBoundsLike, options?: FitBoundsOptions): MaplibreMap {
-    this.restoreBoundsPadding();
+    // Consecutive absolute fits must start at the current viewport, without
+    // snapping the globe back to the middle of the screen between selections.
+    if (options?.absolutePadding) {
+      this.originalBoundsPadding ??= this.map.getPadding();
+    } else {
+      this.restoreBoundsPadding();
+    }
     this.preparePolarCamera(
       maplibregl.LngLatBounds.convert(bounds).getCenter(),
     );
     if (this.params.projection === "globe") {
       const camera = getPolarBoundsCamera(this.map, bounds, options);
       if (camera) {
-        this.polarBoundsPadding = this.map.getPadding();
+        this.originalBoundsPadding ??= this.map.getPadding();
         const movement = { ...options, ...camera };
         return options?.linear
           ? this.map.easeTo(movement)
@@ -401,10 +414,15 @@ export class MapController {
     return this.map.fitBounds(bounds, options);
   }
 
+  setTemporaryBoundsPadding(padding: PaddingOptions): void {
+    this.originalBoundsPadding ??= this.map.getPadding();
+    this.map.setPadding(padding);
+  }
+
   private restoreBoundsPadding(): void {
-    if (!this.polarBoundsPadding) return;
-    const padding = this.polarBoundsPadding;
-    this.polarBoundsPadding = null;
+    if (!this.originalBoundsPadding) return;
+    const padding = this.originalBoundsPadding;
+    this.originalBoundsPadding = null;
     this.map.setPadding(padding);
   }
 
@@ -630,7 +648,7 @@ export class MapController {
    */
   private applyMapStyle(): void {
     this.map.setStyle(this.params.mapStyle, {
-      transformStyle: (_previousStyle: any, nextStyle: any) =>
+      transformStyle: (_previousStyle, nextStyle) =>
         transformStyleWithProjection(
           nextStyle,
           this.params.projection,

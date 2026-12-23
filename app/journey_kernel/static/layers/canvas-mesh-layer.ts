@@ -12,6 +12,18 @@ import {
   type PolarHemisphere,
 } from "../polar-projection";
 import { PolarCanvasProvider } from "../polar-canvas-provider";
+import {
+  achievementFogShader,
+  createAchievementFogBinding,
+} from "./achievement-fog";
+import {
+  createShaderProgram,
+  createLinearClampedTexture2D,
+} from "./webgl-resources";
+import {
+  prepareRegionMask,
+  releaseRegionResources,
+} from "../achievement-region-overlay";
 
 interface CanvasImage {
   canvas: HTMLCanvasElement;
@@ -27,6 +39,7 @@ interface ChartSurface {
 }
 
 interface MeshProgram {
+  bindFog: ReturnType<typeof createAchievementFogBinding>;
   program: WebGLProgram;
   attributes: number[];
   uniforms: Record<string, WebGLUniformLocation | null>;
@@ -68,6 +81,7 @@ function createChart(
 export class CanvasMeshLayer implements CustomLayerInterface {
   readonly type = "custom" as const;
   readonly renderingMode = "2d" as const;
+  private gl?: WebGL2RenderingContext;
   private readonly programs = new Map<string, MeshProgram>();
   private buffer: WebGLBuffer | null = null;
   private data: PolarCanvasProvider | null = null;
@@ -117,13 +131,18 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       : (this.data?.get(plane) ?? null);
   }
 
-  onAdd(): void {
+  onAdd(_map: MaplibreMap, gl: WebGL2RenderingContext): void {
+    this.gl = gl;
     this.data = new PolarCanvasProvider(
       this.map,
       this.tracks,
       this.bg,
       this.fg,
     );
+  }
+
+  prerender(gl: WebGL2RenderingContext, args: CustomRenderMethodInput): void {
+    prepareRegionMask(this.map, gl, args);
   }
 
   render(
@@ -214,6 +233,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       projection.projectionTransition,
     );
     gl.uniform1i(uniforms.texture, 0);
+    const unbindFog = bindings.bindFog(this.map);
     gl.activeTexture(gl.TEXTURE0);
     const layout = [
       [3, 0],
@@ -271,6 +291,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       if (depth) gl.enable(gl.DEPTH_TEST);
       if (cull) gl.enable(gl.CULL_FACE);
       gl.bindTexture(gl.TEXTURE_2D, null);
+      unbindFog?.();
     }
   }
 
@@ -364,52 +385,52 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     gl: WebGLRenderingContext | WebGL2RenderingContext,
     args: CustomRenderMethodInput,
   ): MeshProgram | null {
-    const program = gl.createProgram();
-    if (!program) return null;
-    const sources = [
-      [
-        gl.VERTEX_SHADER,
-        `#version 300 es
+    const program = createShaderProgram(
+      gl,
+      `#version 300 es
       ${args.shaderData.define}
       ${args.shaderData.vertexShaderPrelude}
-      in vec3 a_position; in vec2 a_uv; in float a_horizon; in vec2 a_mercator;
+      in vec3 a_position;
+      in vec2 a_uv;
+      in float a_horizon;
+      in vec2 a_mercator;
       uniform float u_useMapProjection;
-      out highp vec2 v_uv; out highp float v_horizon;
-      void main(){
-        gl_Position=u_useMapProjection>0.5 ? projectTile(a_mercator) : vec4(a_position.xy,0.0,a_position.z);
-        v_uv=a_uv;v_horizon=a_horizon;
+      out highp vec2 v_uv;
+      out highp float v_horizon;
+      void main() {
+        gl_Position = u_useMapProjection > 0.5
+          ? projectTile(a_mercator)
+          : vec4(a_position.xy, 0.0, a_position.z);
+        v_uv = a_uv;
+        v_horizon = a_horizon;
       }`,
-      ],
-      [
-        gl.FRAGMENT_SHADER,
-        `#version 300 es
+      `#version 300 es
       precision highp float;
-      in vec2 v_uv; in float v_horizon;
-      uniform sampler2D u_texture; uniform vec4 u_bg; uniform float u_hasImage; uniform float u_wrap;
+      in vec2 v_uv;
+      in float v_horizon;
+      uniform sampler2D u_texture;
+      uniform vec4 u_bg;
+      uniform float u_hasImage;
+      uniform float u_wrap;
       out vec4 color;
-      void main(){if(v_horizon<0.0)discard;color=u_bg;
-      vec2 uv=v_uv;
-      if(u_wrap>0.0) uv.x+=floor((0.5-uv.x)/u_wrap+0.5)*u_wrap;
-      if(u_hasImage>0.5 && all(greaterThanEqual(uv,vec2(0.0))) && all(lessThanEqual(uv,vec2(1.0))))color=texture(u_texture,uv);}`,
-      ],
-    ] as const;
-    for (const [type, source] of sources) {
-      const shader = gl.createShader(type);
-      if (!shader) {
-        gl.deleteProgram(program);
-        return null;
-      }
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.error("Canvas mesh shader:", gl.getProgramInfoLog(program));
-      gl.deleteProgram(program);
-      return null;
-    }
+      ${achievementFogShader}
+
+      void main() {
+        if (v_horizon < 0.0) discard;
+        color = u_bg;
+        vec2 uv = v_uv;
+        if (u_wrap > 0.0) {
+          uv.x += floor((0.5 - uv.x) / u_wrap + 0.5) * u_wrap;
+        }
+        if (u_hasImage > 0.5 &&
+            all(greaterThanEqual(uv, vec2(0.0))) &&
+            all(lessThanEqual(uv, vec2(1.0)))) {
+          color = texture(u_texture, uv);
+        }
+        color = applyAchievementFog(color, u_bg);
+      }`,
+    );
+    if (!program) return null;
     const attributes = ["a_position", "a_uv", "a_horizon", "a_mercator"].map(
       (name) => gl.getAttribLocation(program, name),
     );
@@ -427,7 +448,12 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       "projection_transition",
     ])
       uniforms[name] = gl.getUniformLocation(program, `u_${name}`);
-    const bindings = { program, attributes, uniforms };
+    const bindings = {
+      program,
+      attributes,
+      uniforms,
+      bindFog: createAchievementFogBinding(gl, program, 1),
+    };
     this.programs.set(args.shaderData.variantName, bindings);
     return bindings;
   }
@@ -437,13 +463,8 @@ export class CanvasMeshLayer implements CustomLayerInterface {
   ): void {
     this.buffer = gl.createBuffer();
     for (const chart of this.charts) {
-      const texture = gl.createTexture();
+      const texture = createLinearClampedTexture2D(gl);
       if (!texture) throw new Error("Unable to allocate Canvas mesh texture");
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
-        gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
-      for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
-        gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
       gl.texImage2D(
         gl.TEXTURE_2D,
         0,
@@ -459,10 +480,11 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     }
   }
 
-  onRemove(
-    _map: MaplibreMap,
-    gl: WebGLRenderingContext | WebGL2RenderingContext,
-  ): void {
+  onRemove(): void {
+    const gl = this.gl;
+    if (!gl) return;
+    releaseRegionResources(this.map);
+    this.gl = undefined;
     this.data?.dispose();
     this.data = null;
     for (const chart of this.charts) {

@@ -108,8 +108,7 @@ class _JourneyBodyState extends State<JourneyBody> {
     JourneyDayMap? map;
     try {
       final renderer = await api.getMapRendererProxyForJourneyDateRange(
-        fromDateInclusive: date,
-        toDateInclusive: date,
+        range: (date, date),
         journeyKinds: _controller.selectedJourneyKinds,
       );
       map = (renderer, await renderer.getMapBounds());

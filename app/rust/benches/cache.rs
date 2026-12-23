@@ -311,7 +311,7 @@ fn bench_time_machine(c: &mut Criterion) {
 
         // Warm up: populate LayerKind::All monthly caches for the full year
         storage
-            .get_range_bitmap(ranges.year_start, ranges.year_end, None)
+            .get_range_bitmap(Some((ranges.year_start, ranges.year_end)), LayerKind::All)
             .unwrap();
 
         let scenarios: &[(&str, NaiveDate, NaiveDate)] = &[
@@ -333,7 +333,11 @@ fn bench_time_machine(c: &mut Criterion) {
 
         for &(scenario_label, from, to) in scenarios {
             group.bench_function(BenchmarkId::new(src.label, scenario_label), |b| {
-                b.iter(|| storage.get_range_bitmap(from, to, None).unwrap());
+                b.iter(|| {
+                    storage
+                        .get_range_bitmap(Some((from, to)), LayerKind::All)
+                        .unwrap()
+                });
             });
         }
     }

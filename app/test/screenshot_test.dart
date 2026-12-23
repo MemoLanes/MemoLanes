@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -13,7 +12,9 @@ import 'package:memolanes/body/map/screenshot/screenshot_composition.dart';
 import 'package:memolanes/body/map/screenshot/screenshot_preview_page.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
-import 'package:memolanes/theme/app_theme.dart';
+
+import 'support/achievement_region_fixtures.dart';
+import 'support/localized_test_app.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,41 +24,10 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  setUpAll(() async {
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/shared_preferences'),
-      (call) async => call.method == 'getAll' ? <String, Object>{} : null,
-    );
-    await EasyLocalization.ensureInitialized();
-    await rootBundle.loadString('assets/translations/zh-CN.json');
-  });
+  setUpAll(initializeTestLocalization);
 
-  Future<void> pumpApp(WidgetTester tester, Widget home) async {
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        EasyLocalization(
-          supportedLocales: const [locale],
-          path: 'assets/translations',
-          startLocale: locale,
-          saveLocale: false,
-          child: Builder(
-            builder: (context) => MaterialApp(
-              theme: AppTheme.light,
-              localizationsDelegates: [
-                ...GlobalMaterialLocalizations.delegates,
-                ...context.localizationDelegates,
-              ],
-              supportedLocales: context.supportedLocales,
-              locale: context.locale,
-              home: home,
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-    });
-    await tester.pump();
-  }
+  Future<void> pumpApp(WidgetTester tester, Widget home) =>
+      pumpLocalizedApp(tester, home, locale: locale);
 
   final composition = find.byType(ScreenshotComposition);
   final logo = find.descendant(
@@ -118,12 +88,12 @@ void main() {
     Uint8List? savedPng;
     var denySave = true;
     final route = MaterialPageRoute<bool>(
-      builder: (_) => ScreenshotPreviewPage(
+      builder: (context) => ScreenshotPreviewPage(
         map: map,
         logicalSize: logicalSize,
-        timeRange: DateTimeRange(
-          start: DateTime(2025, 1, 2),
-          end: DateTime(2025, 3, 4),
+        info: ScreenshotInfo.timeRange(
+          context,
+          DateTimeRange(start: DateTime(2025, 1, 2), end: DateTime(2025, 3, 4)),
         ),
         saveToGallery: (png) async {
           savedPng = png;
@@ -210,6 +180,53 @@ void main() {
     expect(await result, isTrue);
   });
 
+  testWidgets('region statistics and the watermark toggle independently', (
+    tester,
+  ) async {
+    final map = testMap();
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) {
+          return ScreenshotPreviewPage(
+            map: map,
+            logicalSize: logicalSize,
+            info: ScreenshotInfo.region(
+              context,
+              regionRow('country.CHN', area: 25000000, total: 250000000000),
+              'iso',
+            ),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await waitForLogo(tester);
+    final info = find.widgetWithText(FilterChip, '地区信息');
+    expect(find.text('中国'), findsOneWidget);
+    expect(find.text('探索面积  25.00 km² / 25.00 万 km²'), findsOneWidget);
+    expect(find.text('解锁率  0.010%'), findsOneWidget);
+    await tester.tap(info);
+    await tester.pumpAndSettle();
+    expect(find.text('中国'), findsNothing);
+    expect(find.textContaining('0.010%'), findsNothing);
+    expect(logo, findsOneWidget);
+    await tester.tap(find.text('不显示'));
+    await tester.pumpAndSettle();
+    expect(logo, findsNothing);
+    await tester.tap(info);
+    await tester.pumpAndSettle();
+    expect(find.text('中国'), findsOneWidget);
+    expect(logo, findsNothing);
+    await tester.tap(find.text('右上角'));
+    await tester.pumpAndSettle();
+    expect(logo, findsOneWidget);
+    expect(
+      tester.getTopRight(logo).dy,
+      lessThan(tester.getTopRight(find.text('中国')).dy),
+    );
+  });
+
   testWidgets('large text keeps the caption, watermark and actions usable', (
     tester,
   ) async {
@@ -233,10 +250,12 @@ void main() {
     );
     await pumpApp(
       tester,
-      ScreenshotPreviewPage(
-        map: map,
-        logicalSize: logicalSize,
-        journey: journey,
+      Builder(
+        builder: (context) => ScreenshotPreviewPage(
+          map: map,
+          logicalSize: logicalSize,
+          info: ScreenshotInfo.journey(context, journey),
+        ),
       ),
     );
     await waitForLogo(tester);

@@ -482,9 +482,11 @@ fn update_metadata_cross_month_invalidates_both() {
         // Verify bitmap shows in May
         let result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 5, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 5, 31).unwrap(),
-                Some(&JourneyKind::DefaultKind),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 5, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 5, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap);
@@ -492,9 +494,11 @@ fn update_metadata_cross_month_invalidates_both() {
         // Verify bitmap NOT in Mar
         let result_mar = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 3, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
-                Some(&JourneyKind::DefaultKind),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 3, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result_mar, JourneyBitmap::new());
@@ -622,9 +626,11 @@ fn get_range_bitmap_works() {
         // Range Jan-Mar for DefaultKind
         let result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
-                Some(&JourneyKind::DefaultKind),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
 
@@ -635,9 +641,11 @@ fn get_range_bitmap_works() {
         // Range Jan only for Flight
         let flight_result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
-                Some(&JourneyKind::Flight),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::Flight),
             )
             .unwrap();
         assert_eq!(flight_result, bitmap_flight);
@@ -645,9 +653,11 @@ fn get_range_bitmap_works() {
         // All kinds
         let all_result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
-                None,
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
+                )),
+                LayerKind::All,
             )
             .unwrap();
         let mut expected_all = bitmap_jan;
@@ -701,9 +711,8 @@ fn insert_cache_delete_requery_range() {
         // Populate cache via range query
         let _ = storage
             .get_range_bitmap(
-                date("2024-01-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-01-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
 
@@ -715,9 +724,8 @@ fn insert_cache_delete_requery_range() {
         // Re-query Jan-Mar: should only have Mar
         let result = storage
             .get_range_bitmap(
-                date("2024-01-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-01-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap_mar);
@@ -725,9 +733,8 @@ fn insert_cache_delete_requery_range() {
         // Re-query just Jan: should be empty
         let jan_result = storage
             .get_range_bitmap(
-                date("2024-01-01"),
-                date("2024-01-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-01-01"), date("2024-01-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(jan_result, JourneyBitmap::new());
@@ -778,9 +785,8 @@ fn update_journey_data_invalidates_and_requery_correct() {
         // Re-query: should return line2, not stale line1
         let result = storage
             .get_range_bitmap(
-                date("2024-03-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-03-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap_line2);
@@ -947,7 +953,10 @@ fn delete_all_clears_cache_and_requery_empty() {
 
         // get_range should return empty
         let range_result = storage
-            .get_range_bitmap(date("2024-01-01"), date("2024-12-31"), None)
+            .get_range_bitmap(
+                Some((date("2024-01-01"), date("2024-12-31"))),
+                LayerKind::All,
+            )
             .unwrap();
         assert_eq!(range_result, JourneyBitmap::new());
     });
@@ -999,9 +1008,8 @@ fn update_metadata_same_month_cache_still_correct() {
         // get_range for Mar should still return the bitmap
         let result = storage
             .get_range_bitmap(
-                date("2024-03-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-03-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap);

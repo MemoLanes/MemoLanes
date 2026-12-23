@@ -85,8 +85,7 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
     setState(() => _loading = true);
     try {
       final proxy = await api.getMapRendererProxyForJourneyDateRange(
-        fromDateInclusive: from.toFrbNaiveDate(),
-        toDateInclusive: to.toFrbNaiveDate(),
+        range: (from.toFrbNaiveDate(), to.toFrbNaiveDate()),
         journeyKinds: journeyKinds,
       );
       if (mounted && _loadGuard.isActive(loadToken)) {
@@ -101,9 +100,8 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
     } catch (error, stackTrace) {
       log.error('$_loadErrorMessage: $error', stackTrace);
     } finally {
-      if (mounted && _loadGuard.isActive(loadToken)) {
+      if (mounted && _loadGuard.finish(loadToken)) {
         setState(() => _loading = false);
-        _loadGuard.clear();
       }
     }
   }
@@ -133,7 +131,7 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
   @override
   void dispose() {
     _rangeLoadDebounceTimer?.cancel();
-    _loadGuard.clear();
+    _loadGuard.invalidate();
     super.dispose();
   }
 
