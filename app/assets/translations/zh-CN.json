@@ -124,6 +124,7 @@
     }
   },
   "common": {
+    "operation_failed": "操作失败，请重试。",
     "memolanes": "迹忆",
     "ok": "确定",
     "cancel": "取消",
@@ -573,6 +574,12 @@
       "system": "跟随系统"
     },
     "data_attribution": "地图边界数据 © OpenStreetMap 贡献者（经 Overture Maps，ODbL 许可）。"
+  },
+  "update": {
+    "available_title": "发现新版本",
+    "view": "查看",
+    "now": "立即更新",
+    "not_now": "暂不更新"
   },
   "privacy": {
     "url": "https://app.memolanes.com/zh/privacy/",

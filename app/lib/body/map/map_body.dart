@@ -395,6 +395,7 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     switch (mode) {
       case MapMode.normal:
         return NormalMapOverlay(
+          showUpdateBanner: true,
           trackingMode: _effectiveTrackingMode,
           onTrackingPressed: _trackingModeButton,
         );

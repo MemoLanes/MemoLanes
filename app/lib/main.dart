@@ -49,7 +49,7 @@ void main() async {
       }
 
       final gpsManager = GpsManager();
-      final updateNotifier = UpdateNotifier();
+      final updateNotifier = AppBootstrap.createUpdateNotifier();
       final achievementStatsStore = AchievementStatsStore();
 
       runApp(
@@ -381,9 +381,7 @@ class _MyHomePageState extends State<MyHomePage> {
           axis: axis,
           selectedIndex: _selectedIndex,
           onIndexChanged: _selectTab,
-          hasUpdateNotification: context
-              .watch<UpdateNotifier>()
-              .hasUpdateNotification,
+          hasUpdate: context.select((UpdateNotifier n) => n.update != null),
         ),
         bottomTrailingOverlay: _hasMapAttribution
             ? MapCopyrightButton(
