@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -71,5 +72,9 @@ void main() {
     final geometry = await achievement.regionGeometry(entityId: indonesia);
     expect(geometry?.entityId, indonesia);
     expect(geometry?.worldview, achievement.Worldview.iso);
+    final feature = jsonDecode(utf8.decode(geometry!.featureGeojson));
+    expect(feature['type'], 'Feature');
+    expect(feature['id'], indonesia.field0);
+    expect(feature['geometry']['type'], 'MultiPolygon');
   });
 }

@@ -1,10 +1,16 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:memolanes/src/rust/api/achievement.dart' show RegionGeometry;
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/renderer/internal_server.dart';
 
-/// Serves bundled map assets and Rust API resources to both WebView pages.
+extension MapRegionResource on RegionGeometry {
+  String get regionKey => '${worldview.name}:${entityId.field0}';
+}
+
+/// Serves bundled map assets, region outlines and Rust API resources.
 ///
 /// Android needs WebViewAssetLoader's virtual HTTPS origin for MapLibre module
 /// workers, while WKWebView can load the same bundle directly from Flutter
@@ -52,10 +58,23 @@ class MapWebViewResources {
   static Future<WebviewResponse> _request(
     api.MapRendererProxy proxy,
     WebUri url,
-  ) => proxy.handleRequest(
-    path: url.path.replaceFirst(_apiPathPrefix, ''),
-    queryParams: url.queryParameters,
-  );
+    RegionGeometry? outline,
+  ) async {
+    final path = url.path.replaceFirst(_apiPathPrefix, '');
+    if (path != 'region') {
+      return proxy.handleRequest(path: path, queryParams: url.queryParameters);
+    }
+    final bytes =
+        outline != null && url.queryParameters['key'] == outline.regionKey
+        ? outline.featureGeojson
+        : null;
+    return WebviewResponse(
+      status: bytes == null ? 404 : 200,
+      contentType: 'application/geo+json',
+      body: bytes ?? Uint8List(0),
+      headers: const {'Cache-Control': 'no-store'},
+    );
+  }
 
   static Map<String, String> _headers(WebviewResponse response) => {
     'Access-Control-Allow-Origin': '*',
@@ -66,9 +85,10 @@ class MapWebViewResources {
 
   static Future<CustomSchemeResponse> loadApiResource(
     api.MapRendererProxy proxy,
-    WebUri url,
-  ) async {
-    final response = await _request(proxy, url);
+    WebUri url, {
+    RegionGeometry? outline,
+  }) async {
+    final response = await _request(proxy, url, outline);
     return CustomSchemeResponse(
       data: response.body,
       contentType: response.contentType,
@@ -80,16 +100,22 @@ class MapWebViewResources {
 
   static Future<WebResourceResponse?> interceptApiRequest(
     api.MapRendererProxy proxy,
-    WebUri url,
-  ) async {
+    WebUri url, {
+    RegionGeometry? outline,
+  }) async {
     if (!url.toString().startsWith(androidApiRequestPrefix)) return null;
-    final response = await _request(proxy, url);
+    final response = await _request(proxy, url, outline);
     return WebResourceResponse(
       data: response.body,
       contentType: response.contentType,
       contentEncoding: 'utf-8',
       statusCode: response.status,
-      reasonPhrase: response.status == 200 ? 'OK' : 'Not Modified',
+      reasonPhrase: switch (response.status) {
+        200 => 'OK',
+        304 => 'Not Modified',
+        404 => 'Not Found',
+        _ => 'Internal Server Error',
+      },
       headers: _headers(response),
     );
   }

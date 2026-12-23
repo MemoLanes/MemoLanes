@@ -48,15 +48,17 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   // The store already filters and ranks the root for the flag grid.
   final Future<RegionRows> Function() _loadRoot;
   final Future<MapRendererProxy?> Function() _loadGroundMap;
-  final _mapLoad = AsyncLoadToken();
-  MapRendererProxy? _groundMap;
-  MapRendererProxy? get groundMap => _groundMap;
   final Future<RegionRows> Function(GeoEntityId) _loadChildren;
   final Future<RegionGeometry?> Function(GeoEntityId)? _loadGeometry;
+
+  final _mapLoad = AsyncLoadToken();
+  final _geometryLoad = AsyncLoadToken();
   final _levels = [_RegionLevel()];
   bool _showCountryList = false;
   bool _collapsed = false;
-  Object? _geometryRequest;
+  MapRendererProxy? _groundMap;
+  Object? _geometryError;
+  int _cameraRevision = 0;
   bool _disposed = false;
   Future<void>? _geometryRepair;
 
@@ -80,9 +82,10 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   bool get isLoading => _list.request != null;
 
   RegionGeometry? get outline => _current.outline;
-  Object? geometryError;
-  bool get isGeometryLoading => _geometryRequest != null;
-  int cameraRevision = 0;
+  MapRendererProxy? get groundMap => _groundMap;
+  Object? get geometryError => _geometryError;
+  bool get isGeometryLoading => _geometryLoad.hasActiveLoad;
+  int get cameraRevision => _cameraRevision;
 
   bool get collapsed => _collapsed;
   bool get showingRegions => _showCountryList || depth > 0;
@@ -91,7 +94,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
 
   void toggleCollapsed() {
     _collapsed = !_collapsed;
-    if (outline != null) cameraRevision++;
+    if (outline != null) _cameraRevision++;
     notifyListeners();
   }
 
@@ -135,10 +138,11 @@ class AchievementRegionExplorerController extends ChangeNotifier {
     final token = _mapLoad.begin();
     try {
       final map = await _loadGroundMap();
-      if (_disposed || !_mapLoad.isActive(token)) return;
+      if (!_mapLoad.finish(token)) return;
       _groundMap = map;
       notifyListeners();
     } catch (error, stackTrace) {
+      _mapLoad.finish(token);
       log.error('Loading achievement ground map failed: $error', stackTrace);
     }
   }
@@ -160,10 +164,10 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   }
 
   void _focusCurrent() {
-    _geometryRequest = null;
-    geometryError = null;
+    _geometryLoad.invalidate();
+    _geometryError = null;
     if (outline != null) {
-      cameraRevision++;
+      _cameraRevision++;
     } else if (selectedId case final id?) {
       _readGeometry(id);
     }
@@ -187,33 +191,31 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   }
 
   Future<void> _readGeometry(GeoEntityId id) async {
-    final request = Object();
-    _geometryRequest = request;
-    bool isCurrent() => !_disposed && request == _geometryRequest;
+    final token = _geometryLoad.begin();
     try {
       // A new selection shares an in-flight repair with the retried one.
       if (_geometryRepair case final pending?) {
         await pending;
-        if (!isCurrent()) return;
+        if (!_geometryLoad.isActive(token)) return;
       }
       final result =
           await (_loadGeometry?.call(id) ?? regionGeometry(entityId: id));
-      if (!isCurrent()) return;
+      if (!_geometryLoad.isActive(token)) return;
       if (result != null &&
           result.entityId == id &&
           result.worldview == _worldview.currentWorldview) {
         _current.outline = result;
-        cameraRevision++;
+        _cameraRevision++;
       }
     } catch (error, stackTrace) {
       log.error(
         'Loading boundary for region ${id.field0} failed: $error',
         stackTrace,
       );
-      if (!isCurrent()) return;
-      geometryError = error;
+      if (!_geometryLoad.isActive(token)) return;
+      _geometryError = error;
     }
-    _geometryRequest = null;
+    _geometryLoad.finish(token);
     notifyListeners();
   }
 
@@ -261,6 +263,8 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _geometryLoad.invalidate();
+    _mapLoad.invalidate();
     _worldview.activating.removeListener(openRoot);
     super.dispose();
   }

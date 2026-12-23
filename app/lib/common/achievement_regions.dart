@@ -2,22 +2,11 @@ import 'package:memolanes/src/rust/achievement/layer.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
-import 'package:memolanes/src/rust/journey_header.dart';
 
 typedef RegionRows = Map<GeoEntityId, RegionEntity>;
 
-/// Region statistics count saved ground journeys, independent of Record's layers.
-Future<api.MapRendererProxy?> loadAchievementGroundMap() async {
-  const ground = {JourneyKind.defaultKind};
-  final dates = await api.journeyDates(journeyKinds: ground);
-  if (dates.isEmpty) return null;
-  dates.sort();
-  return api.getMapRendererProxyForJourneyDateRange(
-    fromDateInclusive: dates.first,
-    toDateInclusive: dates.last,
-    journeyKinds: ground,
-  );
-}
+Future<api.MapRendererProxy?> loadAchievementGroundMap() =>
+    achievementMapRenderer(layer: AchievementLayer.default_);
 
 double areaFraction(double area, double total) =>
     total > 0 ? (area / total).clamp(0.0, 1.0) : 0;

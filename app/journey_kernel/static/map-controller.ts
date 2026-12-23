@@ -37,7 +37,6 @@ import { JOURNEY_LAYER_ID } from "./layers/journey-layer-interface";
 import type { JourneyLayer } from "./layers/journey-layer-interface";
 import { MAP_ANTIALIAS, MAX_MAP_ZOOM } from "./layer-config";
 import { waitForRenderedFrame } from "./display-ready";
-import { prepareAchievementRegionStyle } from "./achievement-region-overlay";
 import { captureMapScreenshot } from "./map-screenshot";
 import {
   PLACEHOLDER_STYLE_METADATA_KEY,
@@ -649,16 +648,13 @@ export class MapController {
    */
   private applyMapStyle(): void {
     this.map.setStyle(this.params.mapStyle, {
-      transformStyle: (_previousStyle, nextStyle) => {
-        const transformed = transformStyleWithProjection(
+      transformStyle: (_previousStyle, nextStyle) =>
+        transformStyleWithProjection(
           nextStyle,
           this.params.projection,
           this.mapLocale,
           this.polarGlobeLocked,
-        );
-        prepareAchievementRegionStyle(this.map, transformed);
-        return transformed;
-      },
+        ),
     });
   }
 

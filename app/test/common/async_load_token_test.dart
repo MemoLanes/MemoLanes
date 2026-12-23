@@ -2,24 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/common/async_load_token.dart';
 
 void main() {
-  test('only the latest token is active', () {
+  test('finishing an older load leaves the latest one active', () {
     final guard = AsyncLoadToken();
     final first = guard.begin();
     final second = guard.begin();
 
-    expect(guard.isActive(first), isFalse);
+    expect(guard.finish(first), isFalse);
     expect(guard.isActive(second), isTrue);
+    expect(guard.finish(second), isTrue);
+    expect(guard.hasActiveLoad, isFalse);
   });
 
-  test('invalidate and clear make existing tokens inactive', () {
+  test('an invalidated load cannot finish', () {
     final guard = AsyncLoadToken();
     final token = guard.begin();
 
     guard.invalidate();
-    expect(guard.isActive(token), isFalse);
-
-    final nextToken = guard.begin();
-    guard.clear();
-    expect(guard.isActive(nextToken), isFalse);
+    expect(guard.finish(token), isFalse);
+    expect(guard.hasActiveLoad, isFalse);
   });
 }

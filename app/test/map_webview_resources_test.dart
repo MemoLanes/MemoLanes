@@ -3,10 +3,64 @@ import 'dart:typed_data';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/common/map_webview_resources.dart';
+import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/renderer/internal_server.dart';
 
+import 'support/achievement_region_fixtures.dart';
+
 void main() {
+  test(
+    'both platforms serve the current outline without calling Rust',
+    () async {
+      final proxy = _Proxy();
+      final outline = regionGeometryFixture(
+        const GeoEntityId(field0: 1),
+        Worldview.chn,
+      );
+      final ios = await MapWebViewResources.loadApiResource(
+        proxy,
+        WebUri('memolanes://api/region?key=chn%3A1'),
+        outline: outline,
+      );
+      final android = await MapWebViewResources.interceptApiRequest(
+        proxy,
+        WebUri('https://memolanes.local/api/region?key=chn%3A1'),
+        outline: outline,
+      );
+      expect(ios.statusCode, 200);
+      expect(ios.data, same(outline.featureGeojson));
+      expect(ios.contentType, 'application/geo+json');
+      expect(ios.headers, containsPair('Cache-Control', 'no-store'));
+      expect(android!.statusCode, 200);
+      expect(android.data, same(outline.featureGeojson));
+      expect(android.headers, containsPair('Access-Control-Allow-Origin', '*'));
+      expect(proxy.path, isNull);
+    },
+  );
+
+  test('missing or stale keys cannot retrieve another outline', () async {
+    final proxy = _Proxy();
+    final outline = regionGeometryFixture(const GeoEntityId(field0: 1));
+    for (final query in ['', '?key=iso%3A2', '?key=chn%3A1']) {
+      final response = await MapWebViewResources.loadApiResource(
+        proxy,
+        WebUri('memolanes://api/region$query'),
+        outline: outline,
+      );
+      expect(response.statusCode, 404);
+      expect(response.data, isEmpty);
+    }
+    final missing = await MapWebViewResources.interceptApiRequest(
+      proxy,
+      WebUri('https://memolanes.local/api/region?key=iso%3A1'),
+    );
+    expect(missing!.statusCode, 404);
+    expect(missing.reasonPhrase, 'Not Found');
+    expect(missing.data, isEmpty);
+    expect(proxy.path, isNull);
+  });
+
   test(
     'custom scheme forwards path, query and binary body unchanged',
     () async {

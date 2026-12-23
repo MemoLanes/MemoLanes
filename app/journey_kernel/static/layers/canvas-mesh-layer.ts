@@ -13,14 +13,17 @@ import {
 } from "../polar-projection";
 import { PolarCanvasProvider } from "../polar-canvas-provider";
 import {
-  achievementFogMask,
-  maskDistanceRangePx,
-  maskFeatherRadiusPx,
-} from "./achievement-region-mask";
+  achievementFogShader,
+  createAchievementFogBinding,
+} from "./achievement-fog";
 import {
-  createLinearClampedTexture2D,
   createShaderProgram,
+  createLinearClampedTexture2D,
 } from "./webgl-resources";
+import {
+  prepareRegionMask,
+  releaseRegionResources,
+} from "../achievement-region-overlay";
 
 interface CanvasImage {
   canvas: HTMLCanvasElement;
@@ -36,6 +39,7 @@ interface ChartSurface {
 }
 
 interface MeshProgram {
+  bindFog: ReturnType<typeof createAchievementFogBinding>;
   program: WebGLProgram;
   attributes: number[];
   uniforms: Record<string, WebGLUniformLocation | null>;
@@ -137,6 +141,10 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     );
   }
 
+  prerender(gl: WebGL2RenderingContext, args: CustomRenderMethodInput): void {
+    prepareRegionMask(this.map, gl, args);
+  }
+
   render(
     gl: WebGLRenderingContext | WebGL2RenderingContext,
     args: CustomRenderMethodInput,
@@ -225,18 +233,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       projection.projectionTransition,
     );
     gl.uniform1i(uniforms.texture, 0);
-    const mask = this.bg[3] > 0 ? achievementFogMask(this.map, gl) : null;
-    gl.uniform1f(uniforms.achievementOpacity, mask?.opacity ?? 0);
-    gl.uniform1i(uniforms.achievementMask, mask ? 1 : 0);
-    if (mask) {
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, mask.texture);
-      gl.uniform2f(
-        uniforms.maskBufferPixel,
-        1 / gl.drawingBufferWidth,
-        1 / gl.drawingBufferHeight,
-      );
-    }
+    const unbindFog = bindings.bindFog(this.map);
     gl.activeTexture(gl.TEXTURE0);
     const layout = [
       [3, 0],
@@ -294,11 +291,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       if (depth) gl.enable(gl.DEPTH_TEST);
       if (cull) gl.enable(gl.CULL_FACE);
       gl.bindTexture(gl.TEXTURE_2D, null);
-      if (mask) {
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.activeTexture(gl.TEXTURE0);
-      }
+      unbindFog?.();
     }
   }
 
@@ -419,17 +412,8 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       uniform vec4 u_bg;
       uniform float u_hasImage;
       uniform float u_wrap;
-      uniform float u_achievementOpacity;
-      uniform vec2 u_maskBufferPixel;
-      uniform sampler2D u_achievementMask;
       out vec4 color;
-
-      // Signed CSS pixels, positive outside. The boundary is at half strength.
-      float overlayStrength(float mask) {
-        const float radius = ${maskFeatherRadiusPx}.0;
-        float d = (1.0 - 2.0 * mask) * ${maskDistanceRangePx}.0;
-        return smoothstep(-radius, radius, d);
-      }
+      ${achievementFogShader}
 
       void main() {
         if (v_horizon < 0.0) discard;
@@ -443,12 +427,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
             all(lessThanEqual(uv, vec2(1.0)))) {
           color = texture(u_texture, uv);
         }
-        if (u_achievementOpacity > 0.0) {
-          float mask = texture(u_achievementMask, gl_FragCoord.xy * u_maskBufferPixel).r;
-          // Composite over the entire exterior, tracks included.
-          vec4 overlay = u_achievementOpacity * overlayStrength(mask) * u_bg;
-          color = overlay + (1.0 - overlay.a) * color;
-        }
+        color = applyAchievementFog(color, u_bg);
       }`,
     );
     if (!program) return null;
@@ -459,9 +438,6 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     for (const name of [
       "bg",
       "texture",
-      "achievementOpacity",
-      "achievementMask",
-      "maskBufferPixel",
       "hasImage",
       "wrap",
       "useMapProjection",
@@ -472,7 +448,12 @@ export class CanvasMeshLayer implements CustomLayerInterface {
       "projection_transition",
     ])
       uniforms[name] = gl.getUniformLocation(program, `u_${name}`);
-    const bindings = { program, attributes, uniforms };
+    const bindings = {
+      program,
+      attributes,
+      uniforms,
+      bindFog: createAchievementFogBinding(gl, program, 1),
+    };
     this.programs.set(args.shaderData.variantName, bindings);
     return bindings;
   }
@@ -502,6 +483,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
   onRemove(): void {
     const gl = this.gl;
     if (!gl) return;
+    releaseRegionResources(this.map);
     this.gl = undefined;
     this.data?.dispose();
     this.data = null;

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/achievement_regions.dart';
+import 'package:memolanes/common/async_load_token.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/src/rust/achievement/layer.dart';
@@ -29,74 +30,62 @@ class AchievementStatsStore extends ChangeNotifier {
   }
 
   final WorldviewManager _worldview;
-  int _countryGeneration = 0;
+  final _areaLoad = AsyncLoadToken();
+  final _countryLoad = AsyncLoadToken();
   AchievementAreaStats? _stats;
   RegionRows? _countries;
   Object? _areaStatsError;
-  Future<void>? _areaInFlight;
-  Future<RegionRows>? _countryInFlight;
 
   AchievementAreaStats? get stats => _stats;
   RegionRows? get countries => _countries;
   Object? get areaStatsError => _areaStatsError;
-  bool get isAreaStatsLoading => _areaInFlight != null;
+  bool get isAreaStatsLoading => _areaLoad.hasActiveLoad;
 
   // Invalidate both cached rows and pending reads before switching.
   void _onActivation() {
     if (!_worldview.activating.value) return;
-    _countryGeneration++;
-    _countryInFlight = null;
+    _countryLoad.invalidate();
     _countries = null;
   }
 
   @override
   void dispose() {
     _worldview.activating.removeListener(_onActivation);
-    _countryGeneration++;
-    _areaInFlight = null;
+    _countryLoad.invalidate();
+    _areaLoad.invalidate();
     super.dispose();
   }
 
-  Future<void> refreshAreaStats() {
-    final inFlight = _areaInFlight;
-    if (inFlight != null) return inFlight;
-
+  // A journey may finish during a read. Always start a fresh snapshot.
+  Future<void> refreshAreaStats() async {
+    final token = _areaLoad.begin();
     _areaStatsError = null;
-    final future = _loadAreaStats();
-    _areaInFlight = future;
     notifyListeners();
-    return future;
-  }
-
-  /// The overview and ranking share the same visited countries in area order.
-  Future<RegionRows> loadCountryRows() {
-    return _countryInFlight ??= _loadCountries(_countryGeneration);
-  }
-
-  Future<void> _loadAreaStats() async {
     try {
-      _stats = await _fetchAreaStats();
+      final stats = await _fetchAreaStats();
+      if (!_areaLoad.finish(token)) return;
+      _stats = stats;
     } catch (error, stackTrace) {
       log.error('Loading achievement area failed: $error', stackTrace);
+      if (!_areaLoad.finish(token)) return;
       _areaStatsError = error;
     }
-    if (_areaInFlight == null) return; // Disposed during the read.
-    _areaInFlight = null;
     notifyListeners();
   }
 
-  Future<RegionRows> _loadCountries(int generation) async {
+  Future<RegionRows> loadCountryRows() async {
+    final token = _countryLoad.begin();
     try {
       final view = await achievement_api.regionLevelView(
         layer: AchievementLayer.default_,
         level: RegionKind.admin0,
       );
-      if (generation != _countryGeneration) return const {};
+      if (!_countryLoad.isActive(token)) return const {};
       return _countries = Map.unmodifiable(
         AchievementRegionSort.area.rank(view.entries),
       );
     } finally {
-      if (generation == _countryGeneration) _countryInFlight = null;
+      _countryLoad.finish(token);
     }
   }
 

@@ -42,7 +42,6 @@ enum MapMode {
   /// JourneyOverlay
   journeys,
 
-  /// Deferred achievement card.
   achievements,
 }
 
@@ -102,8 +101,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   /// Main map proxy; initialized only here (main holds MapBody instance via
   /// GlobalKey).
   final _mapRendererProxy = api.getMapRendererProxyForMainMap();
-  late final _emptyMap = api.getEmptyMapRendererProxy();
   late final MainMapUpdates _mainMapUpdates;
+  late final _emptyMap = api.getEmptyMapRendererProxy();
   MapView? _roughMapView;
   final _detailPanelKey = GlobalKey<MapOverlayPanelState>();
   ({api.MapRendererProxy proxy, DateTimeRange range})? _timelineMap;
@@ -313,8 +312,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
         final mapState = MapState.fromJson(jsonDecode(mapStateString));
         trackingMode = mapState.trackingMode;
         mapView = (lat: mapState.lat, lng: mapState.lng, zoom: mapState.zoom);
-      } catch (error, stackTrace) {
-        log.error('Reading saved map state failed: $error', stackTrace);
+      } catch (_) {
+        // best effort
       }
     }
     setState(() {
@@ -446,8 +445,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
         ),
       ] else
         _buildOverlay(mode),
-      if (mode == MapMode.timeMachine ||
-          (mode == MapMode.achievements && _canTakeScreenshot))
+      if ((mode == MapMode.timeMachine || mode == MapMode.achievements) &&
+          _canTakeScreenshot)
         MapOverlayActions(actions: [_screenshotButton()]),
     ];
 

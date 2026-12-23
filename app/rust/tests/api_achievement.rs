@@ -22,8 +22,9 @@ use geo_data_format::{
 };
 use memolanes_app::{
     api::achievement::{
-        activate_geo_data, get_explored_area, get_explored_area_by_layer, region_detail,
-        region_level_view, region_levels, AchievementLayer, GeoEntityId, RegionKind, Worldview,
+        achievement_map_renderer, activate_geo_data, get_explored_area, get_explored_area_by_layer,
+        region_detail, region_level_view, region_levels, AchievementLayer, GeoEntityId, RegionKind,
+        Worldview,
     },
     api::api,
     api::import::JourneyInfo,
@@ -36,8 +37,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tempdir::TempDir;
 
-/// Import one GPX track as a finalized journey via the public GPS ingest path.
-fn import_gpx_as_journey(path: &str) {
+fn record_gpx(path: &str) {
     let (raw, _pre) = import_data::gpx::load_gpx(path).unwrap();
     let points: Vec<RawGPSPoint> = raw
         .into_iter()
@@ -48,7 +48,6 @@ fn import_gpx_as_journey(path: &str) {
     for p in &points {
         test_utils::record_gpx_point(p);
     }
-    assert!(api::finalize_ongoing_journey().unwrap(), "finalize {path}");
 }
 
 #[test]
@@ -71,7 +70,7 @@ fn display_follows_the_active_worldview() {
         let shape = storage.region_geometry(indonesia).unwrap().unwrap();
         assert_eq!(shape.entity_id, indonesia);
         assert_eq!(shape.worldview, Worldview::from(worldview));
-        let feature: serde_json::Value = serde_json::from_str(&shape.feature_geojson).unwrap();
+        let feature: serde_json::Value = serde_json::from_slice(&shape.feature_geojson).unwrap();
         assert_eq!(feature["geometry"]["type"], "MultiPolygon");
         let polygons = feature["geometry"]["coordinates"].as_array().unwrap();
         assert!(polygons.len() > 1);
@@ -139,7 +138,7 @@ fn corrupt_display_frame_does_not_disable_geo_achievements() {
         .init_or_change_geo_data(worldview, hash, &bytes)
         .unwrap();
     let geometry = storage.region_geometry(id).unwrap().unwrap();
-    let geojson: serde_json::Value = serde_json::from_str(&geometry.feature_geojson).unwrap();
+    let geojson: serde_json::Value = serde_json::from_slice(&geometry.feature_geojson).unwrap();
     assert_eq!(
         geojson,
         serde_json::json!({
@@ -258,8 +257,11 @@ async fn api_achievement_explored_area_and_region_contract() {
     }
 
     // --- Seed two geographically disjoint journeys (Shanghai, Laojunshan). ---
-    import_gpx_as_journey("./tests/data/raw_gps_shanghai.gpx");
-    import_gpx_as_journey("./tests/data/raw_gps_laojunshan.gpx");
+    record_gpx("./tests/data/raw_gps_shanghai.gpx");
+    assert!(achievement_map_renderer(Default).unwrap().is_none());
+    assert!(api::finalize_ongoing_journey().unwrap());
+    record_gpx("./tests/data/raw_gps_laojunshan.gpx");
+    assert!(api::finalize_ongoing_journey().unwrap());
 
     // Relabel the second journey to Flight, so the layers are distinct: one
     // Default journey, one Flight journey, `All` the union of the two.
@@ -291,6 +293,13 @@ async fn api_achievement_explored_area_and_region_contract() {
             "two APIs disagree {l:?}"
         );
     }
+
+    let Some(api::MapRendererProxy::StaticRenderer(renderer)) =
+        achievement_map_renderer(Default).unwrap()
+    else {
+        panic!("expected a snapshot of finalized ground journeys");
+    };
+    assert_eq!(renderer.into_inner().unwrap().get_current_area(), default);
 
     // Each relabeled journey contributes to exactly its layer.
     assert!(default > 0, "Default area");

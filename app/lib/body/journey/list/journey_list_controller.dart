@@ -37,7 +37,6 @@ class JourneyListController extends ChangeNotifier {
   List<SimpleDate> journeyDates = [];
   List<JourneyHeader> journeyHeaders = [];
   bool isInitialLoading = true;
-  bool isJourneyListLoading = false;
   final _dateRefreshGuard = AsyncLoadToken();
   final _headerLoadGuard = AsyncLoadToken();
   bool _isDisposed = false;
@@ -97,9 +96,7 @@ class JourneyListController extends ChangeNotifier {
       _finishJourneyListLoad(pendingHeaderToken);
       rethrow;
     } finally {
-      if (_dateRefreshGuard.isActive(refreshToken)) {
-        _dateRefreshGuard.clear();
-      }
+      _dateRefreshGuard.finish(refreshToken);
     }
   }
 
@@ -166,22 +163,18 @@ class JourneyListController extends ChangeNotifier {
 
   Object _beginJourneyListLoad() {
     final token = _headerLoadGuard.begin();
-    isJourneyListLoading = true;
     notifyListeners();
     return token;
   }
 
   void _finishJourneyListLoad(Object token) {
-    if (_isDisposed || !_headerLoadGuard.isActive(token)) return;
-    _headerLoadGuard.clear();
-    isJourneyListLoading = false;
+    if (_isDisposed || !_headerLoadGuard.finish(token)) return;
     notifyListeners();
   }
 
   void _showEmptyJourneyList() {
-    _headerLoadGuard.clear();
+    _headerLoadGuard.invalidate();
     journeyHeaders = [];
-    isJourneyListLoading = false;
     notifyListeners();
   }
 
@@ -216,8 +209,8 @@ class JourneyListController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
-    _dateRefreshGuard.clear();
-    _headerLoadGuard.clear();
+    _dateRefreshGuard.invalidate();
+    _headerLoadGuard.invalidate();
     super.dispose();
   }
 }

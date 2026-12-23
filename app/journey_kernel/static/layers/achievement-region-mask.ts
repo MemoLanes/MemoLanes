@@ -1,18 +1,21 @@
 import { GeoJSONVT } from "@maplibre/geojson-vt";
-import {
-  createTileMesh,
-  type CustomLayerInterface,
-  type CustomRenderMethodInput,
-  type Map as MapLibreMap,
-  type UnwrappedTileIDLiteral,
+import type {
+  CustomRenderMethodInput,
+  Map as MapLibreMap,
+  UnwrappedTileIDLiteral,
 } from "maplibre-gl";
 import type { AchievementRegionFeature } from "../achievement-region-overlay";
-import { JOURNEY_LAYER_ID } from "./journey-layer-interface";
 import { tileXYZToKey } from "./utils";
 import {
   createLinearClampedTexture2D,
+  allocateMaskTarget,
   createShaderProgram,
 } from "./webgl-resources";
+import {
+  TileMeshManager,
+  getMaplibreProjectionUniforms,
+  fillMaplibreProjectionData,
+} from "./maplibre-mesh";
 
 const extent = 8192;
 const tileSize = 512;
@@ -23,15 +26,6 @@ const gridStep = 2;
 export const maskFeatherRadiusPx = 10;
 // Keep a 4 px margin for smoothing beyond both ends of the transition.
 export const maskDistanceRangePx = maskFeatherRadiusPx + 4;
-
-const masks = new WeakMap<MapLibreMap, AchievementRegionMask>();
-
-export function achievementFogMask(
-  map: MapLibreMap,
-  gl: WebGLRenderingContext,
-) {
-  return masks.get(map)?.textureFor(gl) ?? null;
-}
 
 const maskFragment = `#version 300 es
 precision mediump float;
@@ -107,33 +101,13 @@ function createMaskTarget(
   width: number,
   height: number,
 ): MaskTarget | undefined {
-  const mask = createLinearClampedTexture2D(gl);
-  if (!mask) return;
-  gl.texImage2D(
-    gl.TEXTURE_2D,
-    0,
-    gl.R8,
-    width,
-    height,
-    0,
-    gl.RED,
-    gl.UNSIGNED_BYTE,
-    null,
-  );
+  const mask = gl.createTexture();
   const framebuffer = gl.createFramebuffer();
-  if (!framebuffer) {
-    gl.deleteTexture(mask);
-    return;
-  }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-  gl.framebufferTexture2D(
-    gl.FRAMEBUFFER,
-    gl.COLOR_ATTACHMENT0,
-    gl.TEXTURE_2D,
-    mask,
-    0,
-  );
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+  if (
+    !mask ||
+    !framebuffer ||
+    !allocateMaskTarget(gl, mask, framebuffer, width, height)
+  ) {
     gl.deleteFramebuffer(framebuffer);
     gl.deleteTexture(mask);
     return;
@@ -184,53 +158,20 @@ void main() {
   return {
     program,
     tile: uniform("u_tile"),
-    matrix: uniform("u_projection_matrix"),
-    fallback: uniform("u_projection_fallback_matrix"),
-    transition: uniform("u_projection_transition"),
-    clippingPlane: uniform("u_projection_clipping_plane"),
-    tileMercatorCoords: uniform("u_projection_tile_mercator_coords"),
+    projection: getMaplibreProjectionUniforms(gl, program),
     tileOrigin: uniform("u_projection_tile_origin"),
     tileOriginPosition: uniform("u_projection_tile_origin_position"),
   };
 }
 
-function createMesh(
-  gl: WebGL2RenderingContext,
-  granularity: number,
-  north: boolean,
-  south: boolean,
-) {
-  const { vertices, indices } = createTileMesh(
-    {
-      granularity,
-      extendToNorthPole: north,
-      extendToSouthPole: south,
-    },
-    "16bit",
-  );
-  const vao = gl.createVertexArray();
-  const vertexBuffer = gl.createBuffer();
-  const indexBuffer = gl.createBuffer();
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 2, gl.SHORT, false, 0, 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-  return { vao, vertexBuffer, indexBuffer, count: indices.byteLength / 2 };
-}
-
-export class AchievementRegionMask implements CustomLayerInterface {
-  readonly type = "custom" as const;
-  readonly id: string;
+export class AchievementRegionMask {
   opacity = 1;
-  private map?: MapLibreMap;
+  private readonly map: MapLibreMap;
   private gl?: WebGL2RenderingContext;
   private readonly index: GeoJSONVT;
   private readonly tileTextures = new Map<string, WebGLTexture | null>();
   private readonly programs = new Map<string, ProjectionProgram>();
-  private readonly meshes = new Map<number, ReturnType<typeof createMesh>>();
+  private readonly meshes: TileMeshManager;
   private tileCanvas?: CanvasRenderingContext2D;
   private target?: MaskTarget;
   private feathered?: MaskTarget;
@@ -240,8 +181,9 @@ export class AchievementRegionMask implements CustomLayerInterface {
   private regionTexture: WebGLTexture | null = null;
   private renderedView?: string;
 
-  constructor(id: string, feature: AchievementRegionFeature) {
-    this.id = id;
+  constructor(map: MapLibreMap, feature: AchievementRegionFeature) {
+    this.map = map;
+    this.meshes = new TileMeshManager(map);
     this.index = new GeoJSONVT(feature, {
       extent,
       maxZoom,
@@ -252,36 +194,16 @@ export class AchievementRegionMask implements CustomLayerInterface {
     });
   }
 
-  onAdd(map: MapLibreMap): void {
-    this.map = map;
-    masks.set(map, this);
-    map.on("webglcontextlost", this.release);
+  get texture() {
+    return this.regionTexture;
   }
 
-  onRemove(): void {
-    if (this.map && masks.get(this.map) === this) masks.delete(this.map);
-    this.map?.off("webglcontextlost", this.release);
-    this.release();
-    this.map = undefined;
-  }
-
-  textureFor(gl: WebGLRenderingContext) {
-    return this.gl === gl && this.regionTexture
-      ? { texture: this.regionTexture, opacity: this.opacity }
-      : null;
-  }
-
-  private release = (): void => {
+  release(): void {
     const gl = this.gl;
     if (gl && !gl.isContextLost()) {
       for (const tile of this.tileTextures.values()) gl.deleteTexture(tile);
       for (const shader of this.programs.values())
         gl.deleteProgram(shader.program);
-      for (const { vao, vertexBuffer, indexBuffer } of this.meshes.values()) {
-        gl.deleteVertexArray(vao);
-        gl.deleteBuffer(vertexBuffer);
-        gl.deleteBuffer(indexBuffer);
-      }
       deleteMaskTarget(gl, this.target);
       deleteMaskTarget(gl, this.feathered);
       deleteMaskTarget(gl, this.scratch);
@@ -290,11 +212,11 @@ export class AchievementRegionMask implements CustomLayerInterface {
     }
     this.tileTextures.clear();
     this.programs.clear();
-    this.meshes.clear();
+    if (gl) this.meshes.dispose(gl);
     this.target = this.feathered = this.scratch = this.gl = undefined;
     this.filter = this.distance = undefined;
     this.regionTexture = null;
-  };
+  }
 
   private tileTexture(
     gl: WebGL2RenderingContext,
@@ -418,13 +340,7 @@ export class AchievementRegionMask implements CustomLayerInterface {
   }
 
   prerender(gl: WebGL2RenderingContext, args: CustomRenderMethodInput): void {
-    if (
-      this.map?.getLayer(JOURNEY_LAYER_ID)?.type !== "custom" ||
-      gl.isContextLost()
-    ) {
-      this.regionTexture = null;
-      return;
-    }
+    if (gl.isContextLost()) return;
     if (this.gl !== gl) {
       this.release();
       this.gl = gl;
@@ -472,6 +388,7 @@ export class AchievementRegionMask implements CustomLayerInterface {
       this.programs.set(variant, shader);
       gl.useProgram(shader.program);
       gl.uniform1i(shader.tile, 0);
+      gl.bindVertexArray(null);
       const globe = variant === "globe";
       let hasCoverage = false;
       for (const tile of this.map.coveringTiles({
@@ -485,27 +402,17 @@ export class AchievementRegionMask implements CustomLayerInterface {
           tileID: tile,
           applyGlobeMatrix: true,
         });
-        gl.uniformMatrix4fv(shader.matrix, false, projection.mainMatrix);
-        gl.uniformMatrix4fv(shader.fallback, false, projection.fallbackMatrix);
-        gl.uniform4fv(shader.clippingPlane, projection.clippingPlane);
-        gl.uniform4fv(shader.tileMercatorCoords, projection.tileMercatorCoords);
+        fillMaplibreProjectionData(gl, shader.projection, projection);
         // Detailed vertical-perspective views use a tile-relative matrix.
         gl.uniform4fv(shader.tileOrigin, projection.tileOrigin);
         gl.uniform2fv(shader.tileOriginPosition, projection.tileOriginPosition);
-        gl.uniform1f(shader.transition, projection.projectionTransition);
-        const granularity = globe ? Math.max(1, 128 >> canonical.z) : 1;
-        const count = 2 ** canonical.z;
-        const north = globe && canonical.y === 0;
-        const south = globe && canonical.y === count - 1;
-        const key = granularity * 4 + Number(north) + 2 * Number(south);
-        let mesh = this.meshes.get(key);
-        if (!mesh) {
-          mesh = createMesh(gl, granularity, north, south);
-          this.meshes.set(key, mesh);
-        }
+        const { y, z } = canonical;
+        // Use stencil subdivision for the outline, including both polar caps.
+        const mesh = this.meshes.getTileMesh(gl, y, z, globe, "stencil");
+        if (!mesh) return;
         gl.bindTexture(gl.TEXTURE_2D, source);
-        gl.bindVertexArray(mesh.vao);
-        gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+        mesh.bindInt16(gl, 0);
+        gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0);
         hasCoverage = true;
       }
       // When the selection is offscreen the entire viewport is outside.
@@ -520,10 +427,6 @@ export class AchievementRegionMask implements CustomLayerInterface {
       gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
     }
-  }
-
-  render(): void {
-    // Only the Journey shader reads the mask; the basemap is never repainted.
   }
 }
 

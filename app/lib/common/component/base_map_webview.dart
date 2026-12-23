@@ -106,6 +106,8 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   AppLayout? _mapLayout;
   int _mapDocument = 0;
   int _regionGeneration = 0;
+  // A pending selection leaves the previous command's fetch valid.
+  RegionGeometry? _commandOutline;
   bool _userMovedRegion = false;
 
   EdgeInsets get _boundsPadding =>
@@ -155,11 +157,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       throw StateError('Map layout is unavailable');
     }
     final logicalSize = box.size;
-    final waitForCamera = widget.achievementRegion?.outline != null;
     final result = await controller
         .callAsyncJavaScript(
-          functionBody:
-              'return await window.captureMapScreenshot($waitForCamera);',
+          functionBody: 'return await window.captureMapScreenshot();',
         )
         .timeout(const Duration(seconds: 20));
     final value = result?.value;
@@ -196,8 +196,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
-  /// Read the live camera before opening a journey, including recent gestures
-  /// that have not reached the throttled map-view callback yet.
+  /// Read the live camera before the next idle event updates the cached view.
   Future<MapView?> getCurrentMapView() async {
     final controller = _webViewController;
     if (controller == null || !_readyForDisplay) return _currentRoughMapView;
@@ -299,11 +298,12 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     final generation = ++_regionGeneration;
     final region = widget.achievementRegion;
     final outline = region?.outline;
+    _commandOutline = outline;
     final command = jsonEncode({
       'document': document,
       'generation': generation,
       'revision': region?.revision,
-      'featureGeoJson': outline?.featureGeojson,
+      'regionKey': outline?.regionKey,
       'bounds': _boundsParams(_userMovedRegion ? null : outline?.bounds),
       'padding': _paddingParams(region?.padding ?? EdgeInsets.zero),
     });
@@ -316,9 +316,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           )
           .timeout(const Duration(seconds: 2));
       if (!isCurrent()) return;
-      if (reply is! Map ||
-          reply['document'] != document ||
-          reply['generation'] != generation) {
+      if (reply != true) {
         throw StateError('Achievement region command not acknowledged');
       }
     } catch (error, stackTrace) {
@@ -765,6 +763,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
             return MapWebViewResources.loadApiResource(
               widget.mapRendererProxy,
               request.url,
+              outline: _commandOutline,
             );
           },
           // Android: intercept URL pattern requests (https://memolanes.local/api/)
@@ -773,6 +772,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
             return MapWebViewResources.interceptApiRequest(
               widget.mapRendererProxy,
               request.url,
+              outline: _commandOutline,
             );
           },
           shouldOverrideUrlLoading: (controller, navigationAction) async {
@@ -803,6 +803,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
           onLoadStart: (controller, url) {
             if (!mounted) return;
             _mapDocument++;
+            _commandOutline = null;
             if (_readyForDisplay) setState(() => _readyForDisplay = false);
             _watchStartup();
             widget.onMapAttributionChanged?.call(false);

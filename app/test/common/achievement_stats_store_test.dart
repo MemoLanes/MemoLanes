@@ -11,12 +11,16 @@ import 'package:memolanes/src/rust/frb_generated.dart';
 import '../support/achievement_region_fixtures.dart';
 
 class _Api extends Fake implements RustLibApi {
-  final requests = <Completer<RegionLevelView>>[];
-  final areas = Completer<Map<AchievementLayer, BigInt>>();
+  final countryRequests = <Completer<RegionLevelView>>[];
+  final areaRequests = <Completer<Map<AchievementLayer, BigInt>>>[];
 
   @override
   Future<Map<AchievementLayer, BigInt>>
-  crateApiAchievementGetExploredAreaByLayer() => areas.future;
+  crateApiAchievementGetExploredAreaByLayer() {
+    final request = Completer<Map<AchievementLayer, BigInt>>();
+    areaRequests.add(request);
+    return request.future;
+  }
 
   @override
   Future<RegionLevelView> crateApiAchievementRegionLevelView({
@@ -24,7 +28,7 @@ class _Api extends Fake implements RustLibApi {
     required RegionKind level,
   }) {
     final request = Completer<RegionLevelView>();
-    requests.add(request);
+    countryRequests.add(request);
     return request.future;
   }
 }
@@ -51,42 +55,64 @@ void main() {
     addTearDown(store.dispose);
   });
 
-  test(
-    'concurrent area reads share a request and publish both shares',
-    () async {
-      final first = store.refreshAreaStats();
-      expect(store.refreshAreaStats(), same(first));
-      expect(store.isAreaStatsLoading, isTrue);
-      api.areas.complete({
-        AchievementLayer.all: BigInt.from(4000000),
-        AchievementLayer.default_: BigInt.from(3000000),
-        AchievementLayer.flight: BigInt.from(1000000),
-      });
-      await first;
-      expect(store.isAreaStatsLoading, isFalse);
-      expect(store.stats!.totalKm2, 4);
-      expect(store.stats!.groundShare, .75);
-      expect(store.stats!.flightShare, .25);
-    },
-  );
+  test('a late snapshot cannot undo a journey refresh', () async {
+    const id = GeoEntityId(field0: 1);
+    final oldArea = store.refreshAreaStats();
+    final oldRows = store.loadCountryRows();
+    final newArea = store.refreshAreaStats();
+    final newRows = store.loadCountryRows();
+
+    api.areaRequests.last.complete({
+      AchievementLayer.all: BigInt.from(4000000),
+      AchievementLayer.default_: BigInt.from(3000000),
+      AchievementLayer.flight: BigInt.from(1000000),
+    });
+    api.countryRequests.last.complete(_countries(id));
+    await newArea;
+    expect((await newRows).keys, [id]);
+    expect(store.isAreaStatsLoading, isFalse);
+
+    api.areaRequests.first.complete({});
+    api.countryRequests.first.complete(
+      _countries(const GeoEntityId(field0: 2)),
+    );
+    await oldArea;
+    await oldRows;
+    expect(store.stats!.totalKm2, 4);
+    expect(store.stats!.groundShare, .75);
+    expect(store.stats!.flightShare, .25);
+    expect(store.countries!.keys, [id]);
+  });
+
+  test('a stale error cannot end the current area load', () async {
+    final old = store.refreshAreaStats();
+    final current = store.refreshAreaStats();
+    api.areaRequests.first.completeError(StateError('stale'));
+    await old;
+    expect(store.areaStatsError, isNull);
+    expect(store.isAreaStatsLoading, isTrue);
+    api.areaRequests.last.complete({});
+    await current;
+    expect(store.isAreaStatsLoading, isFalse);
+  });
 
   test(
     'initial failure is retryable and later failure keeps cached countries',
     () async {
       final first = store.loadCountryRows();
       final error = StateError('initial load failed');
-      api.requests.single.completeError(error);
+      api.countryRequests.single.completeError(error);
       await expectLater(first, throwsA(same(error)));
       expect(store.countries, isNull);
 
       const id = GeoEntityId(field0: 1);
       final retry = store.loadCountryRows();
-      api.requests.last.complete(_countries(id));
+      api.countryRequests.last.complete(_countries(id));
       expect((await retry).keys, [id]);
       expect(store.countries!.keys, [id]);
 
       final refresh = store.loadCountryRows();
-      api.requests.last.completeError(StateError('refresh failed'));
+      api.countryRequests.last.completeError(StateError('refresh failed'));
       await expectLater(refresh, throwsStateError);
       expect(store.countries!.keys, [id]);
     },
@@ -97,7 +123,7 @@ void main() {
     const newId = GeoEntityId(field0: 2);
     final first = store.loadCountryRows();
     const other = GeoEntityId(field0: 3);
-    api.requests.single.complete(
+    api.countryRequests.single.complete(
       RegionLevelView(
         level: RegionKind.admin0,
         visitedCount: 2,
@@ -115,15 +141,12 @@ void main() {
     final stale = store.loadCountryRows();
     await manager.update(Worldview.chn);
     expect(store.countries, isNull);
-    final current = store.loadCountryRows();
-    api.requests[1].complete(_countries(oldId));
+    api.countryRequests.last.complete(_countries(oldId));
     await stale;
     expect(store.countries, isNull);
-    final shared = store.loadCountryRows();
-    expect(api.requests, hasLength(3));
-    api.requests.last.complete(_countries(newId));
+    final current = store.loadCountryRows();
+    api.countryRequests.last.complete(_countries(newId));
     expect((await current).keys, [newId]);
-    expect((await shared).keys, [newId]);
     expect(store.countries!.keys, [newId]);
   });
 }

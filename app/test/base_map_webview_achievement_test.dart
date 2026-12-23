@@ -11,45 +11,37 @@ import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/main_map_layers.dart';
+import 'package:memolanes/common/update_notifier.dart';
+import 'package:memolanes/src/rust/achievement/layer.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
 import 'package:provider/provider.dart';
 
+import 'support/achievement_region_fixtures.dart';
 import 'support/fake_preferences.dart';
 import 'support/localized_test_app.dart';
 import 'support/no_location_gps.dart';
 
-const _bounds = MapBounds(west: 120, south: 30, east: 121, north: 31);
-const _feature = '{"type":"Feature","id":1,"properties":{},"geometry":null}';
-const _outline = RegionGeometry(
-  entityId: GeoEntityId(field0: 1),
-  worldview: Worldview.iso,
-  bounds: _bounds,
-  featureGeojson: _feature,
-);
-
-class _Renderer extends Fake implements api.MapRendererProxy {}
+final _outline = regionGeometryFixture(const GeoEntityId(field0: 1));
 
 class _MapApi extends Fake implements RustLibApi {
-  final main = _Renderer();
-  final timeline = _Renderer();
-  final empty = _Renderer();
-  final ground = _Renderer();
-  final dates = <DateTime>[];
-  final ranges = <(DateTime, DateTime, Set<JourneyKind>)>[];
-  Set<JourneyKind>? requestedKinds;
+  final main = FakeGroundMap();
+  final timeline = FakeGroundMap();
+  final empty = FakeGroundMap();
+  api.MapRendererProxy? ground;
+  AchievementLayer? requestedLayer;
 
   @override
   api.MapRendererProxy crateApiApiGetEmptyMapRendererProxy() => empty;
 
   @override
-  Future<List<DateTime>> crateApiApiJourneyDates({
-    Set<JourneyKind>? journeyKinds,
+  Future<api.MapRendererProxy?> crateApiAchievementAchievementMapRenderer({
+    required AchievementLayer layer,
   }) async {
-    requestedKinds = journeyKinds;
-    return dates.toList();
+    requestedLayer = layer;
+    return ground;
   }
 
   @override
@@ -76,10 +68,7 @@ class _MapApi extends Fake implements RustLibApi {
     required DateTime fromDateInclusive,
     required DateTime toDateInclusive,
     required Set<JourneyKind> journeyKinds,
-  }) async {
-    ranges.add((fromDateInclusive, toDateInclusive, journeyKinds));
-    return journeyKinds.contains(JourneyKind.flight) ? timeline : ground;
-  }
+  }) async => timeline;
 }
 
 class _MapGps extends NoLocationGps {
@@ -161,11 +150,7 @@ class _Controller extends PlatformInAppWebViewController {
     commands.add(command);
     final reply = nextReply;
     nextReply = null;
-    if (reply != null && !await reply.future) return false;
-    return {
-      'document': command['document'],
-      'generation': command['generation'],
-    };
+    return reply == null || await reply.future;
   }
 }
 
@@ -176,7 +161,7 @@ class _Fixture {
 
   final WidgetTester tester;
   final gps = NoLocationGps();
-  final renderer = _Renderer();
+  final renderer = FakeGroundMap();
   final controller = _Controller();
   InAppWebView get webView => tester.widget(find.byType(InAppWebView));
   InAppWebViewController get native =>
@@ -274,6 +259,7 @@ void main() {
           providers: [
             ChangeNotifierProvider<GpsManager>(create: (_) => _MapGps()),
             ChangeNotifierProvider(create: (_) => MainMapLayers()),
+            ChangeNotifierProvider(create: (_) => UpdateNotifier()),
           ],
           child: AppLayoutBuilder(
             builder: (_, _) => ListenableBuilder(
@@ -292,40 +278,24 @@ void main() {
       );
       final map = find.byType(BaseMapWebview);
       final state = tester.state(map);
+      api.MapRendererProxy currentRenderer() =>
+          tester.widget<BaseMapWebview>(map).mapRendererProxy;
+
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<BaseMapWebview>(map).mapRendererProxy,
-        same(maps.timeline),
-      );
-      maps.ranges.clear();
+      expect(currentRenderer(), same(maps.timeline));
       mode.value = MapMode.achievements;
       await tester.pump();
       expect(tester.state(map), same(state));
-      expect(
-        tester.widget<BaseMapWebview>(map).mapRendererProxy,
-        same(maps.empty),
-      );
+      expect(currentRenderer(), same(maps.empty));
       regions.refresh();
       await tester.pumpAndSettle();
-      expect(maps.requestedKinds, {JourneyKind.defaultKind});
-      expect(maps.ranges, isEmpty);
-      expect(
-        tester.widget<BaseMapWebview>(map).mapRendererProxy,
-        same(maps.empty),
-      );
+      expect(maps.requestedLayer, AchievementLayer.default_);
+      expect(currentRenderer(), same(maps.empty));
 
-      final first = DateTime.utc(2020, 1, 1);
-      final last = DateTime.utc(2026, 2, 1);
-      maps.dates.addAll([last, first, DateTime.utc(2025)]);
+      maps.ground = FakeGroundMap();
       regions.refresh();
       await tester.pumpAndSettle();
-      expect(maps.ranges.single.$1, first);
-      expect(maps.ranges.single.$2, last);
-      expect(maps.ranges.single.$3, {JourneyKind.defaultKind});
-      expect(
-        tester.widget<BaseMapWebview>(map).mapRendererProxy,
-        same(maps.ground),
-      );
+      expect(currentRenderer(), same(maps.ground));
 
       mode.value = MapMode.normal;
       await tester.pumpAndSettle();
@@ -334,10 +304,7 @@ void main() {
       expect(layers.defaultKind, isFalse);
       expect(layers.flightKind, isTrue);
       expect(layers.currentJourney, isTrue);
-      expect(
-        tester.widget<BaseMapWebview>(map).mapRendererProxy,
-        same(maps.main),
-      );
+      expect(currentRenderer(), same(maps.main));
     },
   );
 
@@ -376,7 +343,7 @@ void main() {
     final commands = map.controller.commands;
     expect(commands, hasLength(2));
     expect(commands.last['revision'], 1);
-    expect(commands.last['featureGeoJson'], isNull);
+    expect(commands.last, containsPair('regionKey', isNull));
     expect(commands.last['bounds'], isNull);
     await map.show();
     expect(commands, hasLength(3));
@@ -391,20 +358,21 @@ void main() {
     final commands = map.controller.commands;
     await map.show(revision: 1);
     await map.connect();
-    expect(commands.single['featureGeoJson'], _feature);
-    expect(commands.single['bounds'], {
-      'west': 120,
-      'south': 30,
-      'east': 121,
-      'north': 31,
+    expect(commands.single, {
+      'document': 0,
+      'generation': 1,
+      'revision': 1,
+      'regionKey': 'iso:1',
+      'bounds': {'west': 120, 'south': 30, 'east': 121, 'north': 31},
+      'padding': {'top': 0, 'right': 0, 'bottom': 300, 'left': 0},
     });
-    expect(commands.single['padding']['bottom'], 300);
     await map.show(revision: 1, bottom: 200);
     expect(commands, hasLength(2));
     expect(commands.last['padding']['bottom'], 200);
     await map.show(revision: 2, bottom: 60);
     expect(commands, hasLength(3));
     expect(commands.last['padding']['bottom'], 60);
+    expect(commands.last['regionKey'], commands.first['regionKey']);
     expect(commands.last['bounds'], isNotNull);
     await map.reload(0); // A delayed ready message from the old page.
     expect(commands, hasLength(3));
@@ -422,7 +390,7 @@ void main() {
     expect(commands.last['bounds'], isNull, reason: 'resize after panning');
     await map.reload(2);
     expect(commands.last['document'], 2);
-    expect(commands.last['featureGeoJson'], _feature);
+    expect(commands.last['regionKey'], 'iso:1');
     expect(commands.last['bounds'], isNull, reason: 'preserve manual panning');
     await map.show(revision: 3, bottom: 300);
     expect(commands.last['bounds'], isNotNull, reason: 'explicit card resize');
@@ -441,6 +409,15 @@ void main() {
     await map.connect();
     await map.show(revision: 1, loading: true);
     expect(commands, hasLength(1));
+    final request = WebResourceRequest(
+      url: WebUri('memolanes://api/region?key=iso%3A1'),
+    );
+    final response = await map
+        .webView
+        .platform
+        .params
+        .onLoadResourceWithCustomScheme!(map.native, request);
+    expect(response!.data, same(_outline.featureGeojson));
     await map.show(revision: 2);
     expect(commands.map((command) => command['revision']), [1, 2]);
 
@@ -448,7 +425,14 @@ void main() {
     await map.show(revision: 2, loading: true);
     await map.show();
     expect(commands, hasLength(3));
-    expect(commands.last['featureGeoJson'], isNull);
+    expect(commands.last, containsPair('regionKey', isNull));
+    final cleared = await map.webView.platform.params.shouldInterceptRequest!(
+      map.native,
+      WebResourceRequest(
+        url: WebUri('https://memolanes.local/api/region?key=iso%3A1'),
+      ),
+    );
+    expect(cleared!.statusCode, 404);
   });
 
   testWidgets(
@@ -463,14 +447,14 @@ void main() {
       await map.show(revision: 1);
       await map.show();
       expect(bridge.commands, hasLength(2));
-      expect(bridge.commands.last['featureGeoJson'], isNull);
+      expect(bridge.commands.last, containsPair('regionKey', isNull));
       expect(bridge.commands.last['bounds'], isNull);
       expect(
         bridge.commands.last['generation'],
         greaterThan(bridge.commands.first['generation']),
       );
       pending.complete(false);
-      await map.show(journey: _bounds);
+      await map.show(journey: regionBounds);
       expect(bridge.commands, hasLength(2));
       expect(bridge.scripts.last, contains('flyToBounds({"west":120'));
     },
