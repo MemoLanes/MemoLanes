@@ -90,7 +90,7 @@ void main() {
     await f.initialize();
   });
 
-  test('a late initial map cannot replace a newly saved journey', () async {
+  test('a late initial map cannot hide a newly finalized journey', () async {
     final first = Completer<MapRendererProxy>();
     final latest = FakeGroundMap();
     final loads = [first.future, Future<MapRendererProxy>.value(latest)];

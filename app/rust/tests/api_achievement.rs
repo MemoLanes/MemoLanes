@@ -264,7 +264,7 @@ async fn api_achievement_explored_area_and_region_contract() {
         )
         .unwrap();
         let api::MapRendererProxy::StaticRenderer(renderer) = proxy else {
-            panic!("expected a saved journey snapshot");
+            panic!("expected a snapshot of finalized journeys");
         };
         renderer.into_inner().unwrap().get_current_area()
     };

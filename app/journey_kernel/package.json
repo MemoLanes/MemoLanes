@@ -24,7 +24,7 @@
   "dependencies": {
     "@maplibre/geojson-vt": "^7.0.1",
     "@types/ua-parser-js": "^0.7.39",
-    "maplibre-gl": "^6.23.0",
+    "maplibre-gl": "^6.23.1",
     "maplibregl-mapbox-request-transformer": "^0.0.3",
     "mathjs": "^15.3.0",
     "ua-parser-js": "^2.0.11",

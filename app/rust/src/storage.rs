@@ -478,7 +478,7 @@ impl Storage {
         })
     }
 
-    /// Saved journeys only. A missing range includes all dates.
+    /// Finalized journeys only. A missing range includes all dates.
     #[auto_context]
     pub fn get_range_bitmap(
         &self,

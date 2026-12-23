@@ -377,7 +377,7 @@ fn selected_layer(default_kind: bool, flight_kind: bool) -> Option<LayerKind> {
     }
 }
 
-/// Saved journeys in an inclusive date range, or all dates when omitted.
+/// Finalized journeys in an inclusive date range, or all dates when omitted.
 /// An empty set of journey kinds produces an empty map.
 pub fn get_map_renderer_proxy_for_journey_date_range(
     range: Option<(NaiveDate, NaiveDate)>,

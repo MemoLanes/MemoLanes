@@ -233,7 +233,7 @@ void main() {
   });
 
   testWidgets(
-    'Achievements uses only saved ground journeys and preserves the main layers',
+    'Achievements uses only finalized ground journeys and preserves the main layers',
     (tester) async {
       final maps = _MapApi();
       RustLib.initMock(api: maps);
