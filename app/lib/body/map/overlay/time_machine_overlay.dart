@@ -85,8 +85,7 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
     setState(() => _loading = true);
     try {
       final proxy = await api.getMapRendererProxyForJourneyDateRange(
-        fromDateInclusive: from.toFrbNaiveDate(),
-        toDateInclusive: to.toFrbNaiveDate(),
+        range: (from.toFrbNaiveDate(), to.toFrbNaiveDate()),
         journeyKinds: journeyKinds,
       );
       if (mounted && _loadGuard.isActive(loadToken)) {

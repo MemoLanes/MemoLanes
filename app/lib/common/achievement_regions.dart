@@ -2,11 +2,14 @@ import 'package:memolanes/src/rust/achievement/layer.dart';
 import 'package:memolanes/src/rust/achievement/region.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
+import 'package:memolanes/src/rust/journey_header.dart';
 
 typedef RegionRows = Map<GeoEntityId, RegionEntity>;
 
-Future<api.MapRendererProxy?> loadAchievementGroundMap() =>
-    achievementMapRenderer(layer: AchievementLayer.default_);
+Future<api.MapRendererProxy> loadAchievementGroundMap() =>
+    api.getMapRendererProxyForJourneyDateRange(
+      journeyKinds: const {JourneyKind.defaultKind},
+    );
 
 double areaFraction(double area, double total) =>
     total > 0 ? (area / total).clamp(0.0, 1.0) : 0;

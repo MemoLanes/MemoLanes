@@ -22,9 +22,8 @@ use geo_data_format::{
 };
 use memolanes_app::{
     api::achievement::{
-        achievement_map_renderer, activate_geo_data, get_explored_area, get_explored_area_by_layer,
-        region_detail, region_level_view, region_levels, AchievementLayer, GeoEntityId, RegionKind,
-        Worldview,
+        activate_geo_data, get_explored_area, get_explored_area_by_layer, region_detail,
+        region_level_view, region_levels, AchievementLayer, GeoEntityId, RegionKind, Worldview,
     },
     api::api,
     api::import::JourneyInfo,
@@ -258,7 +257,18 @@ async fn api_achievement_explored_area_and_region_contract() {
 
     // --- Seed two geographically disjoint journeys (Shanghai, Laojunshan). ---
     record_gpx("./tests/data/raw_gps_shanghai.gpx");
-    assert!(achievement_map_renderer(Default).unwrap().is_none());
+    let ground_area = |range| {
+        let proxy = api::get_map_renderer_proxy_for_journey_date_range(
+            range,
+            [JourneyKind::DefaultKind].into(),
+        )
+        .unwrap();
+        let api::MapRendererProxy::StaticRenderer(renderer) = proxy else {
+            panic!("expected a saved journey snapshot");
+        };
+        renderer.into_inner().unwrap().get_current_area()
+    };
+    assert_eq!(ground_area(None), 0);
     assert!(api::finalize_ongoing_journey().unwrap());
     record_gpx("./tests/data/raw_gps_laojunshan.gpx");
     assert!(api::finalize_ongoing_journey().unwrap());
@@ -294,12 +304,11 @@ async fn api_achievement_explored_area_and_region_contract() {
         );
     }
 
-    let Some(api::MapRendererProxy::StaticRenderer(renderer)) =
-        achievement_map_renderer(Default).unwrap()
-    else {
-        panic!("expected a snapshot of finalized ground journeys");
-    };
-    assert_eq!(renderer.into_inner().unwrap().get_current_area(), default);
+    assert_eq!(ground_area(None), default);
+    let ground_date = headers[0].journey_date;
+    assert_eq!(ground_area(Some((ground_date, ground_date))), default);
+    let earlier = ground_date.pred_opt().unwrap();
+    assert_eq!(ground_area(Some((earlier, earlier))), 0);
 
     // Each relabeled journey contributes to exactly its layer.
     assert!(default > 0, "Default area");

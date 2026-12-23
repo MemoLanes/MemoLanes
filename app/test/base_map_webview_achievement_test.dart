@@ -12,7 +12,6 @@ import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/common/update_notifier.dart';
-import 'package:memolanes/src/rust/achievement/layer.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
@@ -30,19 +29,11 @@ class _MapApi extends Fake implements RustLibApi {
   final main = FakeGroundMap();
   final timeline = FakeGroundMap();
   final empty = FakeGroundMap();
-  api.MapRendererProxy? ground;
-  AchievementLayer? requestedLayer;
+  final ground = FakeGroundMap();
+  Set<JourneyKind>? requestedKinds;
 
   @override
   api.MapRendererProxy crateApiApiGetEmptyMapRendererProxy() => empty;
-
-  @override
-  Future<api.MapRendererProxy?> crateApiAchievementAchievementMapRenderer({
-    required AchievementLayer layer,
-  }) async {
-    requestedLayer = layer;
-    return ground;
-  }
 
   @override
   api.MapRendererProxy crateApiApiGetMapRendererProxyForMainMap() => main;
@@ -65,10 +56,12 @@ class _MapApi extends Fake implements RustLibApi {
   @override
   Future<api.MapRendererProxy>
   crateApiApiGetMapRendererProxyForJourneyDateRange({
-    required DateTime fromDateInclusive,
-    required DateTime toDateInclusive,
+    (DateTime, DateTime)? range,
     required Set<JourneyKind> journeyKinds,
-  }) async => timeline;
+  }) async {
+    requestedKinds = journeyKinds;
+    return range == null ? ground : timeline;
+  }
 }
 
 class _MapGps extends NoLocationGps {
@@ -289,12 +282,7 @@ void main() {
       expect(currentRenderer(), same(maps.empty));
       regions.refresh();
       await tester.pumpAndSettle();
-      expect(maps.requestedLayer, AchievementLayer.default_);
-      expect(currentRenderer(), same(maps.empty));
-
-      maps.ground = FakeGroundMap();
-      regions.refresh();
-      await tester.pumpAndSettle();
+      expect(maps.requestedKinds, {JourneyKind.defaultKind});
       expect(currentRenderer(), same(maps.ground));
 
       mode.value = MapMode.normal;

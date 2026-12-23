@@ -368,32 +368,25 @@ pub fn get_empty_map_renderer_proxy() -> MapRendererProxy {
     MapRendererProxy::StaticRenderer(Mutex::new(map_renderer))
 }
 
-/// [journey_kinds]: empty = no layers; len 1 = that kind only; len 2 = both (pass None).
+/// Saved journeys in an inclusive date range, or all dates when omitted.
+/// An empty set of journey kinds produces an empty map.
 pub fn get_map_renderer_proxy_for_journey_date_range(
-    from_date_inclusive: NaiveDate,
-    to_date_inclusive: NaiveDate,
+    range: Option<(NaiveDate, NaiveDate)>,
     journey_kinds: HashSet<JourneyKind>,
 ) -> Result<MapRendererProxy> {
-    let state = get();
-    let get = |journey_kind| {
-        state
-            .storage
-            .get_range_bitmap(from_date_inclusive, to_date_inclusive, journey_kind)
-    };
-    let journey_bitmap = match (
+    let kind = match (
         journey_kinds.contains(&JourneyKind::DefaultKind),
         journey_kinds.contains(&JourneyKind::Flight),
     ) {
-        (false, false) => JourneyBitmap::new(),
-        (true, false) => get(Some(&JourneyKind::DefaultKind))?,
-        (false, true) => get(Some(&JourneyKind::Flight))?,
-        (true, true) => get(None)?,
+        (false, false) => return Ok(get_empty_map_renderer_proxy()),
+        (true, false) => Some(&JourneyKind::DefaultKind),
+        (false, true) => Some(&JourneyKind::Flight),
+        (true, true) => None,
     };
-
-    let map_renderer = MapRenderer::new(journey_bitmap);
-    Ok(MapRendererProxy::DynamicRenderer(Arc::new(Mutex::new(
-        map_renderer,
-    ))))
+    let bitmap = get().storage.get_range_bitmap(range, kind)?;
+    Ok(MapRendererProxy::StaticRenderer(Mutex::new(
+        MapRenderer::new(bitmap),
+    )))
 }
 
 fn get_map_renderer_proxy_for_journey_data_internal(

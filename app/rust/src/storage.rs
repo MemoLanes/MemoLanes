@@ -479,22 +479,18 @@ impl Storage {
         })
     }
 
-    /// Finalized coverage within `[from, to]`, optionally filtered to one
-    /// journey kind (`None` → all kinds). Used by the time machine.
+    /// Saved journeys only. A missing range includes all dates, a missing kind includes all kinds.
     #[auto_context]
     pub fn get_range_bitmap(
         &self,
-        from_date_inclusive: NaiveDate,
-        to_date_inclusive: NaiveDate,
+        range: Option<(NaiveDate, NaiveDate)>,
         kind: Option<&JourneyKind>,
     ) -> Result<JourneyBitmap> {
         let layer_kind = match kind {
             Some(kind) => LayerKind::JourneyKind(*kind),
             None => LayerKind::All,
         };
-        self.with_journey_snapshot(|snapshot| {
-            snapshot.finalized_bitmap(&layer_kind, Some((from_date_inclusive, to_date_inclusive)))
-        })
+        self.with_journey_snapshot(|snapshot| snapshot.finalized_bitmap(&layer_kind, range))
     }
 
     #[auto_context]

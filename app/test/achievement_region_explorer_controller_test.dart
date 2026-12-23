@@ -44,7 +44,7 @@ class _Fixture {
     final controller = AchievementRegionExplorerController(
       worldviewManager: manager,
       initialCountries: initialCountries,
-      loadGroundMap: () async => null,
+      loadGroundMap: () async => FakeGroundMap(),
       loadRoot: () {
         final pending = Completer<RegionRows>();
         rootPending.add(pending);
@@ -91,9 +91,9 @@ void main() {
   });
 
   test('a late initial map cannot replace a newly saved journey', () async {
-    final first = Completer<MapRendererProxy?>();
+    final first = Completer<MapRendererProxy>();
     final latest = FakeGroundMap();
-    final loads = [first.future, Future<MapRendererProxy?>.value(latest)];
+    final loads = [first.future, Future<MapRendererProxy>.value(latest)];
     final controller = AchievementRegionExplorerController(
       worldviewManager: f.manager,
       loadRoot: () async => f.root,
@@ -104,7 +104,7 @@ void main() {
     controller.refresh();
     await flush();
     expect(controller.groundMap, same(latest));
-    first.complete(null);
+    first.complete(FakeGroundMap());
     await flush();
     expect(controller.groundMap, same(latest));
   });

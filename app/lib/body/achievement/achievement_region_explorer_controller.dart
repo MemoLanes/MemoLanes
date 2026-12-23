@@ -47,7 +47,7 @@ class AchievementRegionExplorerController extends ChangeNotifier {
   final WorldviewManager _worldview;
   // The store already filters and ranks the root for the flag grid.
   final Future<RegionRows> Function() _loadRoot;
-  final Future<MapRendererProxy?> Function() _loadGroundMap;
+  final Future<MapRendererProxy> Function() _loadGroundMap;
   final Future<RegionRows> Function(GeoEntityId) _loadChildren;
   final Future<RegionGeometry?> Function(GeoEntityId)? _loadGeometry;
 

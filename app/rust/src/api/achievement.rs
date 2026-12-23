@@ -24,22 +24,6 @@ pub fn region_geometry(entity_id: GeoEntityId) -> Result<Option<RegionGeometry>>
     crate::api::api::get().storage.region_geometry(entity_id)
 }
 
-/// A finalized snapshot independent of the Record tab's layer settings.
-pub fn achievement_map_renderer(
-    layer: AchievementLayer,
-) -> Result<Option<crate::api::api::MapRendererProxy>> {
-    let bitmap = crate::api::api::get()
-        .storage
-        .get_latest_bitmap_for_main_map_renderer(&Some(layer.to_layer_kind()), false)?;
-    if bitmap.is_empty() {
-        return Ok(None);
-    }
-    let renderer = crate::renderer::MapRenderer::new(bitmap);
-    Ok(Some(crate::api::api::MapRendererProxy::StaticRenderer(
-        std::sync::Mutex::new(renderer),
-    )))
-}
-
 // `GeoEntityId` (external `geo_data_format`) keys `RegionLevelView.entries` /
 // `RegionDetail.children`. Mirror its field so Dart gets a value class with
 // `==`/`hashCode` (usable as a `Map` key, buildable from an int), not an opaque box.
