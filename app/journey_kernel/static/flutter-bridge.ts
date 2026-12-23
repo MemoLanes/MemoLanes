@@ -13,20 +13,14 @@ import { MapController } from "./map-controller";
 import { LocationFollowController } from "./location-follow-controller";
 import { MAX_MAP_ZOOM } from "./layer-config";
 import { observeSingleMapTap } from "./single-map-tap";
-
-interface MapBounds {
-  west: number;
-  south: number;
-  east: number;
-  north: number;
-}
-
-interface MapPadding {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-}
+import {
+  createAchievementRegionController,
+  type AchievementRegionCommand,
+} from "./achievement-region-controller";
+import type {
+  JourneyBounds as MapBounds,
+  JourneyBoundsPadding as MapPadding,
+} from "./params";
 
 interface MapView {
   lng: number;
@@ -46,6 +40,9 @@ declare global {
     onMapMoved?: FlutterMessageChannel;
     onMapTap?: FlutterMessageChannel;
     setMapTapEnabled?: (enabled: boolean) => void;
+    applyAchievementRegionCommand?: (
+      command: AchievementRegionCommand,
+    ) => boolean;
     onMapViewChanged?: FlutterMessageChannel;
     onMapZoomChanged?: FlutterMessageChannel;
     onMapAttributionChanged?: FlutterMessageChannel;
@@ -70,6 +67,7 @@ export class FlutterBridge {
   private map: maplibregl.Map;
   private locationMarker: maplibregl.Marker;
   private locationFollowController: LocationFollowController;
+  private regions?: ReturnType<typeof createAchievementRegionController>;
 
   constructor(mapController: MapController) {
     this.mapController = mapController;
@@ -89,18 +87,10 @@ export class FlutterBridge {
   }
 
   /**
-   * Notify Flutter that WebView is ready for display
-   */
-  notifyReady(): void {
-    if (window.readyForDisplay) {
-      window.readyForDisplay.postMessage("");
-    }
-  }
-
-  /**
    * Notify Flutter that the map has been moved by user
    */
   notifyMapMoved(): void {
+    this.regions?.userMoved();
     if (window.onMapMoved) {
       window.onMapMoved.postMessage("");
     }
@@ -175,18 +165,11 @@ export class FlutterBridge {
    */
   notifyMapViewChanged = (() => {
     let lastPushedMapView: string | undefined;
-    let lastPushTime = 0;
-
-    const THROTTLE_MS = 1_000;
 
     return () => {
       if (!window.onMapViewChanged) return;
 
-      const now = Date.now();
-      if (now - lastPushTime < THROTTLE_MS) {
-        return;
-      }
-
+      // Each idle event may be the last one before a reload.
       const center = this.map.getCenter();
       const payload = {
         lng: Number(center.lng.toFixed(6)),
@@ -202,7 +185,6 @@ export class FlutterBridge {
 
       window.onMapViewChanged.postMessage(json);
       lastPushedMapView = json;
-      lastPushTime = now;
     };
   })();
 
@@ -232,10 +214,31 @@ export class FlutterBridge {
     });
   }
 
+  private fitBounds(
+    bounds: MapBounds,
+    padding: MapPadding,
+    options: maplibregl.FitBoundsOptions = {},
+  ): void {
+    this.mapController.fitBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ],
+      {
+        padding,
+        maxZoom: MAX_MAP_ZOOM,
+        duration: 900,
+        essential: true,
+        ...options,
+      },
+    );
+  }
+
   /**
    * Setup all window methods that Flutter can call
    */
   setupFlutterCallableMethods(): void {
+    const documentId = window.EXTERNAL_PARAMS?.achievement_map_document;
     let stopObservingTaps: (() => void) | undefined;
     window.setMapTapEnabled = (enabled) => {
       if (enabled) {
@@ -248,6 +251,15 @@ export class FlutterBridge {
       }
     };
     this.map.once("remove", () => stopObservingTaps?.());
+    if (typeof documentId === "number") {
+      this.regions = createAchievementRegionController(
+        documentId,
+        this.mapController,
+        () => this.locationFollowController.cancel(),
+        this.fitBounds.bind(this),
+      );
+      window.applyAchievementRegionCommand = this.regions.apply;
+    }
 
     // Update location marker
     window.updateLocationMarker = (
@@ -282,17 +294,7 @@ export class FlutterBridge {
     window.captureMapScreenshot = () => this.mapController.captureScreenshot();
 
     // Focus a journey within the visible area above its Flutter detail card.
-    window.flyToBounds = (bounds, padding) => {
-      // MapLibre's initial-bounds path calls fitBounds with the same padding
-      // and zoom cap. fitBounds calculates the camera, then calls flyTo.
-      this.mapController.fitBounds(
-        [
-          [bounds.west, bounds.south],
-          [bounds.east, bounds.north],
-        ],
-        { padding, maxZoom: MAX_MAP_ZOOM, duration: 900, essential: true },
-      );
-    };
+    window.flyToBounds = (bounds, padding) => this.fitBounds(bounds, padding);
 
     // Return from journey details to the camera saved before opening them.
     window.flyToView = (view) => {
@@ -320,7 +322,7 @@ export class FlutterBridge {
  * Can be called before FlutterBridge is initialized
  */
 export function notifyFlutterReady(): void {
-  if (window.readyForDisplay) {
-    window.readyForDisplay.postMessage("");
-  }
+  window.readyForDisplay?.postMessage(
+    String(window.EXTERNAL_PARAMS?.achievement_map_document ?? ""),
+  );
 }

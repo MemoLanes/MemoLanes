@@ -25,6 +25,7 @@ export class JourneyCanvasLayer implements JourneyLayer {
   private journeyTileProvider: JourneyTileProvider;
   private layerId: string;
   private meshLayer: CanvasMeshLayer;
+  private installedLayer?: ReturnType<maplibregl.Map["getLayer"]>;
   private readonly trackColors: Uint32Array;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -70,12 +71,19 @@ export class JourneyCanvasLayer implements JourneyLayer {
   }
 
   initialize(): void {
+    if (this.map.getLayer(this.layerId)) return;
     this.map.addLayer(this.meshLayer);
+    this.installedLayer = this.map.getLayer(this.layerId);
 
     this.journeyTileProvider.registerTileBufferCallback(this.repaint);
   }
 
+  private get replaced(): boolean {
+    return this.map.getLayer(this.layerId) !== this.installedLayer;
+  }
+
   isReadyForDisplay(): boolean {
+    if (this.replaced) return false;
     return (
       !!this.map.getLayer(this.layerId) &&
       this.journeyTileProvider.hasVisibleData() &&
@@ -120,8 +128,11 @@ export class JourneyCanvasLayer implements JourneyLayer {
 
   remove(): void {
     if (this.map.getLayer(this.layerId)) {
-      this.map.removeLayer(this.layerId);
+      if (!this.replaced) this.map.removeLayer(this.layerId);
     }
+    // A full style replacement can detach our mesh without calling onRemove.
+    this.meshLayer.onRemove();
+    this.installedLayer = undefined;
 
     this.journeyTileProvider.unregisterTileBufferCallback(this.repaint);
     this.raster = undefined;

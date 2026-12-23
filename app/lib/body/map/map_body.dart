@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:json_annotation/json_annotation.dart';
+import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
+import 'package:memolanes/body/achievement/achievement_panel_layout.dart';
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
 import 'package:memolanes/body/map/journey_flow_controller.dart';
 import 'package:memolanes/body/map/main_map_updates.dart';
@@ -11,7 +13,9 @@ import 'package:memolanes/body/map/overlay/journey_detail_overlay.dart';
 import 'package:memolanes/body/map/overlay/normal_map_overlay.dart';
 import 'package:memolanes/body/map/overlay/time_machine_overlay.dart';
 import 'package:memolanes/body/map/screenshot/map_screenshot_flow.dart';
+import 'package:memolanes/body/map/screenshot/screenshot_composition.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
+import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/fading_overlay.dart';
 import 'package:memolanes/common/component/map_controls/map_overlay_actions.dart';
 import 'package:memolanes/common/component/map_controls/screenshot_button.dart';
@@ -37,6 +41,8 @@ enum MapMode {
 
   /// JourneyOverlay
   journeys,
+
+  achievements,
 }
 
 enum RecordOverlay { normal, screenshot, hidden }
@@ -64,14 +70,17 @@ class MapBody extends StatefulWidget {
     super.key,
     this.mode = MapMode.normal,
     required this.journeys,
+    this.achievement,
     required this.onMapAttributionChanged,
     this.recordOverlay = RecordOverlay.normal,
     this.onRecordMapTap,
-  });
+  }) : assert((mode == MapMode.achievements) == (achievement != null));
 
   final MapMode mode;
 
   final JourneyFlowController journeys;
+  final ({AchievementRegionExplorerController controller, Widget overlay})?
+  achievement;
   final ValueChanged<bool> onMapAttributionChanged;
   final RecordOverlay recordOverlay;
   final VoidCallback? onRecordMapTap;
@@ -93,26 +102,30 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   /// GlobalKey).
   final _mapRendererProxy = api.getMapRendererProxyForMainMap();
   late final MainMapUpdates _mainMapUpdates;
+  late final _emptyMap = api.getEmptyMapRendererProxy();
   MapView? _roughMapView;
   final _detailPanelKey = GlobalKey<MapOverlayPanelState>();
   ({api.MapRendererProxy proxy, DateTimeRange range})? _timelineMap;
   TrackingMode _currentTrackingMode = TrackingMode.off;
 
-  /// Map tracking controls only belong to Record mode. Timeline and Journeys
+  /// Map tracking controls only belong to Record mode. Other map tabs
   /// keep the current viewport but do not follow the user's live location.
   TrackingMode get _effectiveTrackingMode =>
       widget.mode == MapMode.normal ? _currentTrackingMode : TrackingMode.off;
 
-  /// GlobalKey pins the main map WebView's State so tab 0↔1↔2 switches do not
+  /// GlobalKey pins the main map WebView's State so map tab switches do not
   /// cause a mistaken rebuild and reload.
   final GlobalKey<BaseMapWebviewState> _mainMapKey =
       GlobalKey<BaseMapWebviewState>();
   bool _screenshotInProgress = false;
 
-  bool get _canTakeScreenshot =>
-      widget.mode != MapMode.journeys ||
-      (widget.journeys.session != null &&
-          widget.journeys.phase == JourneyPhase.viewing);
+  bool get _canTakeScreenshot => switch (widget.mode) {
+    MapMode.achievements => widget.achievement!.controller.canTakeScreenshot,
+    MapMode.journeys =>
+      widget.journeys.session != null &&
+          widget.journeys.phase == JourneyPhase.viewing,
+    MapMode.normal || MapMode.timeMachine => true,
+  };
 
   bool get _isCurrentRoute => ModalRoute.of(context)?.isCurrent == true;
 
@@ -121,16 +134,32 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
       return;
     }
     final mode = widget.mode;
+    final regions = widget.achievement?.controller;
+    final selectedId = regions?.selectedId;
     setState(() => _screenshotInProgress = true);
     try {
       await showMapScreenshotPreview(
         context,
         map: _mainMapKey.currentState,
-        isActive: () => widget.mode == mode && _isCurrentRoute,
-        timeRange: mode == MapMode.timeMachine ? _timelineMap?.range : null,
-        journey: mode == MapMode.journeys
-            ? widget.journeys.session?.journey
-            : null,
+        isActive: () =>
+            widget.mode == mode &&
+            _isCurrentRoute &&
+            _canTakeScreenshot &&
+            widget.achievement?.controller.selectedId == selectedId,
+        info: switch (mode) {
+          MapMode.achievements => ScreenshotInfo.region(
+            context,
+            regions!.selectedEntity!,
+            regions.worldviewId,
+          ),
+          MapMode.journeys => ScreenshotInfo.journey(
+            context,
+            widget.journeys.session!.journey,
+          ),
+          MapMode.timeMachine when _timelineMap != null =>
+            ScreenshotInfo.timeRange(context, _timelineMap!.range),
+          _ => null,
+        },
       );
     } finally {
       if (mounted) setState(() => _screenshotInProgress = false);
@@ -309,19 +338,28 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     // After Time Machine date selection: reuse same WebView, only swap proxy;
     // didUpdateWidget triggers refreshMapData(), no full page reload.
     final session = widget.journeys.session;
-    final proxy =
-        switch (widget.mode) {
-          MapMode.normal => null,
-          MapMode.timeMachine => _timelineMap?.proxy,
-          MapMode.journeys => session?.mapData.$1,
-        } ??
-        _mapRendererProxy;
+    final regions = widget.achievement?.controller;
+    final proxy = switch (widget.mode) {
+      MapMode.normal => _mapRendererProxy,
+      MapMode.achievements => regions!.groundMap ?? _emptyMap,
+      MapMode.timeMachine => _timelineMap?.proxy ?? _mapRendererProxy,
+      MapMode.journeys => session?.mapData.$1 ?? _mapRendererProxy,
+    };
     final journeyBounds = session?.mapData.$2;
     return BaseMapWebview(
       key: _mainMapKey,
       mapRendererProxy: proxy,
       initialMapView: _roughMapView,
       flyToBounds: widget.mode == MapMode.journeys ? journeyBounds : null,
+      achievementRegion: regions == null || regions.cameraRevision == 0
+          ? null
+          : (
+              revision: regions.cameraRevision,
+              outline: regions.outline,
+              loading: regions.isGeometryLoading,
+              padding: AppLayoutScope.of(context)
+                  .achievementFitPadding(regions.collapsed),
+            ),
       flyToView: widget.mode == MapMode.journeys
           ? widget.journeys.returnToView
           : null,
@@ -367,6 +405,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
             setState(() => _timelineMap = (proxy: proxy, range: range));
           },
         );
+      case MapMode.achievements:
+        return widget.achievement!.overlay;
       case MapMode.journeys:
         final session = widget.journeys.session;
         return JourneyOverlay(
@@ -406,7 +446,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
         ),
       ] else
         _buildOverlay(mode),
-      if (mode == MapMode.timeMachine)
+      if ((mode == MapMode.timeMachine || mode == MapMode.achievements) &&
+          _canTakeScreenshot)
         MapOverlayActions(actions: [_screenshotButton()]),
     ];
 

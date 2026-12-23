@@ -15,7 +15,6 @@ import 'package:memolanes/common/component/capsule_style_app_bar.dart'
 import 'package:memolanes/common/component/page_content_layout.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/constants/app_typography.dart';
-import 'package:memolanes/src/rust/journey_header.dart';
 import 'package:memolanes/theme/app_colors.dart';
 
 /// The caller owns the map image until the route transition ends.
@@ -24,15 +23,13 @@ class ScreenshotPreviewPage extends StatefulWidget {
     super.key,
     required this.map,
     required this.logicalSize,
-    this.timeRange,
-    this.journey,
+    this.info,
     this.saveToGallery = saveScreenshotToGallery,
   });
 
   final ui.Image map;
   final Size logicalSize;
-  final DateTimeRange? timeRange;
-  final JourneyHeader? journey;
+  final ScreenshotInfo? info;
   final Future<void> Function(Uint8List) saveToGallery;
 
   @override
@@ -193,9 +190,7 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
                     child: ScreenshotComposition(
                       map: widget.map,
                       logicalSize: widget.logicalSize,
-                      timeRange: widget.timeRange,
-                      journey: widget.journey,
-                      includeInfo: _includeInfo,
+                      info: _includeInfo ? widget.info : null,
                       logo: _logo,
                       logoPosition: _logoPosition,
                     ),
@@ -209,29 +204,20 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
     },
   );
 
-  Widget _buildInfoOption() {
+  Widget _buildInfoOption(ScreenshotInfo info) {
     final colors = context.appColors;
-    final isJourney = widget.journey != null;
     final foreground = _busy
         ? colors.subtleInkColor
         : _includeInfo
         ? colors.deepGreen
         : colors.mutedInkColor;
     return FilterChip(
-      avatar: Icon(
-        isJourney ? Icons.route_rounded : Icons.date_range_rounded,
-        size: 19,
-        color: foreground,
-      ),
+      avatar: Icon(info.icon, size: 19, color: foreground),
       label: Row(
         children: [
           Expanded(
             child: Text(
-              context.tr(
-                isJourney
-                    ? 'screenshot.journey_info_option'
-                    : 'screenshot.time_info_option',
-              ),
+              info.label,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -265,11 +251,7 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
       onSelected: _busy
           ? null
           : (value) => setState(() => _includeInfo = value),
-      tooltip: context.tr(
-        isJourney
-            ? 'screenshot.include_journey_info'
-            : 'screenshot.include_time_info',
-      ),
+      tooltip: info.tooltip,
     );
   }
 
@@ -291,10 +273,10 @@ class _ScreenshotPreviewPageState extends State<ScreenshotPreviewPage> {
         children: [
           Divider(height: 1, color: colors.lineColor),
           const SizedBox(height: 12),
-          if (widget.journey != null || widget.timeRange != null) ...[
+          if (widget.info case final info?) ...[
             Text(context.tr('screenshot.content_options'), style: captionStyle),
             const SizedBox(height: 10),
-            SizedBox(height: optionHeight, child: _buildInfoOption()),
+            SizedBox(height: optionHeight, child: _buildInfoOption(info)),
             const SizedBox(height: 10),
           ],
           Text(context.tr('screenshot.logo_option'), style: captionStyle),

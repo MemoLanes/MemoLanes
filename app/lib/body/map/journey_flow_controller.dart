@@ -81,8 +81,7 @@ class JourneyFlowController extends ChangeNotifier {
       _phase = JourneyPhase.picker;
       rethrow;
     } finally {
-      if (_loadToken.isActive(token)) {
-        _loadToken.clear();
+      if (_loadToken.finish(token)) {
         notifyListeners();
       }
     }
@@ -208,8 +207,7 @@ class JourneyFlowController extends ChangeNotifier {
     } catch (_) {
       if (_loadToken.isActive(token)) rethrow;
     } finally {
-      if (_loadToken.isActive(token)) {
-        _loadToken.clear();
+      if (_loadToken.finish(token)) {
         _phase = JourneyPhase.viewing;
         notifyListeners();
       }

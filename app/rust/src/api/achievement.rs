@@ -17,7 +17,7 @@ pub struct RegionGeometry {
     pub entity_id: GeoEntityId,
     pub worldview: Worldview,
     pub bounds: crate::utils::MapBounds,
-    pub feature_geojson: String,
+    pub feature_geojson: Vec<u8>,
 }
 
 pub fn region_geometry(entity_id: GeoEntityId) -> Result<Option<RegionGeometry>> {

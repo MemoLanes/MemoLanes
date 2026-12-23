@@ -59,6 +59,8 @@
     "generating": "正在生成截图…",
     "content_options": "画面内容",
     "journey_info_option": "旅程信息",
+    "region_info_option": "地区信息",
+    "include_region_info": "保留地区名称和探索数据",
     "logo_option": "水印",
     "include_journey_info": "保留旅程信息",
     "logo_unavailable": "水印加载失败，仍可保存图片",
@@ -329,6 +331,8 @@
   },
   "achievement": {
     "title": "成就",
+    "collapse": "收起卡片",
+    "expand": "展开全部",
     "area_units": {
       "square_meters": "m²",
       "square_kilometers": "km²",
@@ -351,6 +355,11 @@
       "empty": "还没有点亮国家与地区。",
       "error": "无法加载探索国家与地区。"
     },
+    "region_explorer": {
+      "select": "在地图上显示{}",
+      "unavailable": "暂无该地区的边界。",
+      "error": "无法加载该地区的边界。"
+    },
     "region_list": {
       "country_title": "国家与地区",
       "region_empty": "还没有点亮下辖地区。",
@@ -358,7 +367,7 @@
       "error": "无法加载地区数据。",
       "retry": "重试",
       "view_all": "查看全部",
-      "sort_area": "面积",
+      "sort_area": "探索面积",
       "sort_coverage": "解锁率"
     },
     "coming_soon_card": {

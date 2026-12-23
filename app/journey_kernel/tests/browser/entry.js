@@ -5,6 +5,12 @@ import { checkPolarNavigation } from "./polar-navigation";
 import { checkPolarCanvas } from "./polar-canvas";
 import { checkPolarDisplay } from "./polar-display";
 import { checkMapAttribution } from "./map-attribution";
+import { checkAchievementRevealPixels } from "./achievement-region-overlay";
+import {
+  checkAchievementRegionCommands,
+  checkAchievementGlobeTransition,
+  checkPolarAchievementRegion,
+} from "./achievement-region-controller";
 async function main() {
   await init({ module_or_path: wasm });
   maplibregl.setWorkerUrl(
@@ -14,10 +20,14 @@ async function main() {
     if (!condition) throw new Error(message);
   };
   const tests = [
+    await checkAchievementGlobeTransition(check),
     ...(await checkPolarNavigation(check)),
     ...(await checkPolarCanvas(check)),
     ...(await checkPolarDisplay(check)),
     await checkMapAttribution(check),
+    ...(await checkAchievementRevealPixels(check)),
+    await checkAchievementRegionCommands(check),
+    await checkPolarAchievementRegion(check),
   ];
   window.renderingResult = { passed: tests.length, tests };
 }

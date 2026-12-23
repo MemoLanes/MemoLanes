@@ -51,6 +51,6 @@ pub fn feature(
             east: bounds.east,
             north: bounds.north,
         },
-        feature_geojson: serde_json::to_string(&feature)?,
+        feature_geojson: serde_json::to_vec(&feature)?,
     })
 }

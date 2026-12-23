@@ -4,12 +4,90 @@ import 'dart:ui' as ui;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/achievement/shared/achievement_common.dart'
+    show RegionEntityDisplay;
 import 'package:memolanes/body/journey/compact_journey_info_card.dart'
     show formatJourneyInfoTime;
 import 'package:memolanes/common/journey_kind_visuals.dart';
+import 'package:memolanes/src/rust/achievement/region.dart' show RegionEntity;
 import 'package:memolanes/src/rust/journey_header.dart';
 
 enum ScreenshotLogoPosition { topRight, bottomRight, hidden }
+
+/// Snapshot the visible map's caption and its preview option together.
+class ScreenshotInfo {
+  const ScreenshotInfo._({
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.title,
+    this.overline,
+    this.details = const [],
+  });
+
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final String title;
+  final String? overline;
+  final List<Widget> details;
+
+  factory ScreenshotInfo.region(
+    BuildContext context,
+    RegionEntity region,
+    String worldviewId,
+  ) {
+    final visited = region.formattedVisitedArea(context).text;
+    final total = region.formattedTotalArea(context).text;
+    return ScreenshotInfo._(
+      icon: Icons.public_rounded,
+      label: context.tr('screenshot.region_info_option'),
+      tooltip: context.tr('screenshot.include_region_info'),
+      title: region.displayName(worldviewId),
+      details: [
+        Text(
+          '${context.tr('achievement.region_list.sort_area')}  $visited / $total',
+        ),
+        Text(
+          '${context.tr('achievement.region_list.sort_coverage')}  ${region.coverageText}',
+        ),
+      ],
+    );
+  }
+
+  factory ScreenshotInfo.timeRange(BuildContext context, DateTimeRange range) {
+    final format = DateFormat('yyyy.MM.dd');
+    final start = format.format(range.start);
+    return ScreenshotInfo._(
+      icon: Icons.date_range_rounded,
+      label: context.tr('screenshot.time_info_option'),
+      tooltip: context.tr('screenshot.include_time_info'),
+      overline: context.tr('screenshot.selected_time'),
+      title: range.start == range.end
+          ? start
+          : '$start — ${format.format(range.end)}',
+    );
+  }
+
+  factory ScreenshotInfo.journey(BuildContext context, JourneyHeader journey) {
+    final note = journey.note?.trim();
+    return ScreenshotInfo._(
+      icon: Icons.route_rounded,
+      label: context.tr('screenshot.journey_info_option'),
+      tooltip: context.tr('screenshot.include_journey_info'),
+      overline: journeyKindLabel(context, journey.journeyKind),
+      title: DateFormat('yyyy.MM.dd').format(journey.journeyDate),
+      details: [
+        if (journey.start != null || journey.end != null)
+          Text(
+            '${formatJourneyInfoTime(journey.start)} — ${formatJourneyInfoTime(journey.end)}',
+          ),
+        if (note != null && note.isNotEmpty)
+          Text(note, maxLines: 2, overflow: TextOverflow.ellipsis),
+      ],
+    );
+  }
+}
 
 /// One composition for both the scaled preview and the full-resolution export.
 class ScreenshotComposition extends StatelessWidget {
@@ -17,19 +95,15 @@ class ScreenshotComposition extends StatelessWidget {
     super.key,
     required this.map,
     required this.logicalSize,
-    required this.includeInfo,
     required this.logoPosition,
-    this.timeRange,
-    this.journey,
+    this.info,
     this.logo,
   });
 
   final ui.Image map;
   final Size logicalSize;
-  final bool includeInfo;
-  final DateTimeRange? timeRange;
+  final ScreenshotInfo? info;
   final ScreenshotLogoPosition logoPosition;
-  final JourneyHeader? journey;
   final PictureInfo? logo;
 
   static const _imageEdgeInset = 20.0;
@@ -39,7 +113,6 @@ class ScreenshotComposition extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final picture = logo;
-    final journey = this.journey;
     final logoAspectRatio = picture?.size.aspectRatio ?? 1;
     final logoWidth = math.min(
       math.min(96.0, _logoMaxHeight * logoAspectRatio),
@@ -56,7 +129,7 @@ class ScreenshotComposition extends StatelessWidget {
               color: Colors.black,
               child: RawImage(image: map, fit: BoxFit.fill),
             ),
-            if (includeInfo && (journey != null || timeRange != null))
+            if (info case final caption?)
               Positioned(
                 left: 0,
                 right: 0,
@@ -87,10 +160,7 @@ class ScreenshotComposition extends StatelessWidget {
                         0,
                         logicalSize.width - _imageEdgeInset * 2,
                       ),
-                      child: _ScreenshotCaption(
-                        journey: journey,
-                        timeRange: timeRange,
-                      ),
+                      child: _ScreenshotCaption(caption),
                     ),
                   ),
                 ),
@@ -118,23 +188,12 @@ class ScreenshotComposition extends StatelessWidget {
 }
 
 class _ScreenshotCaption extends StatelessWidget {
-  const _ScreenshotCaption({this.journey, this.timeRange})
-    : assert((journey != null) != (timeRange != null));
+  const _ScreenshotCaption(this.info);
 
-  final JourneyHeader? journey;
-  final DateTimeRange? timeRange;
+  final ScreenshotInfo info;
 
   @override
   Widget build(BuildContext context) {
-    final journey = this.journey;
-    final range = timeRange;
-    final format = DateFormat('yyyy.MM.dd');
-    final title = journey != null
-        ? format.format(journey.journeyDate)
-        : range!.start == range.end
-        ? format.format(range.start)
-        : '${format.format(range.start)} — ${format.format(range.end)}';
-    final note = journey?.note?.trim();
     return DefaultTextStyle(
       style: const TextStyle(
         fontSize: 15,
@@ -146,31 +205,24 @@ class _ScreenshotCaption extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            journey != null
-                ? journeyKindLabel(context, journey.journeyKind)
-                : context.tr('screenshot.selected_time'),
-            style: const TextStyle(
-              fontSize: 14,
-              color: Color(0xffc9e8cd),
-              letterSpacing: 1,
+          if (info.overline case final overline?) ...[
+            Text(
+              overline,
+              style: const TextStyle(
+                fontSize: 14,
+                color: Color(0xffc9e8cd),
+                letterSpacing: 1,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
+            const SizedBox(height: 4),
+          ],
           Text(
-            title,
+            info.title,
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
           ),
-          if (journey != null &&
-              (journey.start != null || journey.end != null)) ...[
+          for (final detail in info.details) ...[
             const SizedBox(height: 6),
-            Text(
-              '${formatJourneyInfoTime(journey.start)} — ${formatJourneyInfoTime(journey.end)}',
-            ),
-          ],
-          if (note != null && note.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(note, maxLines: 2, overflow: TextOverflow.ellipsis),
+            detail,
           ],
         ],
       ),

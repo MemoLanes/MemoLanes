@@ -34,26 +34,31 @@ function fixture(t, bg, fg) {
     else globalThis.document = previousDocument;
   });
   t.mock.method(console, "log", () => {});
-  let layerAttached = true;
+  let attachedLayer;
   const map = {
-    getLayer: () => (layerAttached ? {} : undefined),
+    addLayer(layer) {
+      attachedLayer = layer;
+    },
+    getLayer: () => attachedLayer,
     removeLayer() {
-      layerAttached = false;
+      attachedLayer = undefined;
     },
     triggerRepaint() {},
   };
   const provider = {
     getViewRange: () => [0, 0, 1, 1, 4],
     hasVisibleData: () => true,
+    registerTileBufferCallback() {},
     unregisterTileBufferCallback() {},
   };
   const layer = new JourneyCanvasLayer(map, provider, "canvas-test", bg, fg);
+  layer.initialize();
   return {
     layer,
     provider,
     allocations: () => allocations,
     detachLayer() {
-      layerAttached = false;
+      map.removeLayer();
     },
     pixel: (x, y) =>
       Array.from(

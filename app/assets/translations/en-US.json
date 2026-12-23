@@ -59,6 +59,8 @@
     "generating": "Preparing screenshot…",
     "content_options": "Image content",
     "journey_info_option": "Journey info",
+    "region_info_option": "Region info",
+    "include_region_info": "Include region name and exploration stats",
     "logo_option": "Watermark",
     "include_journey_info": "Include journey information",
     "logo_unavailable": "Could not load the watermark. You can save without it.",
@@ -329,10 +331,11 @@
   },
   "achievement": {
     "title": "Achievements",
+    "collapse": "Collapse card",
+    "expand": "Expand all",
     "area_units": {
       "square_meters": "m²",
-      "square_kilometers": "km²",
-      "ten_thousand_square_kilometers": "×10k km²"
+      "square_kilometers": "km²"
     },
     "overview": {
       "title": "Total explored area"
@@ -351,6 +354,11 @@
       "empty": "No countries unlocked yet.",
       "error": "Could not load explored countries."
     },
+    "region_explorer": {
+      "select": "Show {} on the map",
+      "unavailable": "No boundary available for this region.",
+      "error": "Could not load this region’s boundary."
+    },
     "region_list": {
       "country_title": "Countries & Regions",
       "region_empty": "No subdivisions unlocked yet.",
@@ -358,7 +366,7 @@
       "error": "Could not load region data.",
       "retry": "Retry",
       "view_all": "View all",
-      "sort_area": "Area",
+      "sort_area": "Explored area",
       "sort_coverage": "Unlock rate"
     },
     "coming_soon_card": {
