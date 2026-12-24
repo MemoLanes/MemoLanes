@@ -59,6 +59,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
               locationBackendSettingsTile(
                 context,
                 gpsManager,
+                editable: false,
                 isLast: !showDebug,
               ),
               if (showDebug)

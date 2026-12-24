@@ -1,11 +1,14 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/settings/location_service_settings.dart';
 import 'package:memolanes/body/settings/settings_section.dart';
 import 'package:memolanes/common/component/capsule_style_app_bar.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
+import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/utils/nav_helper.dart';
+import 'package:provider/provider.dart';
 
 import 'debug_menu.dart';
 import 'render_diagnostics.dart';
@@ -35,6 +38,11 @@ class DebugSettingsPage extends StatelessWidget {
                     popCurrentRoute(context);
                   },
                 ),
+              ),
+              locationBackendSettingsTile(
+                context,
+                context.watch<GpsManager>(),
+                editable: true,
               ),
               SettingsTile(
                 label: context.tr(

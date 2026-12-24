@@ -13,16 +13,17 @@ import 'package:memolanes/common/utils.dart';
 Widget locationBackendSettingsTile(
   BuildContext context,
   GpsManager gpsManager, {
-  required bool isLast,
+  required bool editable,
+  bool isLast = false,
 }) {
   return SettingsTile(
     label: context.tr('location_service.location_backend.title'),
     position: isLast ? LabelTilePosition.bottom : LabelTilePosition.middle,
     trailing: LabelTileContent(
       content: gpsManager.locationBackend.displayName(context),
-      showArrow: true,
+      showArrow: editable,
     ),
-    onTap: () => _chooseBackend(context, gpsManager),
+    onTap: editable ? () => _chooseBackend(context, gpsManager) : null,
   );
 }
 
