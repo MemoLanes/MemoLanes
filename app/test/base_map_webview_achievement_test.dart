@@ -139,6 +139,7 @@ class _Controller extends PlatformInAppWebViewController {
   final listeners = <String, PlatformWebMessageListener>{};
   final commands = <Map<String, dynamic>>[];
   final scripts = <String>[];
+  final refreshes = <Map<String, dynamic>?>[];
   Completer<bool>? nextReply;
 
   @override
@@ -164,12 +165,17 @@ class _Controller extends PlatformInAppWebViewController {
     ContentWorld? contentWorld,
   }) async {
     scripts.add(source);
-    const prefix = 'window.applyAchievementRegionCommand(';
-    if (!source.startsWith(prefix)) return null;
-    final command = jsonDecode(
-      source.substring(prefix.length, source.length - 1),
+    Map<String, dynamic>? argument() => jsonDecode(
+      source.substring(source.indexOf('(') + 1, source.lastIndexOf(')')),
     );
-    commands.add(command);
+
+    if (source.startsWith('void window.refreshMapData(')) {
+      refreshes.add(argument());
+      return null;
+    }
+    if (!source.startsWith('window.applyAchievementRegionCommand('))
+      return null;
+    commands.add(argument()!);
     final reply = nextReply;
     nextReply = null;
     return reply == null || await reply.future;
@@ -183,7 +189,7 @@ class _Fixture {
 
   final WidgetTester tester;
   final gps = NoLocationGps();
-  final renderer = FakeGroundMap();
+  var renderer = FakeGroundMap();
   final controller = _Controller();
   InAppWebView get webView => tester.widget(find.byType(InAppWebView));
   InAppWebViewController get native =>
@@ -196,6 +202,7 @@ class _Fixture {
     double bottom = 300,
     VoidCallback? recordTap,
     MapBounds? journey,
+    MapView? restore,
   }) async {
     final map = BaseMapWebview(
       mapRendererProxy: renderer,
@@ -208,6 +215,7 @@ class _Fixture {
               padding: EdgeInsets.only(bottom: bottom),
             ),
       flyToBounds: journey,
+      flyToView: restore,
       onMapTap: recordTap,
     );
     await pumpLocalizedApp(
@@ -284,15 +292,16 @@ void main() {
     return (maps, mode, regions);
   }
 
+  const homeView = (lng: 121.5, lat: 31.2, zoom: 11.0);
+
   testWidgets('leaving a day preview restores the home camera', (tester) async {
     final (_, mode, _) = await showMap(tester, MapMode.normal);
     final map = _Fixture(tester);
     await map.connect();
-    const home = (lng: 121.5, lat: 31.2, zoom: 11.0);
     map.controller.push('onMapViewChanged', {
-      'lng': home.lng,
-      'lat': home.lat,
-      'zoom': home.zoom,
+      'lng': homeView.lng,
+      'lat': homeView.lat,
+      'zoom': homeView.zoom,
     });
     mode.value = MapMode.journeys;
     await tester.pumpAndSettle();
@@ -302,7 +311,46 @@ void main() {
     mode.value = MapMode.normal;
     await tester.pumpAndSettle();
     expect(current().flyToBounds, isNull);
-    expect(current().flyToView, home);
+    expect(current().flyToView, homeView);
+  });
+
+  testWidgets('refreshing region data does not replay a restored camera', (
+    tester,
+  ) async {
+    final map = _Fixture(tester);
+    await map.show(journey: regionBounds);
+    await map.connect(ready: false);
+    await map.show(restore: homeView);
+    map.controller.push('readyForDisplay', 0);
+    await tester.pumpAndSettle();
+    final refreshes = map.controller.refreshes;
+    expect(refreshes.single, {
+      'type': 'view',
+      'view': {'lng': homeView.lng, 'lat': homeView.lat, 'zoom': homeView.zoom},
+    });
+
+    // Refresh the overview, then refresh again after selecting a region.
+    for (final revision in [null, 1]) {
+      await map.show(restore: homeView, revision: revision);
+      refreshes.clear();
+      map.renderer = FakeGroundMap();
+      await map.show(restore: homeView, revision: revision);
+      expect(refreshes, [null]);
+    }
+  });
+
+  testWidgets('a region selected before map readiness cancels restoration', (
+    tester,
+  ) async {
+    final map = _Fixture(tester);
+    await map.show(journey: regionBounds);
+    await map.connect(ready: false);
+    await map.show(restore: homeView);
+    await map.show(restore: homeView, revision: 1);
+    map.controller.push('readyForDisplay', 0);
+    await tester.pumpAndSettle();
+    expect(map.controller.commands.single['bounds'], isNotNull);
+    expect(map.controller.refreshes, [null]);
   });
 
   testWidgets('an early platform error stays visible after load stop', (
@@ -443,10 +491,7 @@ void main() {
     expect(commands.last['bounds'], isNull, reason: 'preserve manual panning');
     await map.show(revision: 3, bottom: 300);
     expect(commands.last['bounds'], isNotNull, reason: 'explicit card resize');
-    expect(
-      map.controller.scripts.any((s) => s.contains('flyToBounds')),
-      isFalse,
-    );
+    expect(map.controller.refreshes, isEmpty);
   });
 
   testWidgets('loading a replacement keeps the previous map viewport', (
@@ -505,7 +550,11 @@ void main() {
       pending.complete(false);
       await map.show(journey: regionBounds);
       expect(bridge.commands, hasLength(2));
-      expect(bridge.scripts.last, contains('flyToBounds({"west":120'));
+      expect(bridge.refreshes.single, {
+        'type': 'bounds',
+        'bounds': {'west': 120, 'south': 30, 'east': 121, 'north': 31},
+        'padding': {'top': 24, 'right': 24, 'bottom': 24, 'left': 24},
+      });
     },
   );
 }

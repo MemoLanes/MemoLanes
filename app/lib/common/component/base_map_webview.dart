@@ -48,6 +48,8 @@ class BaseMapWebview extends StatefulWidget {
   /// Reuse the existing panel's current footprint when fitting map bounds.
   final GlobalKey<MapOverlayPanelState>? overlayPanel;
   final MapBounds? flyToBounds;
+
+  /// Restore once when the target changes, even if the map is still loading.
   final MapView? flyToView;
 
   /// An empty outline clears the mask. Leaving achievements also releases the
@@ -102,6 +104,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
   bool _offerRetry = false;
   bool _reloadInProgress = false;
   bool _pendingMapDataSync = false;
+  MapView? _pendingView;
   bool _mapSyncScheduled = false;
   AppLayout? _mapLayout;
   int _mapDocument = 0;
@@ -207,8 +210,13 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     if ((oldWidget.onMapTap != null) != (widget.onMapTap != null)) {
       unawaited(_syncMapTapListener());
     }
-    // Wait for the replacement boundary before clearing the old mask.
     final region = widget.achievementRegion;
+    if (oldWidget.flyToView != widget.flyToView) {
+      _pendingView = widget.flyToView;
+    }
+    if (region != null || _cameraBounds != null) _pendingView = null;
+
+    // Wait for the replacement boundary before clearing the old mask.
     if (region != oldWidget.achievementRegion && region?.loading != true) {
       // A layout change alone must not undo a manual pan.
       if (region?.revision != oldWidget.achievementRegion?.revision) {
@@ -304,8 +312,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
-  /// Switch the renderer data and move the existing MapLibre map to a journey.
-  /// The WebView and its WebGL context stay mounted throughout the transition.
   Future<void> _syncMapDataAndCamera() async {
     final controller = _webViewController;
     if (!mounted || controller == null || !_readyForDisplay) {
@@ -313,23 +319,23 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       return;
     }
     _pendingMapDataSync = false;
-    final view = widget.flyToView;
-    final boundsJson = jsonEncode(_boundsParams(_cameraBounds));
-    final paddingJson = jsonEncode(_paddingParams(_boundsPadding));
-    final viewJson = view == null
-        ? 'null'
-        : jsonEncode({'lng': view.lng, 'lat': view.lat, 'zoom': view.zoom});
+    final pendingView = _pendingView;
+    _pendingView = null;
     try {
+      final camera = switch ((_cameraBounds, pendingView)) {
+        (final bounds?, _) => {
+          'type': 'bounds',
+          'bounds': _boundsParams(bounds),
+          'padding': _paddingParams(_boundsPadding),
+        },
+        (_, final view?) => {
+          'type': 'view',
+          'view': {'lng': view.lng, 'lat': view.lat, 'zoom': view.zoom},
+        },
+        _ => null,
+      };
       await controller.evaluateJavascript(
-        source:
-            '''
-        if (typeof refreshMapData === 'function') refreshMapData();
-        if ($boundsJson !== null && typeof flyToBounds === 'function') {
-          flyToBounds($boundsJson, $paddingJson);
-        } else if ($viewJson !== null && typeof flyToView === 'function') {
-          flyToView($viewJson);
-        }
-      ''',
+        source: 'void window.refreshMapData(${jsonEncode(camera)});',
       );
     } catch (error, stackTrace) {
       log.error('[base_map_webview] Map data sync failed: $error', stackTrace);
@@ -352,6 +358,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     _gpsManager = Provider.of<GpsManager>(context, listen: false);
     _gpsManager.addListener(_updateLocationMarker);
     _currentRoughMapView = widget.initialMapView;
+    if (widget.achievementRegion == null) _pendingView = widget.flyToView;
     _selectedMapFogStyle = _loadMapFogStyleFromStorage();
   }
 
@@ -424,7 +431,9 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
 
     _updateLocationMarker();
     unawaited(_syncMapTapListener());
-    if (_pendingMapDataSync) unawaited(_syncMapDataAndCamera());
+    if (_pendingMapDataSync || _pendingView != null) {
+      unawaited(_syncMapDataAndCamera());
+    }
     if (widget.achievementRegion?.outline != null) {
       unawaited(_syncAchievementRegion());
     }
@@ -461,6 +470,7 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
       }),
       listen('onMapMoved', (_) {
         if (!_readyForDisplay) return;
+        _pendingView = null;
         if (widget.achievementRegion?.outline != null) _userMovedRegion = true;
         widget.onMapMoved?.call();
       }),

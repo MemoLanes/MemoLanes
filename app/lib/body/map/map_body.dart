@@ -378,8 +378,6 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
         _saveMapState();
       },
       onMapMoved: () {
-        // Later renderer changes must respect a manual pan.
-        _returnFromJourneys = null;
         if (widget.mode == MapMode.normal &&
             _currentTrackingMode == TrackingMode.displayAndTracking) {
           setState(() {
