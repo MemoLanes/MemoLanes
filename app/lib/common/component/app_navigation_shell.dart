@@ -99,9 +99,8 @@ class AppNavigationShell extends StatelessWidget {
                           ),
                         ),
                         if (bottomTrailingOverlay != null)
-                          Positioned(
-                            right: layout.trailingOverlayInsets.dx,
-                            bottom: layout.trailingOverlayInsets.dy,
+                          Positioned.fromRect(
+                            rect: layout.mapAttributionBounds,
                             child: bottomTrailingOverlay!,
                           ),
                       ],

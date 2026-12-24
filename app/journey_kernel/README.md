@@ -17,7 +17,7 @@ This library is used to render journey bitmaps in the app. It supports both nati
 | `window.updateLocationMarker(lng, lat, show, flyto)` | Updates the current location marker | `lng`: longitude (number)<br>`lat`: latitude (number)<br>`show`: visibility (boolean, default: true)<br>`flyto`: animate to location (boolean, default: false) | void |
 | `window.getCurrentMapView()` | Gets current map position | none | `{lng: number, lat: number, zoom: number}` (JSON string) |
 | `window.checkMapData()` | Checks for changed tile versions after an edit | none | void |
-| `window.refreshMapData()` | Forces fresh data after changing the map source | none | `Promise<boolean \| null>` |
+| `window.refreshMapData(camera?)` | Refreshes the map source and optionally moves the camera | `CameraCommand` or `null` | `Promise<boolean \| null>` |
 
 ### Initialization Parameters
 

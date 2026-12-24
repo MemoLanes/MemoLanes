@@ -56,10 +56,7 @@ void main() {
       );
       flow.requestBack();
       flow.requestBack();
-      await flow.open(
-        _journey('second-journey'),
-        readMapView: () async => null,
-      );
+      await flow.open(_journey('second-journey'));
       await tester.pumpAndSettle();
       expect(flow.session!.journey.id, 'second-journey');
       flow.editInformation();
@@ -158,7 +155,7 @@ Future<JourneyFlowController> _openDetail(
   final journey = _journey('back-hit-test');
   final flow = JourneyFlowController();
   addTearDown(flow.dispose);
-  await flow.open(journey, readMapView: () async => null);
+  await flow.open(journey);
   await tester.runAsync(() async {
     await tester.pumpWidget(
       EasyLocalization(
@@ -204,7 +201,7 @@ Future<JourneyFlowController> _openDetail(
   final card = tester.getRect(
     find.byKey(const ValueKey('journey-detail-card')),
   );
-  expect(card.center.dx, closeTo(layout.safeBounds.center.dx, 0.01));
+  expect(card.bottomCenter, layout.mapPanelSplit!.detail.bottomCenter);
   return flow;
 }
 

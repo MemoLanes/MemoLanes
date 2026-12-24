@@ -98,10 +98,7 @@ void main() {
   }) async {
     final flow = JourneyFlowController();
     addTearDown(flow.dispose);
-    await flow.open(
-      journey,
-      readMapView: () async => (lng: 1.0, lat: 2.0, zoom: 3.0),
-    );
+    await flow.open(journey);
     await pumpApp(
       tester,
       PopScope(
@@ -247,6 +244,20 @@ void main() {
     );
   }
 
+  testWidgets('a short bottom card leaves map space and scrolls to Edit', (
+    tester,
+  ) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(560, 360));
+    await openDetail(tester);
+    final card = find.byKey(const ValueKey('journey-detail-card'));
+    expect(tester.getRect(card).top, greaterThanOrEqualTo(120));
+    final edit = find.text(tr('common.edit'));
+    await tester.ensureVisible(edit);
+    await tester.pumpAndSettle();
+    expect(edit.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('cancel discards the draft without saving or closing details', (
     tester,
   ) async {
@@ -327,7 +338,6 @@ void main() {
     expect(find.text('Picker'), findsOneWidget);
     expect(flow.appChromeVisible, isTrue);
     expect(flow.requestBack(), JourneyBackResult.unhandled);
-    expect(flow.returnToView, (lng: 1.0, lat: 2.0, zoom: 3.0));
     expect(tester.takeException(), isNull);
   });
 
@@ -353,7 +363,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Picker'), findsOneWidget);
       expect(flow.appChromeVisible, isTrue);
-      expect(flow.returnToView, (lng: 1.0, lat: 2.0, zoom: 3.0));
       expect(tester.takeException(), isNull);
     },
   );

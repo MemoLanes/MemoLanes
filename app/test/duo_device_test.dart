@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
+import 'package:memolanes/common/component/map_controls/map_copyright_button.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/duo_device.dart';
 import 'package:memolanes/common/app_layout.dart';
@@ -76,6 +77,7 @@ void main() {
       final response = Completer<Map<String, Object?>>();
       final channel = _HardwareChannel(_duo, firstResponse: response.future);
       final axes = <Axis>[];
+      var attributionTaps = 0;
       await pumpProvider(
         tester,
         AppNavigationShell(
@@ -83,7 +85,13 @@ void main() {
             axes.add(axis);
             return const SizedBox.expand(key: Key('navigation'));
           },
-          bottomTrailingOverlay: const SizedBox(key: Key('attribution')),
+          bottomTrailingOverlay: MapCopyrightButton(
+            key: const Key('attribution'),
+            readAttribution: () async {
+              attributionTaps++;
+              return null;
+            },
+          ),
           bodyBuilder: ({required topSafeArea, required bottomSafeArea}) =>
               Stack(
                 fit: StackFit.expand,
@@ -107,6 +115,14 @@ void main() {
       expect(find.text('Map controls'), findsOneWidget);
       expect(axes, everyElement(Axis.vertical));
       final context = tester.element(find.text('Page content'));
+      final layout = AppLayoutScope.of(context);
+      final button = tester.getRect(find.byKey(const Key('attribution')));
+      expect(button, layout.mapAttributionBounds);
+      expect(button.size, const Size.square(22));
+      await tester.tapAt(button.bottomRight - const Offset(1, 1));
+      expect(attributionTaps, 1);
+      expect(button.overlaps(layout.mapPanelSplit!.panel), isFalse);
+      expect(button.overlaps(layout.navigationBounds), isFalse);
       expect(MediaQuery.of(context).displayFeatures, isEmpty);
       expect(native.DuoHardware.of(context).folds.single.frame, _hinge);
       expect(channel.snapshots, 1);

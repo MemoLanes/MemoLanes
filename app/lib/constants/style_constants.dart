@@ -41,6 +41,7 @@ class StyleConstants {
   // Gap between the nav bar and primary map controls such as recording buttons
   // and the time-machine ruler.
   static const double mapPrimaryControlNavBarSpacing = 14;
+  static const double mapAttributionTapSize = 22;
   static const double mapControlSize = 44;
   static const double mapControlSpacing = 8;
   static const double mapControlsExtent =

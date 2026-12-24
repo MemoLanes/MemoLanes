@@ -8,10 +8,8 @@ import 'package:memolanes/theme/app_colors.dart';
 class MapCopyrightButton extends StatelessWidget {
   final Future<String?> Function() readAttribution;
 
-  static const double iconSize = 14;
-  static const double contentPadding = 4;
+  static const double iconSize = 12;
   static const double buttonOpacity = 0.70;
-  static const double buttonSize = iconSize + contentPadding * 2;
 
   const MapCopyrightButton({super.key, required this.readAttribution});
 
@@ -37,7 +35,7 @@ class MapCopyrightButton extends StatelessWidget {
       child: Opacity(
         opacity: buttonOpacity,
         child: Container(
-          padding: const EdgeInsets.all(contentPadding),
+          margin: const EdgeInsets.all(3),
           decoration: BoxDecoration(
             color: context.appColors.shadowColor.withValues(
               alpha: lerpDouble(0.45, 0.58, context.appColors.darkProgress)!,
