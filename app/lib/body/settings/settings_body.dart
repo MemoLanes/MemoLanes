@@ -1,6 +1,5 @@
-import 'dart:async';
-
 import 'package:easy_localization/easy_localization.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/settings/advanced_settings_page.dart';
 import 'package:memolanes/body/settings/debug/debug_settings_page.dart';
@@ -176,28 +175,22 @@ class _SettingsVersionFooter extends StatefulWidget {
 }
 
 class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
-  static const _unlockTaps = 7;
-
   String _version = '';
-  int _remaining = _unlockTaps;
-  Timer? _resetTimer;
+  final _tapInterval = Stopwatch()..start();
+  int _tapCount = 0;
 
   void _onTap() {
     if (debugMenuVisible) return;
 
-    final remaining = (_remaining == 0 ? _unlockTaps : _remaining) - 1;
-    if (remaining == 0) debugMenuVisible = true;
-    setState(() => _remaining = remaining);
-    _resetTimer?.cancel();
-    _resetTimer = Timer(Duration(seconds: remaining == 0 ? 2 : 1), () {
-      setState(() => _remaining = _unlockTaps);
-    });
-  }
+    if (_tapInterval.elapsed > const Duration(seconds: 1)) _tapCount = 0;
+    _tapInterval.reset();
+    if (++_tapCount < 7) return;
 
-  @override
-  void dispose() {
-    _resetTimer?.cancel();
-    super.dispose();
+    _tapCount = 0;
+    debugMenuVisible = true;
+    Fluttertoast.showToast(
+      msg: context.tr('general.advanced_settings.debug.menu_enabled'),
+    );
   }
 
   @override
@@ -214,7 +207,6 @@ class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
 
   @override
   Widget build(BuildContext context) {
-    const key = 'general.advanced_settings.debug';
     return Center(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -222,14 +214,7 @@ class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
           child: Text(
-            switch (_remaining) {
-              0 => context.tr('$key.menu_shown'),
-              <= 2 => context.tr(
-                '$key.taps_remaining',
-                namedArgs: {'count': _remaining.toString()},
-              ),
-              _ => _version,
-            },
+            _version,
             textAlign: TextAlign.center,
             style: AppTypography.caption.copyWith(
               color: context.appColors.mutedInkColor,

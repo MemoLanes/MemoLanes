@@ -440,8 +440,7 @@
       "render_diagnostics": "Render Diagnostics",
       "debug": {
         "title": "Debug",
-        "taps_remaining": "Taps left to show the Debug menu: {count}",
-        "menu_shown": "Debug is now visible under Advanced",
+        "menu_enabled": "Debug menu enabled",
         "show_menu": "Show Debug menu",
         "motion": {
           "title": "Motion Detection Debugging",

@@ -441,8 +441,7 @@
       "render_diagnostics": "渲染诊断",
       "debug": {
         "title": "调试",
-        "taps_remaining": "再点击 {count} 次即可显示调试菜单",
-        "menu_shown": "已在高级设置中显示调试菜单",
+        "menu_enabled": "调试菜单已开启",
         "show_menu": "显示调试菜单",
         "motion": {
           "title": "运动检测调试",
