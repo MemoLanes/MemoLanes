@@ -2,7 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/settings/advanced_settings_page.dart';
-import 'package:memolanes/body/settings/debug/debug_settings_page.dart';
+import 'package:memolanes/body/settings/debug/debug_menu.dart';
 import 'package:memolanes/body/settings/map_settings_page.dart';
 import 'package:memolanes/body/settings/settings_category_pages.dart';
 import 'package:memolanes/body/settings/settings_section.dart';
@@ -187,7 +187,7 @@ class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
     if (++_tapCount < 7) return;
 
     _tapCount = 0;
-    debugMenuVisible = true;
+    if (!setDebugMenuVisible(true)) return;
     Fluttertoast.showToast(
       msg: context.tr('general.advanced_settings.debug.menu_enabled'),
     );

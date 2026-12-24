@@ -18,7 +18,6 @@ Widget locationBackendSettingsTile(
   return SettingsTile(
     label: context.tr('location_service.location_backend.title'),
     position: isLast ? LabelTilePosition.bottom : LabelTilePosition.middle,
-    bottom: false,
     trailing: LabelTileContent(
       content: gpsManager.locationBackend.displayName(context),
       showArrow: true,

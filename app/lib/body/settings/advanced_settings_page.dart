@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/settings/debug/debug_menu.dart';
 import 'package:memolanes/body/settings/debug/debug_settings_page.dart';
 import 'package:memolanes/body/settings/settings_section.dart';
 import 'package:memolanes/body/settings/location_service_settings.dart';
