@@ -234,9 +234,14 @@ class _Fixture {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(initializeTestLocalization);
-  setUp(() async {
-    await FakePreferences().install();
+  // MMKV caches the fake's FFI callbacks for the lifetime of the test suite.
+  final prefs = FakePreferences();
+  setUpAll(() async {
+    await initializeTestLocalization();
+    await prefs.install();
+  });
+  setUp(() {
+    prefs.values.clear();
     InAppWebViewPlatform.instance = _Platform();
   });
 
