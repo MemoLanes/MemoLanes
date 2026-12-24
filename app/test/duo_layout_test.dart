@@ -96,6 +96,20 @@ void main() {
     expect(editing.detail.bottom, before.detail.bottom - 300);
   });
 
+  test('a short landscape editor still has room above the keyboard', () {
+    final phone = layout(
+      size: const Size(640, 320),
+      fold: DuoHardware.none,
+      edge: DuoBarEdge.unknown,
+      padding: const EdgeInsets.only(top: 24),
+      navigation: false,
+      keyboard: const EdgeInsets.only(bottom: 210),
+    );
+    final detail = phone.mapPanelSplit!.detail;
+    expect(detail.height, greaterThanOrEqualTo(44));
+    contained(detail, phone.safeBounds);
+  });
+
   test('map columns respect the hinge and side navigation', () {
     const hinge = Rect.fromLTRB(455.5, 0, 495.5, 669);
     final frame = layout(

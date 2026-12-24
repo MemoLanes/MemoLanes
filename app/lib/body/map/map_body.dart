@@ -18,6 +18,7 @@ import 'package:memolanes/body/map/screenshot/map_screenshot_flow.dart';
 import 'package:memolanes/body/map/screenshot/screenshot_composition.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/app_layout.dart';
+import 'package:memolanes/common/async_load_token.dart';
 import 'package:memolanes/common/component/fading_overlay.dart';
 import 'package:memolanes/common/component/map_controls/map_overlay_actions.dart';
 import 'package:memolanes/common/component/map_controls/screenshot_button.dart';
@@ -107,6 +108,7 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   late final _emptyMap = api.getEmptyMapRendererProxy();
   // Journeys temporarily moves the shared WebView without changing this camera.
   MapView? _roughMapView;
+  final _cameraRead = AsyncLoadToken();
   JourneyDayMap? _dayMap;
   MapView? _returnFromJourneys;
   final _detailPanelKey = GlobalKey<MapOverlayPanelState>();
@@ -127,7 +129,8 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
   bool get _canTakeScreenshot => switch (widget.mode) {
     MapMode.achievements => widget.achievement!.controller.canTakeScreenshot,
     MapMode.journeys =>
-      widget.journeys.session != null &&
+      !_cameraRead.hasActiveLoad &&
+          widget.journeys.session != null &&
           widget.journeys.phase == JourneyPhase.viewing,
     MapMode.normal || MapMode.timeMachine => true,
   };
@@ -240,19 +243,34 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _cameraRead.invalidate();
     _mainMapUpdates.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _saveMapState();
     super.dispose();
   }
 
+  // The last idle event can predate a pan while tiles are loading.
+  Future<void> _captureReturnView() async {
+    final token = _cameraRead.begin();
+    final view = await _mainMapKey.currentState?.getCurrentMapView();
+    if (!_cameraRead.finish(token)) return;
+    setState(() => _roughMapView = view ?? _roughMapView);
+    if (view != null) _saveMapState();
+  }
+
   @override
   void didUpdateWidget(covariant MapBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.mode == widget.mode) return;
-    _returnFromJourneys = oldWidget.mode == MapMode.journeys
-        ? _roughMapView
-        : null;
+    _returnFromJourneys = null;
+    if (widget.mode == MapMode.journeys) {
+      unawaited(_captureReturnView());
+    } else if (oldWidget.mode == MapMode.journeys) {
+      // Leaving before the read finishes means no preview has moved the map.
+      if (!_cameraRead.hasActiveLoad) _returnFromJourneys = _roughMapView;
+      _cameraRead.invalidate();
+    }
     _dayMap = null;
     final gpsManager = Provider.of<GpsManager>(context, listen: false);
     if (widget.mode != MapMode.normal) {
@@ -339,8 +357,10 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
     // didUpdateWidget triggers refreshMapData(), no full page reload.
     final layout = AppLayoutScope.of(context);
     final session = widget.journeys.session;
-    final journeyMap = session?.mapData ?? _dayMap;
-    final previewingDay = session == null && _dayMap != null;
+    final journeyMap = _cameraRead.hasActiveLoad
+        ? null
+        : session?.mapData ?? _dayMap;
+    final previewingDay = session == null && journeyMap != null;
     final split = journeyMap == null ? null : layout.mapPanelSplit;
     final regions = widget.achievement?.controller;
     final proxy = switch (widget.mode) {
@@ -353,7 +373,7 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
       key: _mainMapKey,
       mapRendererProxy: proxy,
       initialMapView: _roughMapView,
-      flyToBounds: widget.mode == MapMode.journeys ? journeyMap?.$2 : null,
+      flyToBounds: journeyMap?.$2,
       boundsPadding:
           split?.mapPadding ??
           (previewingDay ? layout.pickerMapFitPadding : null),

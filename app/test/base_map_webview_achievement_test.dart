@@ -141,6 +141,7 @@ class _Controller extends PlatformInAppWebViewController {
   final scripts = <String>[];
   final refreshes = <Map<String, dynamic>?>[];
   Completer<bool>? nextReply;
+  Future<String>? cameraRead;
 
   @override
   Future<void> addWebMessageListener(
@@ -165,6 +166,7 @@ class _Controller extends PlatformInAppWebViewController {
     ContentWorld? contentWorld,
   }) async {
     scripts.add(source);
+    if (source == 'window.getCurrentMapView()') return cameraRead;
     Map<String, dynamic>? argument() => jsonDecode(
       source.substring(source.indexOf('(') + 1, source.lastIndexOf(')')),
     );
@@ -173,8 +175,9 @@ class _Controller extends PlatformInAppWebViewController {
       refreshes.add(argument());
       return null;
     }
-    if (!source.startsWith('window.applyAchievementRegionCommand('))
+    if (!source.startsWith('window.applyAchievementRegionCommand(')) {
       return null;
+    }
     commands.add(argument()!);
     final reply = nextReply;
     nextReply = null;
@@ -293,24 +296,72 @@ void main() {
   }
 
   const homeView = (lng: 121.5, lat: 31.2, zoom: 11.0);
+  const homeJson = '{"lng":121.5,"lat":31.2,"zoom":11}';
 
-  testWidgets('leaving a day preview restores the home camera', (tester) async {
+  testWidgets('a preview waits for the live camera even before idle', (
+    tester,
+  ) async {
     final (_, mode, _) = await showMap(tester, MapMode.normal);
     final map = _Fixture(tester);
     await map.connect();
-    map.controller.push('onMapViewChanged', {
-      'lng': homeView.lng,
-      'lat': homeView.lat,
-      'zoom': homeView.zoom,
-    });
+    map.controller.push('onMapViewChanged', {'lng': 10, 'lat': 20, 'zoom': 4});
+    final read = Completer<String>();
+    map.controller.cameraRead = read.future;
     mode.value = MapMode.journeys;
     await tester.pumpAndSettle();
     BaseMapWebview current() => tester.widget(find.byType(BaseMapWebview));
+    expect(current().flyToBounds, isNull);
+    read.complete(homeJson);
+    await tester.pumpAndSettle();
     expect(current().flyToBounds, regionBounds);
     map.controller.push('onMapViewChanged', {'lng': 116, 'lat': 40, 'zoom': 9});
     mode.value = MapMode.normal;
     await tester.pumpAndSettle();
     expect(current().flyToBounds, isNull);
+    expect(current().flyToView, homeView);
+  });
+
+  testWidgets('a late camera read cannot replace a newer visit', (
+    tester,
+  ) async {
+    final (_, mode, _) = await showMap(tester, MapMode.normal);
+    final map = _Fixture(tester);
+    await map.connect();
+    final first = Completer<String>();
+    map.controller.cameraRead = first.future;
+    mode.value = MapMode.journeys;
+    await tester.pumpAndSettle();
+    mode.value = MapMode.normal;
+    await tester.pumpAndSettle();
+    expect(map.controller.refreshes, everyElement(isNull));
+
+    map.controller.cameraRead = Future.value(homeJson);
+    mode.value = MapMode.journeys;
+    await tester.pumpAndSettle();
+    first.complete('{"lng":10,"lat":20,"zoom":4}');
+    await tester.pumpAndSettle();
+    mode.value = MapMode.normal;
+    await tester.pumpAndSettle();
+    final current = tester.widget<BaseMapWebview>(find.byType(BaseMapWebview));
+    expect(current.flyToView, homeView);
+  });
+
+  testWidgets('a stalled camera read falls back to the last idle view', (
+    tester,
+  ) async {
+    final (_, mode, _) = await showMap(tester, MapMode.normal);
+    final map = _Fixture(tester);
+    await map.connect();
+    map.controller.push('onMapViewChanged', homeJson);
+    map.controller.cameraRead = Completer<String>().future;
+    mode.value = MapMode.journeys;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    BaseMapWebview current() => tester.widget(find.byType(BaseMapWebview));
+    expect(current().flyToBounds, regionBounds);
+    mode.value = MapMode.normal;
+    await tester.pumpAndSettle();
     expect(current().flyToView, homeView);
   });
 

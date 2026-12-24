@@ -528,6 +528,8 @@ class AppLayout {
     );
   }
 
+  static const _minCardHeight = 104.0;
+
   Rect _splitDetailBounds(Rect panel) {
     final action = mapActionBoundsFor(
       const Size.square(StyleConstants.mapControlSize),
@@ -536,10 +538,12 @@ class AppLayout {
     final actionInset = action.overlaps(panel)
         ? action.bottom - panel.top
         : StyleConstants.mapControlSize;
-    return geometry.insetRect(
-      panel,
-      EdgeInsets.only(top: actionInset + StyleConstants.mapControlSpacing),
-    );
+    final top = actionInset + StyleConstants.mapControlSpacing;
+    // Editing hides the actions, so their space can keep the form accessible.
+    final inset = _keyboardInset > 0
+        ? math.min(top, math.max(0.0, panel.height - _minCardHeight))
+        : top;
+    return geometry.insetRect(panel, EdgeInsets.only(top: inset));
   }
 
   /// Browsing cards share the page width while leaving map space vertically.
@@ -567,9 +571,8 @@ class AppLayout {
   /// or the window is very short, keep the header and a row accessible.
   double get bottomMapCardMaxHeight {
     if (size.width <= size.height || _keyboardInset > 0) return double.infinity;
-    const minCardHeight = 104.0;
     return math.max(
-      minCardHeight,
+      _minCardHeight,
       _panelRegion.height - 16 - StyleConstants.minimumMapExtent,
     );
   }
