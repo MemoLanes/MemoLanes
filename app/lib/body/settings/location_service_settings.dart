@@ -12,11 +12,13 @@ import 'package:memolanes/common/utils.dart';
 
 Widget locationBackendSettingsTile(
   BuildContext context,
-  GpsManager gpsManager,
-) {
+  GpsManager gpsManager, {
+  required bool isLast,
+}) {
   return SettingsTile(
     label: context.tr('location_service.location_backend.title'),
-    position: LabelTilePosition.middle,
+    position: isLast ? LabelTilePosition.bottom : LabelTilePosition.middle,
+    bottom: false,
     trailing: LabelTileContent(
       content: gpsManager.locationBackend.displayName(context),
       showArrow: true,

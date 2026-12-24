@@ -24,6 +24,7 @@ class MMKVKey {
   static const String mapFogMode = "mapFogMode";
   static const String localePreference = "Settings.locale";
   static const String appearanceMode = "Settings.appearanceMode";
+  static const String debugMenuVisible = 'Settings.debugMenuVisible';
   static const String requestedBatteryOptimization =
       'Permission.requestedBatteryOptimization';
   static const String requestedLocation = 'Permission.requestedLocation';

@@ -19,12 +19,18 @@ import 'package:memolanes/utils/nav_helper.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
-class AdvancedSettingsPage extends StatelessWidget {
+class AdvancedSettingsPage extends StatefulWidget {
   const AdvancedSettingsPage({super.key});
 
   @override
+  State<AdvancedSettingsPage> createState() => _AdvancedSettingsPageState();
+}
+
+class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
+  @override
   Widget build(BuildContext context) {
     final gpsManager = context.watch<GpsManager>();
+    final showDebug = debugMenuVisible;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.advanced.title'),
@@ -49,15 +55,25 @@ class AdvancedSettingsPage extends StatelessWidget {
                   }
                 },
               ),
-              locationBackendSettingsTile(context, gpsManager),
-              SettingsTile(
-                label: context.tr('general.advanced_settings.debug.title'),
-                position: LabelTilePosition.bottom,
-                bottom: false,
-                trailing: const LabelTileContent(showArrow: true),
-                onTap: () =>
-                    navigatorPush(context, page: const DebugSettingsPage()),
+              locationBackendSettingsTile(
+                context,
+                gpsManager,
+                isLast: !showDebug,
               ),
+              if (showDebug)
+                SettingsTile(
+                  label: context.tr('general.advanced_settings.debug.title'),
+                  position: LabelTilePosition.bottom,
+                  bottom: false,
+                  trailing: const LabelTileContent(showArrow: true),
+                  onTap: () async {
+                    await navigatorPush(
+                      context,
+                      page: const DebugSettingsPage(),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
             ],
           ),
           SettingsSection(
