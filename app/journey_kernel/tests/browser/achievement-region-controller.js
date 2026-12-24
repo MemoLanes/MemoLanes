@@ -177,7 +177,10 @@ export function checkAchievementRegionCommands(check) {
       "a previously cleared revision can fit after a pending resize",
     );
     request(9, null, null);
-    window.flyToView({ lng: 55, lat: 4, zoom: 7 });
+    window.refreshMapData({
+      type: "view",
+      view: { lng: 55, lat: 4, zoom: 7 },
+    });
     request(10, null, null);
     await waitForIdle(map);
     check(

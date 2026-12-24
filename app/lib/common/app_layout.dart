@@ -11,6 +11,8 @@ import 'package:memolanes/common/layout_geometry.dart' as geometry;
 import 'package:memolanes/common/map_viewport.dart' as map_viewport;
 import 'package:memolanes/constants/style_constants.dart';
 
+typedef MapPanelSplit = ({EdgeInsets mapPadding, Rect panel, Rect detail});
+
 /// Local placement geometry; the map and the existing cards stay mounted.
 /// Sizes below describe our components, never a particular device or pose.
 @immutable
@@ -337,18 +339,17 @@ class AppLayout {
       _keyboardInset +
       StyleConstants.mapPrimaryControlNavBarSpacing;
 
-  Offset get trailingOverlayInsets => _usesRegions
-      ? Offset(
-          size.width - controlRegion.right + 8,
-          size.height - controlRegion.bottom + 4,
-        )
-      : Offset(
-          _media.viewPadding.right + 8,
-          _navigationBottomInset +
-              StyleConstants.navBarHeight +
-              6 +
-              _keyboardInset,
-        );
+  double get _mapViewportBottom =>
+      navigationAxis == Axis.horizontal && !navigationBounds.isEmpty
+      ? navigationBounds.top
+      : size.height - _keyboardInset;
+
+  /// The hit target sits flush with the clear region. Its icon is inset
+  /// within that target, so the panel needs no extra gutter.
+  Rect get mapAttributionBounds => Alignment.bottomRight.inscribe(
+    const Size.square(StyleConstants.mapAttributionTapSize),
+    controlRegion.intersect(Offset.zero & Size(size.width, _mapViewportBottom)),
+  );
 
   /// Side clearance belongs outside the viewport; vertical clearance scrolls
   /// with the content so system areas never create a clipped bottom strip.
@@ -471,6 +472,80 @@ class AppLayout {
     return Alignment.bottomCenter.inscribe(budget.biggest, available);
   }
 
+  /// Use the two clear panes when separated, otherwise share the viewport.
+  MapPanelSplit? get mapPanelSplit {
+    if (size.width <= size.height) return null;
+    const margin = 16.0;
+    const minMapWidth = 240.0;
+    const minPanelWidth = 300.0;
+    const maxPanelWidth = 440.0;
+    const minPanelHeight = 200.0;
+    final left = regionFor(safeBounds.centerLeft);
+    final right = regionFor(safeBounds.centerRight);
+    final bottom = _mapViewportBottom;
+    final padding = _media.viewPadding;
+    final gap = math.max(margin, math.max(padding.top, padding.bottom));
+    final column = right.intersect(
+      Rect.fromLTRB(
+        right.left + margin,
+        gap,
+        right.right - margin,
+        bottom - gap,
+      ),
+    );
+    final corner = mapAttributionBounds;
+    final edge = !navigationBounds.isEmpty && column.overlaps(corner)
+        ? corner.left
+        : column.right;
+    // The divider can move on a single screen, but never across a hinge.
+    final preferredWidth = (edge - size.width / 2 - margin).clamp(
+      minPanelWidth,
+      maxPanelWidth,
+    );
+    final panelLeft = left == right
+        ? math.max(left.left + minMapWidth + margin, edge - preferredWidth)
+        : math.max(column.left, edge - maxPanelWidth);
+    final panel = Rect.fromLTRB(panelLeft, column.top, edge, column.bottom);
+    // The keyboard shortens the card, while the map keeps its window bounds.
+    final paneBottom = left.bottom == safeBounds.bottom
+        ? size.height - padding.bottom
+        : left.bottom;
+    final map = Rect.fromLTRB(
+      left.left,
+      left.top,
+      math.min(left.right, panel.left - margin),
+      math.min(paneBottom, bottom + _keyboardInset),
+    );
+    if (map.width < minMapWidth ||
+        panel.width < minPanelWidth ||
+        panel.height + _keyboardInset < minPanelHeight) {
+      return null;
+    }
+    return (
+      mapPadding: insetsFor(map.deflate(24)),
+      panel: panel,
+      detail: _splitDetailBounds(panel),
+    );
+  }
+
+  static const _minCardHeight = 104.0;
+
+  Rect _splitDetailBounds(Rect panel) {
+    final action = mapActionBoundsFor(
+      const Size.square(StyleConstants.mapControlSize),
+      back: primaryNavigationBounds,
+    );
+    final actionInset = action.overlaps(panel)
+        ? action.bottom - panel.top
+        : StyleConstants.mapControlSize;
+    final top = actionInset + StyleConstants.mapControlSpacing;
+    // Editing hides the actions, so their space can keep the form accessible.
+    final inset = _keyboardInset > 0
+        ? math.min(top, math.max(0.0, panel.height - _minCardHeight))
+        : top;
+    return geometry.insetRect(panel, EdgeInsets.only(top: inset));
+  }
+
   /// Browsing cards share the page width while leaving map space vertically.
   Rect get pickerBounds {
     final available = geometry.insetRect(
@@ -482,12 +557,32 @@ class AppLayout {
       StyleConstants.mapPickerMinHeight,
       StyleConstants.mapPickerMaxHeight,
     );
-    final height = math.min(budget.maxHeight, preferredHeight);
+    final height = math.min(
+      math.min(budget.maxHeight, preferredHeight),
+      bottomMapCardMaxHeight,
+    );
     return Alignment.bottomCenter.inscribe(
       Size(budget.maxWidth, height),
       available,
     );
   }
+
+  /// Keep the map above stacked landscape cards. When the keyboard is open
+  /// or the window is very short, keep the header and a row accessible.
+  double get bottomMapCardMaxHeight {
+    if (size.width <= size.height || _keyboardInset > 0) return double.infinity;
+    return math.max(
+      _minCardHeight,
+      _panelRegion.height - 16 - StyleConstants.minimumMapExtent,
+    );
+  }
+
+  // The bottom navigation sits outside the picker's usable map area.
+  EdgeInsets get pickerMapFitPadding => map_viewport.fitPaddingAroundOverlay(
+    viewportSize: size,
+    regions: _usesRegions ? regions : [_panelRegion],
+    occupied: pickerBounds,
+  );
 
   Rect get detailBounds {
     final panel = panelBounds;

@@ -21,6 +21,7 @@ class JourneyBody extends StatefulWidget {
   const JourneyBody({
     super.key,
     required this.onJourneySelected,
+    this.onDayMap,
     this.refreshRevision = 0,
     this.createController,
     this.selectedDayKey,
@@ -30,6 +31,8 @@ class JourneyBody extends StatefulWidget {
 
   /// Handles the selected journey; the parent owns navigation.
   final Future<void> Function(JourneyHeader journey)? onJourneySelected;
+
+  final ValueChanged<JourneyDayMap?>? onDayMap;
 
   /// Supplies the controller that this body initializes and owns.
   final JourneyListController Function()? createController;
@@ -57,6 +60,7 @@ class _JourneyBodyState extends State<JourneyBody> {
   void initState() {
     super.initState();
     _controller = (widget.createController?.call() ?? JourneyListController())
+      ..onDayMap = widget.onDayMap
       ..addListener(_onControllerChanged);
     _controller.initialize();
   }
@@ -64,6 +68,7 @@ class _JourneyBodyState extends State<JourneyBody> {
   @override
   void didUpdateWidget(covariant JourneyBody oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _controller.onDayMap = widget.onDayMap;
     if (oldWidget.refreshRevision == widget.refreshRevision) return;
     unawaited(
       GlobalLoadingManager.instance.runWithLoading(() => _controller.refresh()),

@@ -28,6 +28,10 @@ interface MapView {
   zoom: number;
 }
 
+type CameraCommand =
+  | { type: "bounds"; bounds: MapBounds; padding: MapPadding }
+  | { type: "view"; view: MapView };
+
 // Type definitions for Flutter message channels
 interface FlutterMessageChannel {
   postMessage: (message: string) => void;
@@ -56,9 +60,7 @@ declare global {
     getCurrentMapView?: () => string;
     captureMapScreenshot?: () => Promise<string>;
     getMapAttribution?: () => string | null;
-    refreshMapData?: () => Promise<boolean | null>;
-    flyToBounds?: (bounds: MapBounds, padding: MapPadding) => void;
-    flyToView?: (view: MapView) => void;
+    refreshMapData?: (camera?: CameraCommand | null) => Promise<boolean | null>;
   }
 }
 
@@ -289,21 +291,24 @@ export class FlutterBridge {
 
     window.getMapAttribution = () => this.getMapAttribution();
 
-    // Proxy changes must bypass cached versions.
-    window.refreshMapData = () => this.mapController.refreshMapData();
     window.captureMapScreenshot = () => this.mapController.captureScreenshot();
 
-    // Focus a journey within the visible area above its Flutter detail card.
-    window.flyToBounds = (bounds, padding) => this.fitBounds(bounds, padding);
-
-    // Return from journey details to the camera saved before opening them.
-    window.flyToView = (view) => {
-      this.mapController.flyTo({
-        center: [view.lng, view.lat],
-        zoom: view.zoom,
-        duration: 900,
-        essential: true,
-      });
+    window.refreshMapData = (camera) => {
+      const refresh = this.mapController.refreshMapData();
+      switch (camera?.type) {
+        case "bounds":
+          this.fitBounds(camera.bounds, camera.padding);
+          break;
+        case "view":
+          this.mapController.flyTo({
+            center: [camera.view.lng, camera.view.lat],
+            zoom: camera.view.zoom,
+            duration: 900,
+            essential: true,
+          });
+          break;
+      }
+      return refresh;
     };
   }
 

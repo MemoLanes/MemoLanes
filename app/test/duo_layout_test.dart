@@ -45,6 +45,95 @@ void contained(Rect child, Rect bounds) {
 }
 
 void main() {
+  test('map panels split only when both landscape columns fit', () {
+    AppLayout screen(Size size) => layout(
+      size: size,
+      fold: DuoHardware.none,
+      edge: DuoBarEdge.unknown,
+      padding: const EdgeInsets.only(top: 24, bottom: 20),
+    );
+    expect(screen(const Size(669, 951)).mapPanelSplit, isNull);
+    expect(screen(const Size(560, 360)).mapPanelSplit, isNull);
+    expect(screen(const Size(844, 320)).mapPanelSplit, isNull);
+    for (final size in [const Size(640, 360), const Size(1194, 834)]) {
+      final frame = screen(size);
+      final split = frame.mapPanelSplit!;
+      final visible = split.mapPadding.deflateRect(Offset.zero & size);
+      expect(visible.right, lessThan(split.panel.left));
+      expect(split.panel.overlaps(frame.navigationBounds), isFalse);
+      expect(split.panel.overlaps(frame.mapAttributionBounds), isFalse);
+    }
+  });
+
+  test('landscape phone detail clears the status bar and map action', () {
+    final phone = layout(
+      size: const Size(667, 375),
+      padding: const EdgeInsets.only(top: 24),
+      edge: DuoBarEdge.unknown,
+      fold: DuoHardware.none,
+      navigation: false,
+      platform: TargetPlatform.android,
+    );
+    final action = phone.mapActionBoundsFor(
+      const Size.square(StyleConstants.mapControlSize),
+      back: phone.primaryNavigationBounds,
+    );
+    expect(phone.mapPanelSplit!.detail.top, greaterThan(action.bottom));
+  });
+
+  test('the keyboard moves the journey card without refitting the map', () {
+    MapPanelSplit detail(double keyboard) => layout(
+      size: const Size(1194, 834),
+      fold: DuoHardware.none,
+      edge: DuoBarEdge.unknown,
+      padding: const EdgeInsets.only(top: 24, bottom: 20),
+      navigation: false,
+      keyboard: EdgeInsets.only(bottom: keyboard),
+    ).mapPanelSplit!;
+    final before = detail(0);
+    final editing = detail(300);
+    expect(editing.mapPadding, before.mapPadding);
+    expect(editing.detail.bottom, before.detail.bottom - 300);
+  });
+
+  test('a short landscape editor still has room above the keyboard', () {
+    final phone = layout(
+      size: const Size(640, 320),
+      fold: DuoHardware.none,
+      edge: DuoBarEdge.unknown,
+      padding: const EdgeInsets.only(top: 24),
+      navigation: false,
+      keyboard: const EdgeInsets.only(bottom: 210),
+    );
+    final detail = phone.mapPanelSplit!.detail;
+    expect(detail.height, greaterThanOrEqualTo(44));
+    contained(detail, phone.safeBounds);
+  });
+
+  test('map columns respect the hinge and side navigation', () {
+    const hinge = Rect.fromLTRB(455.5, 0, 495.5, 669);
+    final frame = layout(
+      padding: const EdgeInsets.only(right: 84, bottom: 34),
+      fold: _duo.copyWith(
+        status: DuoHingeStatus.partiallyOpen,
+        folds: [const DuoRegion(hinge, isActive: true)],
+        cameras: [
+          const DuoRegion(Rect.fromLTWH(867, 0, 84, 120), isActive: true),
+        ],
+      ),
+    );
+    final split = frame.mapPanelSplit!;
+    final visible = split.mapPadding.deflateRect(Offset.zero & frame.size);
+    expect(visible.right, lessThanOrEqualTo(hinge.left));
+    expect(split.panel.left, greaterThan(hinge.right));
+    expect(split.panel.top, frame.size.height - split.panel.bottom);
+    expect(split.panel.overlaps(frame.navigationBounds), isFalse);
+    expect(
+      frame.mapAttributionBounds.bottomRight,
+      frame.controlRegion.bottomRight,
+    );
+  });
+
   test('Duo screenshot clears the fold and the visible navigation', () {
     const fold = DuoRegion(Rect.fromLTWH(413, 0, 40, 669), isActive: true);
     const footprint = Size.square(StyleConstants.mapControlSize);
@@ -125,6 +214,12 @@ void main() {
       padding: phoneInsets,
       fold: DuoHardware.none,
       edge: DuoBarEdge.unknown,
+    );
+    final split = phone.mapPanelSplit!;
+    contained(split.panel, phone.safeBounds);
+    contained(
+      split.mapPadding.deflateRect(Offset.zero & phoneSize),
+      phone.safeBounds,
     );
     expect(phone.navigationBounds.width, StyleConstants.pageContentMaxWidth);
     expect(phone.pickerBounds.center.dx, phone.navigationBounds.center.dx);
