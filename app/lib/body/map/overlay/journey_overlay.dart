@@ -6,13 +6,13 @@ import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/body/journey/journey_body.dart';
+import 'package:memolanes/body/journey/list/journey_list_controller.dart'
+    show JourneyDayMap;
 import 'package:memolanes/body/journey/compact_journey_info_card.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
-/// Journeys keeps the current map visible without Record mode's three map
-/// controls. Its picker is an in-page floating card, so the app navigation bar
-/// remains visible and unobstructed below it.
+/// Keep the picker mounted while a journey is open.
 class JourneyOverlay extends StatelessWidget {
   const JourneyOverlay({
     super.key,

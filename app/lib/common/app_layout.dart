@@ -521,7 +521,14 @@ class AppLayout {
         panel.height + _keyboardInset < minPanelHeight) {
       return null;
     }
-    // The screenshot button is inset from the safe area, not the window.
+    return (
+      mapPadding: insetsFor(map.deflate(24)),
+      panel: panel,
+      detail: _splitDetailBounds(panel),
+    );
+  }
+
+  Rect _splitDetailBounds(Rect panel) {
     final action = mapActionBoundsFor(
       const Size.square(StyleConstants.mapControlSize),
       back: primaryNavigationBounds,
@@ -529,14 +536,9 @@ class AppLayout {
     final actionInset = action.overlaps(panel)
         ? action.bottom - panel.top
         : StyleConstants.mapControlSize;
-    final detail = geometry.insetRect(
+    return geometry.insetRect(
       panel,
       EdgeInsets.only(top: actionInset + StyleConstants.mapControlSpacing),
-    );
-    return (
-      mapPadding: insetsFor(map.deflate(24)),
-      panel: panel,
-      detail: detail,
     );
   }
 

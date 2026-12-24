@@ -12,14 +12,9 @@ import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/journey_kind_visuals.dart';
 import 'package:memolanes/common/loading_manager.dart';
-import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/constants/index.dart';
-import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/journey_header.dart';
-import 'package:memolanes/src/rust/utils.dart' show MapBounds;
-
-typedef JourneyDayMap = (api.MapRendererProxy, MapBounds?);
 
 /// Calendar and journey list for the floating map picker.
 class JourneyBody extends StatefulWidget {
@@ -60,12 +55,12 @@ class _JourneyBodyState extends State<JourneyBody> {
   final ScrollController _scrollController = ScrollController();
   // Keep the selected calendar mode/month when its viewport changes shape.
   final _calendarKey = GlobalKey();
-  List<JourneyHeader>? _previewRows;
 
   @override
   void initState() {
     super.initState();
     _controller = (widget.createController?.call() ?? JourneyListController())
+      ..onDayMap = widget.onDayMap
       ..addListener(_onControllerChanged);
     _controller.initialize();
   }
@@ -73,6 +68,7 @@ class _JourneyBodyState extends State<JourneyBody> {
   @override
   void didUpdateWidget(covariant JourneyBody oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _controller.onDayMap = widget.onDayMap;
     if (oldWidget.refreshRevision == widget.refreshRevision) return;
     unawaited(
       GlobalLoadingManager.instance.runWithLoading(() => _controller.refresh()),
@@ -90,32 +86,6 @@ class _JourneyBodyState extends State<JourneyBody> {
 
   void _onControllerChanged() {
     if (mounted) setState(() {});
-    unawaited(_previewDay());
-  }
-
-  Future<void> _previewDay() async {
-    if (widget.onDayMap == null ||
-        _controller.isInitialLoading ||
-        _controller.isJourneyListLoading) {
-      _previewRows = null;
-      return;
-    }
-    // The list publishes a new set of rows after each date or filter change.
-    final rows = _controller.journeyHeaders;
-    if (identical(rows, _previewRows)) return;
-    _previewRows = rows;
-    final date = _controller.selectedDate.toFrbNaiveDate();
-    JourneyDayMap? map;
-    try {
-      final renderer = await api.getMapRendererProxyForJourneyDateRange(
-        range: (date, date),
-        journeyKinds: _controller.selectedJourneyKinds,
-      );
-      map = (renderer, await renderer.getMapBounds());
-    } catch (error, stack) {
-      log.error('Loading journey map for $date failed: $error', stack);
-    }
-    if (mounted && identical(rows, _previewRows)) widget.onDayMap?.call(map);
   }
 
   Widget _buildJourneySliver() {

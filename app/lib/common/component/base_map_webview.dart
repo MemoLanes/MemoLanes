@@ -196,29 +196,6 @@ class BaseMapWebviewState extends State<BaseMapWebview> {
     }
   }
 
-  /// Read the live camera before the next idle event updates the cached view.
-  Future<MapView?> getCurrentMapView() async {
-    final controller = _webViewController;
-    if (controller == null || !_readyForDisplay) return _currentRoughMapView;
-    try {
-      final result = await controller.evaluateJavascript(
-        source: 'getCurrentMapView()',
-      );
-      final view = jsonDecode(result as String);
-      return (
-        lng: (view['lng'] as num).toDouble(),
-        lat: (view['lat'] as num).toDouble(),
-        zoom: (view['zoom'] as num).toDouble(),
-      );
-    } catch (error, stackTrace) {
-      log.error(
-        '[base_map_webview] Reading map view failed: $error',
-        stackTrace,
-      );
-      return _currentRoughMapView;
-    }
-  }
-
   void _setStateIfMounted(VoidCallback fn) {
     if (!mounted) return;
     setState(fn);

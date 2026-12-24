@@ -54,6 +54,35 @@ class _MapApi extends Fake implements RustLibApi {
       DateTime(2026, 1, 1);
 
   @override
+  Future<List<DateTime>> crateApiApiJourneyDates({
+    Set<JourneyKind>? journeyKinds,
+  }) async => [DateTime.now()];
+
+  @override
+  Future<List<JourneyHeader>> crateApiApiListJourneysOnDate({
+    required int year,
+    required int month,
+    required int day,
+    Set<JourneyKind>? journeyKinds,
+  }) async => [
+    JourneyHeader(
+      id: 'day',
+      revision: '1',
+      journeyDate: DateTime.utc(year, month, day),
+      createdAt: DateTime.utc(year, month, day),
+      journeyType: JourneyType.vector,
+      journeyKind: JourneyKind.defaultKind,
+      hasRawData: false,
+    ),
+  ];
+
+  @override
+  Future<(api.MapRendererProxy, MapBounds?)> crateApiApiGetJourneyDayMap({
+    required DateTime date,
+    required Set<JourneyKind> journeyKinds,
+  }) async => (FakeGroundMap(), regionBounds);
+
+  @override
   Future<api.MapRendererProxy>
   crateApiApiGetMapRendererProxyForJourneyDateRange({
     (DateTime, DateTime)? range,
@@ -211,6 +240,66 @@ void main() {
     InAppWebViewPlatform.instance = _Platform();
   });
 
+  Future<(_MapApi, ValueNotifier<MapMode>, AchievementRegionExplorerController)>
+  showMap(WidgetTester tester, MapMode initialMode) async {
+    final maps = _MapApi();
+    RustLib.initMock(api: maps);
+    addTearDown(RustLib.dispose);
+    final journeys = JourneyFlowController();
+    addTearDown(journeys.dispose);
+    final regions = AchievementRegionExplorerController(
+      loadRoot: () async => {},
+    );
+    addTearDown(regions.dispose);
+    final mode = ValueNotifier(initialMode);
+    addTearDown(mode.dispose);
+    await pumpLocalizedApp(
+      tester,
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<GpsManager>(create: (_) => _MapGps()),
+          ChangeNotifierProvider(create: (_) => MainMapLayers()),
+          ChangeNotifierProvider(create: (_) => UpdateNotifier()),
+        ],
+        child: AppLayoutBuilder(
+          builder: (_, _) => ListenableBuilder(
+            listenable: Listenable.merge([mode, regions]),
+            builder: (_, _) => MapBody(
+              mode: mode.value,
+              journeys: journeys,
+              onMapAttributionChanged: (_) {},
+              achievement: mode.value == MapMode.achievements
+                  ? (controller: regions, overlay: const SizedBox.shrink())
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+    return (maps, mode, regions);
+  }
+
+  testWidgets('leaving a day preview restores the home camera', (tester) async {
+    final (_, mode, _) = await showMap(tester, MapMode.normal);
+    final map = _Fixture(tester);
+    await map.connect();
+    const home = (lng: 121.5, lat: 31.2, zoom: 11.0);
+    map.controller.push('onMapViewChanged', {
+      'lng': home.lng,
+      'lat': home.lat,
+      'zoom': home.zoom,
+    });
+    mode.value = MapMode.journeys;
+    await tester.pumpAndSettle();
+    BaseMapWebview current() => tester.widget(find.byType(BaseMapWebview));
+    expect(current().flyToBounds, regionBounds);
+    map.controller.push('onMapViewChanged', {'lng': 116, 'lat': 40, 'zoom': 9});
+    mode.value = MapMode.normal;
+    await tester.pumpAndSettle();
+    expect(current().flyToBounds, isNull);
+    expect(current().flyToView, home);
+  });
+
   testWidgets('an early platform error stays visible after load stop', (
     tester,
   ) async {
@@ -235,40 +324,7 @@ void main() {
   testWidgets(
     'Achievements uses only finalized ground journeys and preserves the main layers',
     (tester) async {
-      final maps = _MapApi();
-      RustLib.initMock(api: maps);
-      addTearDown(RustLib.dispose);
-      final journeys = JourneyFlowController();
-      addTearDown(journeys.dispose);
-      final regions = AchievementRegionExplorerController(
-        loadRoot: () async => {},
-      );
-      addTearDown(regions.dispose);
-      final mode = ValueNotifier(MapMode.timeMachine);
-      addTearDown(mode.dispose);
-      await pumpLocalizedApp(
-        tester,
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider<GpsManager>(create: (_) => _MapGps()),
-            ChangeNotifierProvider(create: (_) => MainMapLayers()),
-            ChangeNotifierProvider(create: (_) => UpdateNotifier()),
-          ],
-          child: AppLayoutBuilder(
-            builder: (_, _) => ListenableBuilder(
-              listenable: Listenable.merge([mode, regions]),
-              builder: (_, _) => MapBody(
-                mode: mode.value,
-                journeys: journeys,
-                onMapAttributionChanged: (_) {},
-                achievement: mode.value == MapMode.achievements
-                    ? (controller: regions, overlay: const SizedBox.shrink())
-                    : null,
-              ),
-            ),
-          ),
-        ),
-      );
+      final (maps, mode, regions) = await showMap(tester, MapMode.timeMachine);
       final map = find.byType(BaseMapWebview);
       final state = tester.state(map);
       api.MapRendererProxy currentRenderer() =>

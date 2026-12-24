@@ -16,8 +16,6 @@ extension AchievementPanelLayout on AppLayout {
 
   Rect get _bottomPanelBounds {
     final frame = pickerBounds;
-    // The journey picker can fill a short landscape window. Leave some map
-    // visible while browsing, and keep the header reachable on small screens.
     final available = frame.bottom - safeBounds.top;
     final height = math.max(160.0, available * .70);
     return Rect.fromLTRB(

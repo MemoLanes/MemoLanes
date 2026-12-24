@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/async_load_token.dart';
+import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/journey_header.dart';
+import 'package:memolanes/src/rust/utils.dart' show MapBounds;
 
+typedef JourneyDayMap = (api.MapRendererProxy, MapBounds?);
 typedef EarliestJourneyDateLoader = Future<SimpleDate?> Function();
 typedef JourneyDatesLoader = Future<List<SimpleDate>> Function(
   Set<JourneyKind> journeyKinds,
@@ -39,9 +44,10 @@ class JourneyListController extends ChangeNotifier {
   bool isInitialLoading = true;
   final _dateRefreshGuard = AsyncLoadToken();
   final _headerLoadGuard = AsyncLoadToken();
+  final _previewGuard = AsyncLoadToken();
+  ValueChanged<JourneyDayMap?>? onDayMap;
   bool _isDisposed = false;
 
-  bool get isJourneyListLoading => _headerLoadGuard.hasActiveLoad;
   bool get hasFilteredJourneys => journeyDates.isNotEmpty;
   bool get hasJourneyOnSelectedDate => _hasJourneyOn(selectedDate);
 
@@ -157,12 +163,32 @@ class JourneyListController extends ChangeNotifier {
         return;
       }
       journeyHeaders = headers.reversed.toList();
+      if (headers.isEmpty) {
+        onDayMap?.call(null);
+      } else if (onDayMap != null) {
+        unawaited(_previewDay(date, kinds));
+      }
     } finally {
       _finishJourneyListLoad(loadToken);
     }
   }
 
+  Future<void> _previewDay(SimpleDate date, Set<JourneyKind> kinds) async {
+    final token = _previewGuard.begin();
+    JourneyDayMap? map;
+    try {
+      map = await api.getJourneyDayMap(
+        date: date.toFrbNaiveDate(),
+        journeyKinds: kinds,
+      );
+    } catch (error, stack) {
+      log.error('Loading journey map for $date failed: $error', stack);
+    }
+    if (_previewGuard.finish(token)) onDayMap?.call(map);
+  }
+
   Object _beginJourneyListLoad() {
+    _previewGuard.invalidate();
     final token = _headerLoadGuard.begin();
     notifyListeners();
     return token;
@@ -175,7 +201,9 @@ class JourneyListController extends ChangeNotifier {
 
   void _showEmptyJourneyList() {
     _headerLoadGuard.invalidate();
+    _previewGuard.invalidate();
     journeyHeaders = [];
+    onDayMap?.call(null);
     notifyListeners();
   }
 
@@ -212,6 +240,7 @@ class JourneyListController extends ChangeNotifier {
     _isDisposed = true;
     _dateRefreshGuard.invalidate();
     _headerLoadGuard.invalidate();
+    _previewGuard.invalidate();
     super.dispose();
   }
 }

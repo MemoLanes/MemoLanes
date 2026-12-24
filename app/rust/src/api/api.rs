@@ -321,19 +321,6 @@ pub enum MapRendererProxy {
 }
 
 impl MapRendererProxy {
-    pub fn get_map_bounds(&mut self) -> Option<MapBounds> {
-        match self {
-            Self::StaticRenderer(mr) => mr.get_mut().unwrap().get_map_bounds(),
-            Self::DynamicRenderer(mr) => mr.lock().unwrap().get_map_bounds(),
-            Self::MainMapRenderer => get()
-                .main_map_state
-                .lock()
-                .unwrap()
-                .map_renderer
-                .get_map_bounds(),
-        }
-    }
-
     pub fn handle_request(
         &mut self,
         path: String,
@@ -376,9 +363,11 @@ pub fn get_map_renderer_proxy_for_main_map() -> MapRendererProxy {
 // TODO: is this interface necessary?
 #[frb(sync)]
 pub fn get_empty_map_renderer_proxy() -> MapRendererProxy {
-    let journey_bitmap = JourneyBitmap::new();
-    let map_renderer = MapRenderer::new(journey_bitmap);
-    MapRendererProxy::StaticRenderer(Mutex::new(map_renderer))
+    static_map(JourneyBitmap::new())
+}
+
+fn static_map(bitmap: JourneyBitmap) -> MapRendererProxy {
+    MapRendererProxy::StaticRenderer(Mutex::new(MapRenderer::new(bitmap)))
 }
 
 fn selected_layer(default_kind: bool, flight_kind: bool) -> Option<LayerKind> {
@@ -396,16 +385,29 @@ pub fn get_map_renderer_proxy_for_journey_date_range(
     range: Option<(NaiveDate, NaiveDate)>,
     journey_kinds: HashSet<JourneyKind>,
 ) -> Result<MapRendererProxy> {
+    Ok(static_map(journey_bitmap_for_range(range, journey_kinds)?))
+}
+
+pub fn get_journey_day_map(
+    date: NaiveDate,
+    journey_kinds: HashSet<JourneyKind>,
+) -> Result<(MapRendererProxy, Option<MapBounds>)> {
+    let mut bitmap = journey_bitmap_for_range(Some((date, date)), journey_kinds)?;
+    let bounds = get_bounds_from_journey_bitmap(&mut bitmap);
+    Ok((static_map(bitmap), bounds))
+}
+
+fn journey_bitmap_for_range(
+    range: Option<(NaiveDate, NaiveDate)>,
+    journey_kinds: HashSet<JourneyKind>,
+) -> Result<JourneyBitmap> {
     let Some(layer) = selected_layer(
         journey_kinds.contains(&JourneyKind::DefaultKind),
         journey_kinds.contains(&JourneyKind::Flight),
     ) else {
-        return Ok(get_empty_map_renderer_proxy());
+        return Ok(JourneyBitmap::new());
     };
-    let bitmap = get().storage.get_range_bitmap(range, layer)?;
-    Ok(MapRendererProxy::StaticRenderer(Mutex::new(
-        MapRenderer::new(bitmap),
-    )))
+    get().storage.get_range_bitmap(range, layer)
 }
 
 fn get_map_renderer_proxy_for_journey_data_internal(

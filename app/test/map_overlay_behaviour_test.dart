@@ -21,6 +21,8 @@ import 'package:memolanes/body/journey/journey_body.dart';
 import 'package:memolanes/body/journey/editor/journey_track_edit_mode_bar.dart';
 import 'package:memolanes/body/journey/editor/top_persistent_toast.dart';
 import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
+import 'package:memolanes/body/journey/list/journey_list_controller.dart'
+    show JourneyDayMap;
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
 import 'package:memolanes/body/map/overlay/journey_detail_card.dart';
 import 'package:memolanes/body/map/overlay/normal_map_overlay.dart';
@@ -455,9 +457,9 @@ void main() {
   testWidgets('changing dates discards the previous day’s pending preview', (
     tester,
   ) async {
-    final pending = Completer<MapBounds?>.sync();
-    fixtureApi.pendingBounds = pending.future;
-    addTearDown(() => fixtureApi.pendingBounds = null);
+    final pending = Completer<JourneyDayMap>.sync();
+    fixtureApi.pendingPreview = pending.future;
+    addTearDown(() => fixtureApi.pendingPreview = null);
     final previews = <JourneyDayMap?>[];
     await _pumpScene(
       tester,
@@ -475,14 +477,17 @@ void main() {
         .controller;
     final date = controller.selectedDate;
     final previous = DateTime.utc(date.year, date.month, date.day - 1);
-    fixtureApi.pendingBounds = null;
+    fixtureApi.pendingPreview = null;
     final switching = controller.selectDate(previous.toSimpleDate());
-    pending.complete(_DayRenderer.bounds);
+    pending.complete((
+      _DayRenderer(date.toFrbNaiveDate()),
+      _DayRenderer.bounds,
+    ));
     expect(previews, isEmpty);
     await switching;
     await tester.pumpAndSettle();
     final preview = previews.single!;
-    expect((preview.$1 as _DayRenderer).range, (previous, previous));
+    expect((preview.$1 as _DayRenderer).date, previous);
     expect(preview.$2, _DayRenderer.bounds);
   });
 
@@ -1273,24 +1278,20 @@ class _NoLocation extends NoLocationGps {
 }
 
 class _DayRenderer extends Fake implements api.MapRendererProxy {
-  _DayRenderer(this.range, this.pendingBounds);
-  final Future<MapBounds?>? pendingBounds;
-  final (DateTime, DateTime) range;
+  _DayRenderer(this.date);
+  final DateTime date;
   static const bounds = MapBounds(west: 110, south: 30, east: 120, north: 31);
-
-  @override
-  Future<MapBounds?> getMapBounds() => pendingBounds ?? Future.value(bounds);
 }
 
 class _FixtureApi extends Fake implements RustLibApi {
-  Future<MapBounds?>? pendingBounds;
+  Future<JourneyDayMap>? pendingPreview;
 
   @override
-  Future<api.MapRendererProxy>
-  crateApiApiGetMapRendererProxyForJourneyDateRange({
-    (DateTime, DateTime)? range,
+  Future<JourneyDayMap> crateApiApiGetJourneyDayMap({
+    required DateTime date,
     required Set<JourneyKind> journeyKinds,
-  }) async => _DayRenderer(range!, pendingBounds);
+  }) =>
+      pendingPreview ?? Future.value((_DayRenderer(date), _DayRenderer.bounds));
 
   final fixtureDate = DateTime.now();
   int journeyCount = 1;

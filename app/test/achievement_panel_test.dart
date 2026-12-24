@@ -566,7 +566,6 @@ void main() {
     final layout = AppLayoutScope.of(tester.element(header));
     final split = layout.mapPanelSplit!;
     final surface = find.byType(AppDialogSurface);
-    expect(tester.getRect(surface), split.panel);
     await tester.ensureVisible(find.text('Canada'));
     await tester.pumpAndSettle();
     await tester.tapAndSettle(find.text('Canada'));

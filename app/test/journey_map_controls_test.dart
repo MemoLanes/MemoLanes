@@ -98,10 +98,7 @@ void main() {
   }) async {
     final flow = JourneyFlowController();
     addTearDown(flow.dispose);
-    await flow.open(
-      journey,
-      readMapView: () async => (lng: 1.0, lat: 2.0, zoom: 3.0),
-    );
+    await flow.open(journey);
     await pumpApp(
       tester,
       PopScope(
@@ -341,7 +338,6 @@ void main() {
     expect(find.text('Picker'), findsOneWidget);
     expect(flow.appChromeVisible, isTrue);
     expect(flow.requestBack(), JourneyBackResult.unhandled);
-    expect(flow.returnToView, (lng: 1.0, lat: 2.0, zoom: 3.0));
     expect(tester.takeException(), isNull);
   });
 
@@ -367,7 +363,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Picker'), findsOneWidget);
       expect(flow.appChromeVisible, isTrue);
-      expect(flow.returnToView, (lng: 1.0, lat: 2.0, zoom: 3.0));
       expect(tester.takeException(), isNull);
     },
   );

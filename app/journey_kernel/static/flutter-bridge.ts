@@ -293,10 +293,8 @@ export class FlutterBridge {
     window.refreshMapData = () => this.mapController.refreshMapData();
     window.captureMapScreenshot = () => this.mapController.captureScreenshot();
 
-    // Focus a journey within the visible area above its Flutter detail card.
     window.flyToBounds = (bounds, padding) => this.fitBounds(bounds, padding);
 
-    // Return from journey details to the camera saved before opening them.
     window.flyToView = (view) => {
       this.mapController.flyTo({
         center: [view.lng, view.lat],

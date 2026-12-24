@@ -25,10 +25,10 @@ fn day_map_fits_all_matching_journeys_and_excludes_other_days() -> anyhow::Resul
     }
     drop(db);
     api::init(folder.into(), folder.into(), folder.into(), folder.into()).unwrap();
-    let day = |kinds| api::get_map_renderer_proxy_for_journey_date_range(Some((date, date)), kinds);
-    let all = day([DefaultKind, Flight].into())?.get_map_bounds().unwrap();
+    let day = |kinds| api::get_journey_day_map(date, kinds);
+    let all = day([DefaultKind, Flight].into())?.1.unwrap();
     assert!(all.west <= 110.0 && all.east >= 120.0 && all.east < 121.0);
-    let filtered = day([DefaultKind].into())?.get_map_bounds().unwrap();
+    let filtered = day([DefaultKind].into())?.1.unwrap();
     assert!(filtered.east < 111.0);
     Ok(())
 }

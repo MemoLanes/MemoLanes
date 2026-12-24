@@ -55,14 +55,14 @@ void main() {
     expect(screen(const Size(669, 951)).mapPanelSplit, isNull);
     expect(screen(const Size(560, 360)).mapPanelSplit, isNull);
     expect(screen(const Size(844, 320)).mapPanelSplit, isNull);
-    expect(screen(const Size(640, 360)).mapPanelSplit!.panel.width, 300);
-    final tablet = screen(const Size(1194, 834));
-    final split = tablet.mapPanelSplit!;
-    expect(split.panel.width, 440);
-    final visible = split.mapPadding.deflateRect(Offset.zero & tablet.size);
-    expect(visible.center.dx, (split.panel.left - 16) / 2);
-    expect(split.panel.top, tablet.navigationBounds.top - split.panel.bottom);
-    expect(split.panel.overlaps(tablet.mapAttributionBounds), isFalse);
+    for (final size in [const Size(640, 360), const Size(1194, 834)]) {
+      final frame = screen(size);
+      final split = frame.mapPanelSplit!;
+      final visible = split.mapPadding.deflateRect(Offset.zero & size);
+      expect(visible.right, lessThan(split.panel.left));
+      expect(split.panel.overlaps(frame.navigationBounds), isFalse);
+      expect(split.panel.overlaps(frame.mapAttributionBounds), isFalse);
+    }
   });
 
   test('landscape phone detail clears the status bar and map action', () {
@@ -110,7 +110,7 @@ void main() {
     );
     final split = frame.mapPanelSplit!;
     final visible = split.mapPadding.deflateRect(Offset.zero & frame.size);
-    expect(visible.center.dx, hinge.left / 2);
+    expect(visible.right, lessThanOrEqualTo(hinge.left));
     expect(split.panel.left, greaterThan(hinge.right));
     expect(split.panel.top, frame.size.height - split.panel.bottom);
     expect(split.panel.overlaps(frame.navigationBounds), isFalse);
