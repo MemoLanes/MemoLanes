@@ -440,6 +440,8 @@
       "render_diagnostics": "Render Diagnostics",
       "debug": {
         "title": "Debug",
+        "menu_enabled": "Debug menu enabled",
+        "show_menu": "Show Debug menu",
         "motion": {
           "title": "Motion Detection Debugging",
           "motion_state": "Tracelet Motion State",

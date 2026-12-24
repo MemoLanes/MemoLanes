@@ -1,6 +1,8 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/settings/advanced_settings_page.dart';
+import 'package:memolanes/body/settings/debug/debug_menu.dart';
 import 'package:memolanes/body/settings/map_settings_page.dart';
 import 'package:memolanes/body/settings/settings_category_pages.dart';
 import 'package:memolanes/body/settings/settings_section.dart';
@@ -174,6 +176,22 @@ class _SettingsVersionFooter extends StatefulWidget {
 
 class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
   String _version = '';
+  final _tapInterval = Stopwatch()..start();
+  int _tapCount = 0;
+
+  void _onTap() {
+    if (debugMenuVisible) return;
+
+    if (_tapInterval.elapsed > const Duration(seconds: 1)) _tapCount = 0;
+    _tapInterval.reset();
+    if (++_tapCount < 7) return;
+
+    _tapCount = 0;
+    if (!setDebugMenuVisible(true)) return;
+    Fluttertoast.showToast(
+      msg: context.tr('general.advanced_settings.debug.menu_enabled'),
+    );
+  }
 
   @override
   void initState() {
@@ -189,14 +207,18 @@ class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Center(
-        child: Text(
-          _version,
-          textAlign: TextAlign.center,
-          style: AppTypography.caption.copyWith(
-            color: context.appColors.mutedInkColor,
+    return Center(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+          child: Text(
+            _version,
+            textAlign: TextAlign.center,
+            style: AppTypography.caption.copyWith(
+              color: context.appColors.mutedInkColor,
+            ),
           ),
         ),
       ),
