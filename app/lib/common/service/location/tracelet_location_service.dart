@@ -9,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:tracelet/tracelet.dart' as tl;
 
 import 'location_service.dart';
+import 'recording_live_activity.dart';
 import 'recording_notification_text.dart';
 
 class TraceletLocationService extends ILocationService {
@@ -324,6 +325,13 @@ class TraceletLocationService extends ILocationService {
       motionAuthorization.isGranted,
     );
     final state = await tl.Tracelet.ready(config);
+    if (enableBackground && defaultTargetPlatform == TargetPlatform.iOS) {
+      if (config.ios.liveActivityConfig == null) {
+        await clearRecordingLiveActivityConfiguration();
+      } else if (state.enabled) {
+        await restoreRecordingLiveActivity();
+      }
+    }
     // ready() restores the last pace, including a stationary session with GPS off.
     if (enableBackground &&
         state.enabled &&
@@ -358,6 +366,13 @@ class TraceletLocationService extends ILocationService {
     final useSmartPowerSaving =
         enableMotionActivity &&
         MMKVUtil.getBool(MMKVKey.smartPowerSavingEnabled, defaultValue: true);
+    final useLiveActivity =
+        enableBackground &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        MMKVUtil.getBool(
+          MMKVKey.recordingLiveActivityEnabled,
+          defaultValue: true,
+        );
     return base.copyWith(
       geo: base.geo.copyWith(
         // Preserve route detail at the moving pace.
@@ -381,6 +396,17 @@ class TraceletLocationService extends ILocationService {
             ? tl.LocationAuthorizationRequest.always
             : tl.LocationAuthorizationRequest.whenInUse,
         disableLocationAuthorizationAlert: true,
+        liveActivityConfig: useLiveActivity
+            ? tl.LiveActivityConfig(
+                title: 'MemoLanes',
+                body: 'recording',
+                startedAt: MMKVUtil.getInt(
+                  MMKVKey.recordingStartedAtMs,
+                  defaultValue: DateTime.now().millisecondsSinceEpoch,
+                ),
+                showTimer: true,
+              )
+            : null,
       ),
       android: defaultTargetPlatform == TargetPlatform.android
           ? base.android.copyWith(

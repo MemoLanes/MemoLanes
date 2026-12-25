@@ -26,6 +26,7 @@ import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/recording_health_service.dart';
+import 'package:memolanes/common/service/location/recording_live_activity.dart';
 import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
@@ -52,6 +53,17 @@ class JourneyRecordingSettingsPage extends StatefulWidget {
 class _JourneyRecordingSettingsPageState
     extends State<JourneyRecordingSettingsPage> {
   bool _notificationEnabled = _readNotificationPreference();
+  bool _liveActivitySupported = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      isRecordingLiveActivitySupported().then((supported) {
+        if (mounted && supported) setState(() => _liveActivitySupported = true);
+      });
+    }
+  }
 
   static bool _readNotificationPreference() => MMKVUtil.getBool(
     MMKVKey.isUnexpectedExitNotificationEnabled,
@@ -61,7 +73,7 @@ class _JourneyRecordingSettingsPageState
   @override
   Widget build(BuildContext context) {
     final gpsManager = context.watch<GpsManager>();
-    final canChangeSmartPowerSaving =
+    final canChangeRecordingSettings =
         gpsManager.recordingStatus == GpsRecordingStatus.none;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
@@ -80,26 +92,33 @@ class _JourneyRecordingSettingsPageState
                 trailing: const LabelTileContent(showArrow: true),
                 onTap: _openPermissions,
               ),
-              if (gpsManager.locationBackend.supportsSmartPowerSaving)
+              for (final (label, key) in [
+                if (gpsManager.locationBackend.supportsSmartPowerSaving)
+                  ('smart_power_saving', MMKVKey.smartPowerSavingEnabled),
+                if (_liveActivitySupported &&
+                    gpsManager.locationBackend.supportsRecordingLiveActivity)
+                  (
+                    'recording_live_activity',
+                    MMKVKey.recordingLiveActivityEnabled,
+                  ),
+              ])
                 SettingsTile(
                   label: context.tr(
-                    'settings.categories.journey_recording.smart_power_saving',
+                    'settings.categories.journey_recording.$label',
                   ),
                   position: LabelTilePosition.middle,
                   bottom: false,
-                  onTap: canChangeSmartPowerSaving
+                  onTap: canChangeRecordingSettings
                       ? null
                       : () => showCommonDialog(
                           context,
                           context.tr('journey.stop_ongoing_journey'),
                         ),
                   trailing: Switch(
-                    value: MMKVUtil.getBool(
-                      MMKVKey.smartPowerSavingEnabled,
-                      defaultValue: true,
-                    ),
-                    onChanged: canChangeSmartPowerSaving
-                        ? (value) => _setSmartPowerSaving(value, gpsManager)
+                    value: MMKVUtil.getBool(key, defaultValue: true),
+                    onChanged: canChangeRecordingSettings
+                        ? (value) =>
+                              _setRecordingPreference(key, value, gpsManager)
                         : null,
                   ),
                 ),
@@ -172,9 +191,15 @@ class _JourneyRecordingSettingsPageState
     );
   }
 
-  Future<void> _setSmartPowerSaving(bool enabled, GpsManager gpsManager) async {
+  Future<void> _setRecordingPreference(
+    String key,
+    bool enabled,
+    GpsManager gpsManager,
+  ) async {
     final motionPermission = PermissionService().motionPermission;
-    if (enabled && !await motionPermission.isGranted) {
+    if (key == MMKVKey.smartPowerSavingEnabled &&
+        enabled &&
+        !await motionPermission.isGranted) {
       if (!mounted) return;
       await showPermissionRequestSheet(context);
       if (!await motionPermission.isGranted) return;
@@ -182,9 +207,9 @@ class _JourneyRecordingSettingsPageState
     if (!mounted || gpsManager.recordingStatus != GpsRecordingStatus.none) {
       return;
     }
-    if (!MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, enabled)) {
+    if (!MMKVUtil.putBool(key, enabled)) {
       log.error(
-        '[Settings] Failed to save smart power saving (enabled=$enabled)',
+        '[Settings] Failed to save $key (enabled=$enabled)',
         StackTrace.current,
       );
       return;
