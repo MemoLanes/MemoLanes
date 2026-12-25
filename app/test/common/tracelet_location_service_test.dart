@@ -106,6 +106,16 @@ void main() {
     expect(preferences.values, isEmpty);
   });
 
+  void recordLiveActivityCalls(_HeartbeatTracelet platform) {
+    const channel = MethodChannel('com.memolanes/recording_live_activity');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(defaultTargetPlatform, TargetPlatform.iOS);
+      platform.operations.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  }
+
   group('Tracelet operating modes', () {
     late _HeartbeatTracelet platform;
     late TraceletLocationService service;
@@ -116,6 +126,7 @@ void main() {
       final previousPlatform = TraceletPlatform.instance;
       platform = _HeartbeatTracelet();
       TraceletPlatform.instance = platform;
+      recordLiveActivityCalls(platform);
       addTearDown(() {
         Tracelet.removeListeners();
         TraceletPlatform.instance = previousPlatform;
@@ -123,10 +134,36 @@ void main() {
       service = TraceletLocationService(recordLocation);
     });
 
+    test('Live Activity follows the preference on each recording', () async {
+      await service.startLocationUpdates(true);
+      expect(platform.config!.ios.liveActivityConfig, isNotNull);
+      await service.stopLocationUpdates();
+
+      for (final enabled in [false, true]) {
+        preferences.values[MMKVKey.recordingLiveActivityEnabled] = enabled;
+        platform.operations.clear();
+        await service.startLocationUpdates(true);
+        expect(platform.config!.ios.liveActivityConfig != null, enabled);
+        expect(platform.operations, [
+          'ready',
+          if (!enabled) 'clearConfiguration',
+          'start',
+        ]);
+        expect(platform.enabled, isTrue);
+        await service.stopLocationUpdates();
+      }
+    });
+
     test('recording applies the chosen power saving mode', () async {
       await service.startLocationUpdates(true);
       final config = platform.config!;
       expect(config.app.stopOnTerminate, isFalse);
+      expect(config.app.heartbeatInterval, 60);
+      final liveActivity = config.ios.liveActivityConfig!;
+      expect(liveActivity.title, 'MemoLanes');
+      expect(liveActivity.body, 'recording');
+      expect(liveActivity.startedAt, isPositive);
+      expect(liveActivity.showTimer, isTrue);
       expect(
         config.ios.locationAuthorizationRequest,
         TlAuthorizationRequest.whenInUse,
@@ -159,6 +196,7 @@ void main() {
         await service.startLocationUpdates(false);
         expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
         expect(platform.watchCalls, 1);
+        expect(platform.config!.ios.liveActivityConfig, isNull);
         expect(platform.enabled, isFalse);
         expect(platform.config!.app.stopOnTerminate, isTrue);
         expect(platform.config!.app.heartbeatInterval, -1);
@@ -176,6 +214,7 @@ void main() {
 
       await service.startLocationUpdates(true);
       expect(platform.stoppedWatchIds, [1]);
+      expect(platform.config!.ios.liveActivityConfig, isNull);
       expect(platform.enabled, isTrue);
       await service.stopLocationUpdates();
       await service.flushRecording();
@@ -298,6 +337,7 @@ void main() {
         ..clear()
         ..add(_first);
       TraceletPlatform.instance = platform;
+      recordLiveActivityCalls(platform);
       addTearDown(() async {
         Tracelet.removeListeners();
         await platform.liveLocations!.close();
@@ -424,6 +464,7 @@ void main() {
       test(
         'restores native recording (without motion: $withoutMotion, retry: $failFirstReady)',
         () async {
+          preferences.values[MMKVKey.recordingStartedAtMs] = recordingStart;
           platform.failNextReady = failFirstReady;
           MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
           motionPermission = withoutMotion
@@ -436,6 +477,10 @@ void main() {
           expect(backend.recorded, hasLength(1));
           expect(platform.enabled, isTrue);
           expect(platform.isMoving, withoutMotion);
+          expect(
+            platform.config!.ios.liveActivityConfig!.startedAt,
+            recordingStart,
+          );
           expect(platform.config!.motion.disableStopDetection, withoutMotion);
           expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
           expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
@@ -455,6 +500,7 @@ void main() {
           expect(platform.operations, [
             if (failFirstReady) 'ready',
             'ready',
+            'restoreIfNeeded',
             if (withoutMotion) 'changePace(true)',
           ]);
           expect(preferences.values[MMKVKey.isRecording], isTrue);
@@ -478,7 +524,7 @@ void main() {
           });
           await manager.toggleMapTracking(false);
           expect(manager.recordingStatus, GpsRecordingStatus.recording);
-          expect(platform.operations, ['ready']);
+          expect(platform.operations, ['ready', 'restoreIfNeeded']);
           platform.rows.add(_second);
 
           failPauseWrite = failMarker;
@@ -487,7 +533,7 @@ void main() {
           expect(paused, !failMarker);
           expect(manager.recordingStatus, GpsRecordingStatus.paused);
           expect(platform.enabled, isFalse);
-          expect(platform.operations, ['ready', 'stop']);
+          expect(platform.operations, ['ready', 'restoreIfNeeded', 'stop']);
           expect(backend.recorded, hasLength(2));
           expect(platform.rows, isEmpty);
           expect(preferences.values[MMKVKey.isRecording], isFalse);

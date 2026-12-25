@@ -30,11 +30,15 @@ class LocationData {
 
 enum LocationBackend {
   native,
-  tracelet(supportsSmartPowerSaving: true);
+  tracelet(supportsSmartPowerSaving: true, supportsRecordingLiveActivity: true);
 
-  const LocationBackend({this.supportsSmartPowerSaving = false});
+  const LocationBackend({
+    this.supportsSmartPowerSaving = false,
+    this.supportsRecordingLiveActivity = false,
+  });
 
   final bool supportsSmartPowerSaving;
+  final bool supportsRecordingLiveActivity;
 
   String displayName(BuildContext context) {
     switch (this) {

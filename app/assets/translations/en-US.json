@@ -538,7 +538,8 @@
     "categories": {
       "journey_recording": {
         "title": "Journey & Recording",
-        "smart_power_saving": "Smart Power Saving"
+        "smart_power_saving": "Smart Power Saving",
+        "recording_live_activity": "Live Activity"
       },
       "map": {
         "title": "Map Settings"

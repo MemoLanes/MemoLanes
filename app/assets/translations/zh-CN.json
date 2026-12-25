@@ -539,7 +539,8 @@
     "categories": {
       "journey_recording": {
         "title": "旅途与录制",
-        "smart_power_saving": "智能省电"
+        "smart_power_saving": "智能省电",
+        "recording_live_activity": "实时活动"
       },
       "map": {
         "title": "地图设置"

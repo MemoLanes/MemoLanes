@@ -26,6 +26,9 @@ void main() {
     'flutter.baseflow.com/permissions/methods',
   );
   const geolocatorChannel = MethodChannel('flutter.baseflow.com/geolocator');
+  const liveActivityChannel = MethodChannel(
+    'com.memolanes/recording_live_activity',
+  );
   const preferencesChannel = MethodChannel(
     'plugins.flutter.io/shared_preferences',
   );
@@ -48,10 +51,15 @@ void main() {
       preferencesChannel,
       (call) async => call.method == 'getAll' ? <String, Object>{} : null,
     );
+    messenger.setMockMethodCallHandler(liveActivityChannel, (call) async {
+      expect(call.method, 'isSupported');
+      return true;
+    });
     await EasyLocalization.ensureInitialized();
   });
   tearDownAll(() {
     messenger.setMockMethodCallHandler(preferencesChannel, null);
+    messenger.setMockMethodCallHandler(liveActivityChannel, null);
   });
   setUp(() {
     preferences.values.clear();
@@ -580,6 +588,32 @@ void main() {
     await tryShowPermissionSheetIfFirstTime();
     expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isTrue);
     expect(checked, isEmpty);
+  });
+
+  testWidgets('Live Activity can be toggled without motion access', (
+    tester,
+  ) async {
+    await _pumpPermissionHost(
+      tester,
+      home: ChangeNotifierProvider<GpsManager>(
+        create: (_) => _SettingsGps(),
+        child: const JourneyRecordingSettingsPage(),
+      ),
+    );
+    final toggle = find.descendant(
+      of: find.widgetWithText(
+        SettingsTile,
+        tr('settings.categories.journey_recording.recording_live_activity'),
+      ),
+      matching: find.byType(Switch),
+    );
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    for (final value in [false, true]) {
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(preferences.values[MMKVKey.recordingLiveActivityEnabled], value);
+    }
+    expect(requested, isEmpty);
   });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
