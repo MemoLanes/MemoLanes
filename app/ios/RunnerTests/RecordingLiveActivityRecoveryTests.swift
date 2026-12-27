@@ -6,6 +6,26 @@ import XCTest
 @available(iOS 17.0, *)
 final class RecordingLiveActivityRecoveryTests: XCTestCase {
     @MainActor
+    func testAccuracyOnlyUpdatesTheMatchingRecordingWhileFresh() async throws {
+        let start = Date(timeIntervalSinceNow: -60)
+        let activity = try Activity.request(
+            attributes: TraceletActivityAttributes(title: "Test recording"),
+            content: ActivityContent(
+                state: .init(status: "recording", startedAt: start), staleDate: nil
+            )
+        )
+        let expiry = Date(timeIntervalSinceNow: 12)
+        await RecordingAccuracy(startedAt: start, expiresAt: expiry, meters: 5).apply(to: activity)
+        XCTAssertEqual(activity.content.state.status, "recording:5")
+        XCTAssertEqual(activity.content.state.startedAt, start)
+        XCTAssertEqual(activity.content.staleDate, expiry)
+        await RecordingAccuracy(startedAt: .now, expiresAt: expiry, meters: 15).apply(to: activity)
+        await RecordingAccuracy(startedAt: start, expiresAt: .distantPast, meters: 30).apply(to: activity)
+        XCTAssertEqual(activity.content.state.status, "recording:5")
+        await activity.end(nil, dismissalPolicy: .immediate)
+    }
+
+    @MainActor
     func testForegroundRemovesAnOldCardWhenRecordingWasNotRestored() async throws {
         let startedAt = Date()
         let activity = try Activity.request(

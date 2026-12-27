@@ -110,7 +110,11 @@ void main() {
     const channel = MethodChannel('com.memolanes/recording_live_activity');
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(defaultTargetPlatform, TargetPlatform.iOS);
+      if (call.method == 'isSupported') return platform.liveActivitySupported;
       platform.operations.add(call.method);
+      if (call.method == 'updateAccuracy') {
+        platform.accuracyUpdates.add(call.arguments as Map<Object?, Object?>);
+      }
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -154,6 +158,61 @@ void main() {
       }
     });
 
+    test(
+      'unsupported iOS versions record without Live Activity updates',
+      () async {
+        platform.liveActivitySupported = false;
+        final fixes = StreamController<TlLocation>.broadcast();
+        platform.liveLocations = fixes;
+        addTearDown(fixes.close);
+        await service.startLocationUpdates(true);
+        expect(platform.config!.ios.liveActivityConfig, isNull);
+        fixes.add(_traceletFix(1));
+        await Future<void>.delayed(Duration.zero);
+        expect(platform.accuracyUpdates, isEmpty);
+        await service.stopLocationUpdates();
+      },
+    );
+
+    test('Live Activity publishes only fresh, throttled accuracy for this recording', () async {
+      final fixes = StreamController<TlLocation>.broadcast();
+      platform.liveLocations = fixes;
+      addTearDown(fixes.close);
+      final now = DateTime.now().toUtc();
+      final start = now.subtract(const Duration(seconds: 5));
+      preferences.values[MMKVKey.recordingStartedAtMs] =
+          start.millisecondsSinceEpoch;
+      await service.startLocationUpdates(true);
+      fixes.add(
+        _traceletFix(1)
+          ..timestamp = now
+              .subtract(const Duration(seconds: 6))
+              .toIso8601String(),
+      );
+      fixes.add(
+        _traceletFix(2)
+          ..timestamp = now.toIso8601String()
+          ..coords.accuracy = 4.8,
+      );
+      fixes.add(_traceletFix(3)..coords.accuracy = 35);
+      await Future<void>.delayed(Duration.zero);
+      expect(platform.accuracyUpdates, [
+        {
+          'meters': 5,
+          'startedAtMs': start.millisecondsSinceEpoch,
+          'expiresAtMs': now.millisecondsSinceEpoch + 12000,
+        },
+      ]);
+      await service.stopLocationUpdates();
+
+      preferences.values[MMKVKey.recordingLiveActivityEnabled] = false;
+      await service.startLocationUpdates(true);
+      fixes.add(_traceletFix(4));
+      await Future<void>.delayed(Duration.zero);
+      expect(platform.operations.last, 'start');
+      await service.stopLocationUpdates();
+    });
+
     test('recording applies the chosen power saving mode', () async {
       await service.startLocationUpdates(true);
       final config = platform.config!;
@@ -163,7 +222,7 @@ void main() {
       expect(liveActivity.title, 'MemoLanes');
       expect(liveActivity.body, 'recording');
       expect(liveActivity.startedAt, isPositive);
-      expect(liveActivity.showTimer, isTrue);
+      expect(liveActivity.showTimer, isFalse);
       expect(
         config.ios.locationAuthorizationRequest,
         TlAuthorizationRequest.whenInUse,
@@ -502,6 +561,7 @@ void main() {
             'ready',
             'restoreIfNeeded',
             if (withoutMotion) 'changePace(true)',
+            'updateAccuracy',
           ]);
           expect(preferences.values[MMKVKey.isRecording], isTrue);
 
@@ -680,6 +740,7 @@ void main() {
       app_rust.RustLib.initMock(api: backend);
       addTearDown(app_rust.RustLib.dispose);
       final platform = _TraceletQueue()..failStart = true;
+      recordLiveActivityCalls(platform);
       final previousPlatform = TraceletPlatform.instance;
       TraceletPlatform.instance = platform;
       addTearDown(() {
@@ -723,6 +784,7 @@ void main() {
       backend = _AppRecordingApi();
       app_rust.RustLib.initMock(api: backend);
       platform = _TraceletQueue()..rows.clear();
+      recordLiveActivityCalls(platform);
       previousPlatform = TraceletPlatform.instance;
       TraceletPlatform.instance = platform;
       preferences.values[MMKVKey.isRecording] = true;
@@ -1262,6 +1324,8 @@ class _HeartbeatTracelet extends TraceletPlatform {
   bool throwOnStopWatch = false;
   final stoppedWatchIds = <int>[];
   final operations = <String>[];
+  bool liveActivitySupported = true;
+  final accuracyUpdates = <Map<Object?, Object?>>[];
   StreamController<TlLocation>? liveLocations;
   StreamController<TlLocation>? watchedLocations;
 

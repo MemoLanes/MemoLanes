@@ -1,3 +1,5 @@
+"app_name" = "迹忆";
+"location_accuracy" = "定位精度";
 "status_recording" = "记录中";
 "status_unknown" = "待确认";
 "accessibility_unknown" = "状态待确认";

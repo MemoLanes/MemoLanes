@@ -1,3 +1,5 @@
+"app_name" = "MemoLanes";
+"location_accuracy" = "Accuracy";
 "status_recording" = "Recording";
 "status_unknown" = "Check status";
 "accessibility_unknown" = "Recording status needs confirmation";

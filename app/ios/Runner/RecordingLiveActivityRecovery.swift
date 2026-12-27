@@ -9,6 +9,9 @@ final class RecordingLiveActivityRecovery: NSObject {
     static let shared = RecordingLiveActivityRecovery()
     private var lastActivity: Activity<TraceletActivityAttributes>?
 
+    // A fix can arrive while Tracelet is still requesting the card.
+    private var latestAccuracy: RecordingAccuracy?
+
     func observeForeground() {
         NotificationCenter.default.addObserver(
             self,
@@ -21,7 +24,15 @@ final class RecordingLiveActivityRecovery: NSObject {
                 guard let startedAt = TraceletSdk.shared.configManager?.getLiveActivityConfig()?.startedAt,
                       activity.content.state.startedAt == startedAt else { continue }
                 lastActivity = activity
+                await latestAccuracy?.apply(to: activity)
             }
+        }
+    }
+
+    fileprivate func updateAccuracy(_ accuracy: RecordingAccuracy) async {
+        latestAccuracy = accuracy
+        for activity in Activity<TraceletActivityAttributes>.activities {
+            await accuracy.apply(to: activity)
         }
     }
 
@@ -103,6 +114,22 @@ final class RecordingLiveActivityRecovery: NSObject {
     }
 }
 
+@available(iOS 17.0, *)
+struct RecordingAccuracy {
+    let startedAt: Date
+    let expiresAt: Date
+    let meters: Int
+
+    func apply(to activity: Activity<TraceletActivityAttributes>) async {
+        var state = activity.content.state
+        guard state.startedAt == startedAt, expiresAt > Date(),
+              activity.activityState == .active || activity.activityState == .stale else { return }
+        // Tracelet owns the payload type. Its dynamic status carries the accuracy.
+        state.status = "recording:\(meters)"
+        await activity.update(ActivityContent(state: state, staleDate: expiresAt))
+    }
+}
+
 @MainActor
 func registerRecordingLiveActivityChannel(with registry: FlutterPluginRegistry) {
     let pluginKey = "MemoLanesRecordingLiveActivity"
@@ -124,6 +151,23 @@ func registerRecordingLiveActivityChannel(with registry: FlutterPluginRegistry) 
                 RecordingLiveActivityRecovery.shared.restoreIfNeeded()
             }
             result(nil)
+        case "updateAccuracy":
+            guard #available(iOS 17.0, *) else { result(nil); return }
+            guard let args = call.arguments as? [String: NSNumber],
+                  let start = args["startedAtMs"], let expiry = args["expiresAtMs"],
+                  let meters = args["meters"] else {
+                result(FlutterError(code: "INVALID_ACCURACY", message: "Invalid recording accuracy", details: nil))
+                return
+            }
+            let accuracy = RecordingAccuracy(
+                startedAt: Date(timeIntervalSince1970: start.doubleValue / 1000),
+                expiresAt: Date(timeIntervalSince1970: expiry.doubleValue / 1000),
+                meters: meters.intValue
+            )
+            Task {
+                await RecordingLiveActivityRecovery.shared.updateAccuracy(accuracy)
+                result(nil)
+            }
         case "clearConfiguration":
             guard let config = TraceletSdk.shared.configManager else {
                 result(FlutterError(code: "NOT_READY", message: "Tracelet has no configuration", details: nil))

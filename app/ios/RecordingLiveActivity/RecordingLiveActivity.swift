@@ -16,7 +16,8 @@ struct TraceletActivityAttributes: ActivityAttributes {
 private let lockScreenBackground = Color(red: 36 / 255, green: 40 / 255, blue: 41 / 255)
 
 private extension TraceletActivityAttributes.ContentState {
-    var isRecording: Bool { status == "recording" }
+    // Tracelet starts with "recording". The app appends rounded meters on fresh fixes.
+    var isRecording: Bool { status == "recording" || status.hasPrefix("recording:") }
     var statusTitle: LocalizedStringKey { isRecording ? "status_recording" : "status_unknown" }
     var accessibilityTitle: LocalizedStringKey { isRecording ? statusTitle : "accessibility_unknown" }
     var symbol: String { isRecording ? "record.circle" : "questionmark.circle" }
@@ -56,25 +57,32 @@ private extension TraceletActivityAttributes.ContentState {
     }
 
     @ViewBuilder
-    var detail: some View {
-        if isRecording, showTimer, let startedAt {
-            Text(timerInterval: min(startedAt, Date())...Date.distantFuture, countsDown: false)
-                .font(.system(.title, design: .rounded, weight: .medium).monospacedDigit())
-                .multilineTextAlignment(.trailing)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-        } else if !isRecording {
+    func detail(isStale: Bool) -> some View {
+        if isRecording {
+            Group {
+                if !isStale, let meters = Int(status.dropFirst("recording:".count)) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(verbatim: String(meters))
+                        Text(verbatim: "m").font(.subheadline)
+                    }
+                } else {
+                    Text(verbatim: "—")
+                }
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+        } else {
             Text("open_app")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.67))
-                .multilineTextAlignment(.trailing)
         }
     }
 }
 
 private struct RecordingActivityPanel: View {
-    let title: String
     let state: TraceletActivityAttributes.ContentState
+    let isStale: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -85,7 +93,7 @@ private struct RecordingActivityPanel: View {
                 .background(state.color.opacity(0.1), in: RoundedRectangle(cornerRadius: 15))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
+                Text("app_name")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
@@ -93,8 +101,17 @@ private struct RecordingActivityPanel: View {
                     .font(.headline)
             }
             .layoutPriority(1)
-            state.detail
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 3) {
+                if state.isRecording {
+                    Text("location_accuracy")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.72))
+                }
+                state.detail(isStale: isStale)
+                    .font(.headline)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityElement(children: .combine)
         }
         .padding(15)
         .padding(.trailing, 4)
@@ -107,7 +124,7 @@ private struct RecordingActivityPanel: View {
 struct RecordingLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TraceletActivityAttributes.self) { context in
-            RecordingActivityPanel(title: context.attributes.title, state: context.state)
+            RecordingActivityPanel(state: context.state, isStale: context.isStale)
                 .activityBackgroundTint(lockScreenBackground)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
@@ -118,7 +135,7 @@ struct RecordingLiveActivity: Widget {
                         Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                             .foregroundStyle(state.color)
                             .accessibilityHidden(true)
-                        Text(context.attributes.title)
+                        Text("app_name")
                             .foregroundStyle(.white.opacity(0.86))
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
@@ -126,21 +143,22 @@ struct RecordingLiveActivity: Widget {
                     .font(.system(size: 13, weight: .medium))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Image(systemName: state.locationSymbol)
-                        .font(.system(size: 21, weight: .medium))
-                        .foregroundStyle(state.color)
-                        .accessibilityHidden(true)
+                    if state.isRecording {
+                        Text("location_accuracy")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.86))
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack(spacing: 8) {
                         state.statusLabel
                             .font(.title3.weight(.semibold))
                             .layoutPriority(1)
-                        state.detail
+                        state.detail(isStale: context.isStale)
+                            .font(.title3.weight(.semibold))
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     .frame(minHeight: 43)
-                    .padding(.horizontal, 4)
                     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .foregroundStyle(.white)
                 }
@@ -151,6 +169,7 @@ struct RecordingLiveActivity: Widget {
             } minimal: {
                 state.statusIcon
             }
+            .contentMargins(.horizontal, 34, for: .expanded)
             .keylineTint(state.color)
         }
     }
@@ -159,13 +178,15 @@ struct RecordingLiveActivity: Widget {
 #Preview("Lock screen", as: .content, using: TraceletActivityAttributes(title: "MemoLanes")) {
     RecordingLiveActivity()
 } contentStates: {
-    TraceletActivityAttributes.ContentState(status: "recording", startedAt: .now, showTimer: true)
+    TraceletActivityAttributes.ContentState(status: "recording:5", startedAt: .now, showTimer: false)
+    TraceletActivityAttributes.ContentState(status: "recording", startedAt: .now, showTimer: false)
     TraceletActivityAttributes.ContentState(status: "Tracking stopped", startedAt: nil, showTimer: false)
 }
 
 #Preview("Expanded island", as: .dynamicIsland(.expanded), using: TraceletActivityAttributes(title: "MemoLanes")) {
     RecordingLiveActivity()
 } contentStates: {
-    TraceletActivityAttributes.ContentState(status: "recording", startedAt: .now, showTimer: true)
+    TraceletActivityAttributes.ContentState(status: "recording:5", startedAt: .now, showTimer: false)
+    TraceletActivityAttributes.ContentState(status: "recording", startedAt: .now, showTimer: false)
     TraceletActivityAttributes.ContentState(status: "Tracking stopped", startedAt: nil, showTimer: false)
 }

@@ -21,6 +21,7 @@ class TraceletLocationService extends ILocationService {
   final _recordingQueue = Mutex();
   StreamSubscription<tl.Location>? _locationSubscription;
   int? _watchId;
+  RecordingAccuracyPublisher? _accuracyPublisher;
   bool _ready = false;
   bool _recording = false;
   bool _drainScheduled = false;
@@ -117,6 +118,8 @@ class TraceletLocationService extends ILocationService {
       throw StateError('Tracelet remained enabled after stopping');
     }
     _recording = false;
+    _accuracyPublisher?.dispose();
+    _accuracyPublisher = null;
   }
 
   @override
@@ -326,10 +329,12 @@ class TraceletLocationService extends ILocationService {
     );
     final state = await tl.Tracelet.ready(config);
     if (enableBackground && defaultTargetPlatform == TargetPlatform.iOS) {
-      if (config.ios.liveActivityConfig == null) {
+      final activity = config.ios.liveActivityConfig;
+      if (activity == null) {
         await clearRecordingLiveActivityConfiguration();
-      } else if (state.enabled) {
-        await restoreRecordingLiveActivity();
+      } else {
+        _accuracyPublisher = RecordingAccuracyPublisher(activity.startedAt!);
+        if (state.enabled) await restoreRecordingLiveActivity();
       }
     }
     // ready() restores the last pace, including a stationary session with GPS off.
@@ -372,7 +377,8 @@ class TraceletLocationService extends ILocationService {
         MMKVUtil.getBool(
           MMKVKey.recordingLiveActivityEnabled,
           defaultValue: true,
-        );
+        ) &&
+        await isRecordingLiveActivitySupported();
     return base.copyWith(
       geo: base.geo.copyWith(
         // Preserve route detail at the moving pace.
@@ -404,7 +410,6 @@ class TraceletLocationService extends ILocationService {
                   MMKVKey.recordingStartedAtMs,
                   defaultValue: DateTime.now().millisecondsSinceEpoch,
                 ),
-                showTimer: true,
               )
             : null,
       ),
@@ -466,7 +471,9 @@ class TraceletLocationService extends ILocationService {
   void _onLocation(tl.Location location) {
     _scheduleRecordingDrain();
     try {
-      _locations.add(_toLocationData(location));
+      final data = _toLocationData(location);
+      _locations.add(data);
+      _accuracyPublisher?.update(data);
     } catch (error, stackTrace) {
       log.error(
         '[Tracelet] Location event could not be converted: $error',
