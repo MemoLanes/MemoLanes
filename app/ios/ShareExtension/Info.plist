@@ -22,8 +22,9 @@
                     $item.attachments.@count == 1 AND
                     SUBQUERY($item.attachments, $file,
                         ANY $file.registeredTypeIdentifiers IN {
-                            "com.memolanes.mldx", "com.memolanes.fwss",
+                            "com.memolanes.mldx", "com.ollix.fogofworld.snapshot",
                             "com.topografix.gpx", "com.google.earth.kml",
+                            "public.gpx", "public.kml",
                             "public.comma-separated-values-text",
                             "public.zip-archive", "com.pkware.zip-archive"
                         } OR (

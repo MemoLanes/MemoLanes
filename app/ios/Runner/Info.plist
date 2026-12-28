@@ -20,9 +20,12 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.memolanes.mldx</string>
-				<string>com.memolanes.fwss</string>
+				<string>com.ollix.fogofworld.snapshot</string>
 				<string>com.topografix.gpx</string>
 				<string>com.google.earth.kml</string>
+				<!-- Fog of World also exports these identifiers for GPX and KML. -->
+				<string>public.gpx</string>
+				<string>public.kml</string>
 				<string>public.comma-separated-values-text</string>
 				<string>public.zip-archive</string>
 				<string>com.pkware.zip-archive</string>
@@ -53,15 +56,18 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.memolanes.fwss</string>
+			<string>com.ollix.fogofworld.snapshot</string>
 			<key>UTTypeDescription</key>
 			<string>Fog of World Snapshot</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
+				<string>public.content</string>
 			</array>
 			<key>UTTypeTagSpecification</key>
 			<dict>
+				<key>public.mime-type</key>
+				<string>application/vnd.ollix.fogofworld.snapshot</string>
 				<key>public.filename-extension</key>
 				<array>
 					<string>fwss</string>

@@ -18,13 +18,27 @@ final class RunnerTests: XCTestCase {
     let rule = try activationRule()
     let documents = try XCTUnwrap(
       Bundle.main.infoDictionary?["CFBundleDocumentTypes"] as? [[String: Any]])
-    let types = try XCTUnwrap(documents.first?["LSItemContentTypes"] as? [String])
-    XCTAssertFalse(types.contains(UTType.data.identifier))
-    XCTAssertFalse(types.contains(UTType.fileURL.identifier))
-    for ext in ["mldx", "fwss", "gpx", "kml", "csv", "zip"] {
-      let type = try XCTUnwrap(UTType(filenameExtension: ext))
-      XCTAssertTrue(types.contains(type.identifier), ext)
-      XCTAssertTrue(rule.evaluate(with: ["extensionItems": [item([[type.identifier]])]]), ext)
+    let types = documents.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+
+    // The preferred identifier can depend on which apps are installed.
+    // Exercise Fog of World's identifiers even on a clean simulator.
+    let formats = [
+      "mldx": ["com.memolanes.mldx"],
+      "fwss": ["com.ollix.fogofworld.snapshot"],
+      "gpx": ["com.topografix.gpx", "public.gpx"],
+      "kml": ["com.google.earth.kml", "public.kml"],
+      "csv": ["public.comma-separated-values-text"],
+      "zip": ["public.zip-archive", "com.pkware.zip-archive"],
+    ]
+    XCTAssertEqual(Set(types), Set(formats.values.joined()))
+    for (ext, identifiers) in formats {
+      let preferred = try XCTUnwrap(UTType(filenameExtension: ext))
+      XCTAssertTrue(identifiers.contains(preferred.identifier), "\(ext): \(preferred.identifier)")
+      for identifier in identifiers {
+        for representations in [[identifier], [identifier, "public.file-url", "public.url"]] {
+          XCTAssertTrue(rule.evaluate(with: ["extensionItems": [item([representations])]]), identifier)
+        }
+      }
     }
   }
 
@@ -41,7 +55,9 @@ final class RunnerTests: XCTestCase {
     for type in ["public.url", "public.data", "public.plain-text"] {
       XCTAssertFalse(matches([item([[type]])]), type)
     }
-    for type in ["public.jpeg", "public.mpeg-4", "com.adobe.pdf", "public.plain-text"] {
+    for type in [
+      "public.jpeg", "public.mpeg-4", "com.adobe.pdf", "public.plain-text", "com.garmin.tcx",
+    ] {
       XCTAssertFalse(matches([item([file + [type]])]), type)
     }
   }
