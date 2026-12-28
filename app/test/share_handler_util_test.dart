@@ -38,7 +38,10 @@ class _Translations extends AssetLoader {
   Future<Map<String, dynamic>> load(String path, Locale locale) async => {
     'common': {'ok': 'OK', 'cancel': 'Cancel', 'info': 'Info'},
     'data': {
-      'import_data': {'unreadable_file': 'Cannot read the selected file.'},
+      'import_data': {
+        'unreadable_file': 'Cannot read the selected file.',
+        'unsupported_format': 'Unsupported file format.',
+      },
     },
     'import': {
       'shared_file': {
@@ -199,6 +202,29 @@ void main() {
         .onPressed();
     await tester.pumpAndSettle();
     expect(find.byType(CommonDialog), findsNothing);
+  });
+
+  testWidgets('only offers to import supported filenames', (tester) async {
+    final handler = await startSharing(tester);
+    handler.initialShare.complete(_media('report.pdf'));
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(CommonDialog);
+    expect(find.text('Unsupported file format.'), findsOneWidget);
+    expect(tester.widget<CommonDialog>(dialog).buttons, hasLength(1));
+    for (final ext in ['MLDX', 'gpx', 'kML', 'csv', 'fwss', 'ZIP']) {
+      handler.events.add(_media('route.$ext'));
+      await tester.pumpAndSettle();
+      expect(find.text('Receive route.$ext?'), findsOneWidget);
+      expect(tester.widget<CommonDialog>(dialog).buttons, hasLength(2));
+    }
+
+    handler.events.add(_media('route.gpx.txt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unsupported file format.'), findsOneWidget);
+    tester.widget<CommonDialog>(dialog).buttons.single.onPressed();
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
   });
 
   testWidgets('an unreadable share and a retry use the same dialog', (

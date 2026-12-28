@@ -203,21 +203,25 @@ class ShareHandlerUtil {
             popCurrentRoute(dialogContext, path);
           }
 
-          final singleFile = paths.length == 1;
+          final canImport =
+              paths.length == 1 &&
+              (p.extension(paths.single).toLowerCase() == _mldxExtension ||
+                  resolveImportType(paths.single) != null);
           return CommonDialog(
             title: context.tr(
-              singleFile ? 'import.shared_file.confirm_title' : 'common.info',
+              canImport ? 'import.shared_file.confirm_title' : 'common.info',
             ),
             content: switch (paths) {
               [] => context.tr('data.import_data.unreadable_file'),
-              [final path] => context.tr(
+              [final path] when canImport => context.tr(
                 'import.shared_file.confirm_message',
                 args: [p.basename(path)],
               ),
+              [_] => context.tr('data.import_data.unsupported_format'),
               _ => context.tr('import.shared_file.multi_message'),
             },
             buttons: [
-              if (singleFile)
+              if (canImport)
                 DialogButton(
                   text: context.tr('common.cancel'),
                   variant: AppButtonVariant.secondary,
@@ -225,7 +229,7 @@ class ShareHandlerUtil {
                 ),
               DialogButton(
                 text: context.tr('common.ok'),
-                onPressed: () => close(singleFile ? paths.single : null),
+                onPressed: () => close(canImport ? paths.single : null),
               ),
             ],
           );
