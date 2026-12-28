@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter_sharing_intent/flutter_sharing_intent_platform_interface.dart';
+import 'package:flutter_sharing_intent/model/sharing_file.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/settings/import_data_page.dart';
 import 'package:memolanes/common/component/app_button.dart';
@@ -14,7 +16,6 @@ import 'package:memolanes/theme/app_colors.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:path/path.dart' as p;
 import 'package:pointer_interceptor/pointer_interceptor.dart';
-import 'package:zikzak_share_handler/zikzak_share_handler.dart';
 
 enum _ShareState { idle, confirming, importing }
 
@@ -32,13 +33,13 @@ class ShareHandlerUtil {
   ShareHandlerUtil({
     required this.navigatorKey,
     required this.uiReady,
-    ShareHandlerPlatform? handler,
-  }) : _handler = handler ?? ShareHandlerPlatform.instance;
+    FlutterSharingIntentPlatform? handler,
+  }) : _handler = handler ?? FlutterSharingIntentPlatform.instance;
 
   final GlobalKey<NavigatorState> navigatorKey;
   final Future<void> uiReady;
-  final ShareHandlerPlatform _handler;
-  StreamSubscription<SharedMedia>? _subscription;
+  final FlutterSharingIntentPlatform _handler;
+  StreamSubscription<List<SharedFile>>? _subscription;
   Future<void>? _initialShareRead;
   final _pendingPaths = ValueNotifier<List<String>>([]);
   _ShareState _state = _ShareState.idle;
@@ -50,10 +51,10 @@ class ShareHandlerUtil {
     if (_disposed || _subscription != null) return;
     // Subscribe before reading the initial share, so events arriving during
     // that asynchronous read are also retained.
-    _subscription = _handler.sharedMediaStream.listen(
+    _subscription = _handler.getMediaStream().listen(
       _receive,
       onError: (err) {
-        log.error('Error in sharedMediaStream: $err');
+        log.error('Error receiving shared files: $err');
       },
     );
     _initialShareRead = _readInitialShare();
@@ -70,22 +71,26 @@ class ShareHandlerUtil {
 
   Future<void> _readInitialShare() async {
     try {
-      final media = await _handler.getInitialSharedMedia();
-      if (media != null && !_disposed) {
-        _receive(media, isInitial: true);
-        await _handler.resetInitialSharedMedia();
-      }
+      // The plugin consumes the initial share on read. A separate reset could
+      // discard a newer share waiting for the stream listener.
+      final files = await _handler.getInitialSharing();
+      _receive(files, isInitial: true);
     } catch (e, s) {
       log.error('Failed to get initial shared media: $e', s);
     }
   }
 
-  void _receive(SharedMedia media, {bool isInitial = false}) {
+  void _receive(List<SharedFile> files, {bool isInitial = false}) {
     if (_disposed || (isInitial && _receivedStreamShare)) return;
-    final paths = (media.attachments ?? const <SharedAttachment>[])
-        .map((e) => e.path)
+    final paths = files
+        .where((file) => file.isFile)
+        .map((file) => file.value)
+        .whereType<String>()
         // Check for blank input without trimming actual file names.
         .where((path) => path.trim().isNotEmpty)
+        // iOS "Open With" returns a file URL. The share extension and
+        // Android already return paths, which may contain literal % escapes.
+        .map((path) => path.startsWith('file://') ? p.fromUri(path) : path)
         .toList();
 
     if (paths.isEmpty) return;

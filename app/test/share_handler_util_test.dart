@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter_sharing_intent/flutter_sharing_intent_platform_interface.dart';
+import 'package:flutter_sharing_intent/model/sharing_file.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,40 +13,35 @@ import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/theme/app_theme.dart';
 import 'package:provider/provider.dart';
-import 'package:zikzak_share_handler/zikzak_share_handler.dart';
 
 import 'support/no_location_gps.dart';
 
 const _homeKey = ValueKey('share-test-home');
 
-SharedMedia _media(String name) => SharedMedia(
-  attachments: [
-    SharedAttachment(path: '/shared/$name', type: SharedAttachmentType.file),
-  ],
-);
+List<SharedFile> _media(String name) => [
+  SharedFile(value: '/shared/$name', type: SharedMediaType.FILE),
+];
 
-class _ShareHandler extends ShareHandlerPlatform {
-  final events = StreamController<SharedMedia>.broadcast(sync: true);
-  final initialShare = Completer<SharedMedia?>();
+class _ShareHandler extends FlutterSharingIntentPlatform {
+  final events = StreamController<List<SharedFile>>.broadcast(sync: true);
+  final initialShare = Completer<List<SharedFile>>();
 
   @override
-  Future<SharedMedia?> getInitialSharedMedia() => initialShare.future;
+  Future<List<SharedFile>> getInitialSharing() => initialShare.future;
 
   @override
-  Future<void> resetInitialSharedMedia() async {}
-
-  @override
-  Stream<SharedMedia> get sharedMediaStream => events.stream;
+  Stream<List<SharedFile>> getMediaStream() => events.stream;
 }
 
 class _Translations extends AssetLoader {
   @override
   Future<Map<String, dynamic>> load(String path, Locale locale) async => {
-    'common': {'ok': 'OK', 'cancel': 'Cancel'},
+    'common': {'ok': 'OK', 'cancel': 'Cancel', 'info': 'Info'},
     'import': {
       'shared_file': {
         'confirm_title': 'Import file',
         'confirm_message': 'Receive {}?',
+        'multi_message': 'Select only one file.',
       },
     },
   };
@@ -99,7 +96,7 @@ void main() {
       fail('The tour must yield to the incoming share');
     });
     handler.events.add(_media('early.mldx'));
-    handler.initialShare.complete(null);
+    handler.initialShare.complete([]);
     await startup;
   });
 
@@ -152,6 +149,52 @@ void main() {
     expect(find.byType(CommonDialog), findsNothing);
   });
 
+  testWidgets('keeps the latest file and rejects multiple attachments', (
+    tester,
+  ) async {
+    final handler = _ShareHandler();
+    final key = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(_app(key));
+    await tester.pumpAndSettle();
+    final service = ShareHandlerUtil(
+      navigatorKey: key,
+      uiReady: Future.value(),
+      handler: handler,
+    )..init();
+    addTearDown(() async {
+      await service.dispose();
+      await handler.events.close();
+    });
+
+    handler.events.add([
+      SharedFile(value: 'caption', type: SharedMediaType.TEXT),
+      SharedFile(
+        value: Uri.file('/shared/西湖 徒步.gpx').toString(),
+        type: SharedMediaType.FILE,
+        isViewAction: true,
+      ),
+    ]);
+    handler.initialShare.complete(_media('older.gpx'));
+    await tester.pumpAndSettle();
+    expect(find.text('Receive 西湖 徒步.gpx?'), findsOneWidget);
+    expect(find.byType(CommonDialog), findsOneWidget);
+
+    handler.events.add(_media('literal%20name.gpx'));
+    await tester.pumpAndSettle();
+    expect(find.text('Receive literal%20name.gpx?'), findsOneWidget);
+
+    handler.events.add([..._media('first.gpx'), ..._media('second.gpx')]);
+    await tester.pumpAndSettle();
+    expect(find.text('Select only one file.'), findsOneWidget);
+    tester
+        .widget<CommonDialog>(find.byType(CommonDialog))
+        .buttons
+        .single
+        .onPressed();
+    await tester.pumpAndSettle();
+    expect(find.byType(CommonDialog), findsNothing);
+  });
+
   testWidgets('a late share interrupts the automatic tour and opens import', (
     tester,
   ) async {
@@ -198,12 +241,20 @@ void main() {
         if (!uiReady.isCompleted) uiReady.complete();
       }),
     );
-    handler.initialShare.complete(null);
+    handler.initialShare.complete([]);
     await tester.pumpAndSettle();
     expect(tourPage, findsOneWidget);
     expect(find.byKey(_homeKey), findsOneWidget);
 
-    handler.events.add(SharedMedia(content: 'text without a file'));
+    handler.events.add([
+      SharedFile(value: 'text.gpx', type: SharedMediaType.TEXT),
+      SharedFile(
+        value: 'https://example.com/file.gpx',
+        type: SharedMediaType.URL,
+      ),
+      SharedFile(value: null, type: SharedMediaType.FILE),
+      SharedFile(value: '  ', type: SharedMediaType.FILE),
+    ]);
     await tester.pump();
     expect(tourPage, findsOneWidget);
 
