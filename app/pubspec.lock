@@ -575,6 +575,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.0"
+  flutter_sharing_intent:
+    dependency: "direct main"
+    description:
+      name: flutter_sharing_intent
+      sha256: fb3a2a73c917b4b6f86e1e11d1356d797d92196c43e2e76f35c876d35c9db23f
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.2.0"
   flutter_svg:
     dependency: "direct main"
     description:
@@ -1757,70 +1765,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.4"
-  zikzak_share_handler:
-    dependency: "direct main"
-    description:
-      name: zikzak_share_handler
-      sha256: "92018fdeddd78793725081d04aa03c591ec4510509b71447f09eb4a9bf0f27d0"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
-  zikzak_share_handler_android:
-    dependency: transitive
-    description:
-      name: zikzak_share_handler_android
-      sha256: "67c76dc12024d5a4ded810680055480ef266262b3338ba4db5ee4b02a9fb61e8"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
-  zikzak_share_handler_ios:
-    dependency: transitive
-    description:
-      name: zikzak_share_handler_ios
-      sha256: "049e1b7163f31112e2816fc6f4b498d142ec634a0c5f7a14802002de1c642f49"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
-  zikzak_share_handler_linux:
-    dependency: transitive
-    description:
-      name: zikzak_share_handler_linux
-      sha256: fa06cca4dd60d9ec61681f46480b63789284a744b338fbe3d745aa65995583e6
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
-  zikzak_share_handler_macos:
-    dependency: transitive
-    description:
-      name: zikzak_share_handler_macos
-      sha256: "358cd8b6010ca8d81405df38104755d3a33f461ab27a93cfcd6d291686303090"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
-  zikzak_share_handler_platform_interface:
-    dependency: transitive
-    description:
-      name: zikzak_share_handler_platform_interface
-      sha256: "761f2903129b9a2cfebf7a8366d69133bf35d04ecc9a8a4249b56934d9c6642f"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
-  zikzak_share_handler_web:
-    dependency: transitive
-    description:
-      name: zikzak_share_handler_web
-      sha256: "298da7da4d41d2d3defb3d9596a885ab587b59fcf010879a4e5db3fcc8c37f3a"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
-  zikzak_share_handler_windows:
-    dependency: transitive
-    description:
-      name: zikzak_share_handler_windows
-      sha256: "0187315bd48625898d6c53d3e63dfd545a675921e54f1c593ff955bb05442a11"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
 sdks:
   dart: ">=3.13.0 <4.0.0"
   flutter: ">=3.50.0"

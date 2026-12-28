@@ -1,3 +1,3 @@
-import zikzak_share_handler_ios_models
+import flutter_sharing_intent
 
-class ShareViewController: ShareHandlerIosViewController {}
+class ShareViewController: FSIShareViewController {}

@@ -12,32 +12,32 @@
         <dict>
             <key>NSExtensionAttributes</key>
             <dict>
-                <!-- Add supported message intent if you support sharing to a specific conversation - start -->
-                <key>IntentsSupported</key>
-                <array>
-                    <string>INSendMessageIntent</string>
-                </array>
-                <!-- Add supported message intent if you support sharing to a specific conversation (registered via the recordSentMessage api call) - end -->
+                <!-- Keep the explicit types in sync with Runner's LSItemContentTypes.
+                     Some senders supply only a file URL and generic or dynamic types.
+                     The app checks the actual filename before offering to import. -->
                 <key>NSExtensionActivationRule</key>
-                <!-- Comment or delete the TRUEPREDICATE NSExtensionActivationRule that only works in development mode -->
-                <!-- <string>TRUEPREDICATE</string> -->
-                <!-- Add a new NSExtensionActivationRule. The rule below will allow sharing one or more file of any type, url, or text content, You can modify these rules to your liking for which types of share content, as well as how many your app can handle -->
-                <string>SUBQUERY (
-                    extensionItems,
-                    $extensionItem,
-                    SUBQUERY (
-                    $extensionItem.attachments,
-                    $attachment,
-                    (
-                    ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"
-                    || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.data"
-                    || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image"
-                    || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.text"
-                    || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.movie"
-                    || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
-                    )
-                    ).@count > 0
-                    ).@count > 0
+                <string>
+                extensionItems.@count == 1 AND
+                SUBQUERY(extensionItems, $item,
+                    $item.attachments.@count == 1 AND
+                    SUBQUERY($item.attachments, $file,
+                        ANY $file.registeredTypeIdentifiers IN {
+                            "com.memolanes.mldx", "com.ollix.fogofworld.snapshot",
+                            "com.topografix.gpx", "com.google.earth.kml",
+                            "public.gpx", "public.kml",
+                            "public.comma-separated-values-text",
+                            "public.zip-archive", "com.pkware.zip-archive"
+                        } OR (
+                            ANY $file.registeredTypeIdentifiers == "public.file-url" AND
+                            SUBQUERY($file.registeredTypeIdentifiers, $type,
+                                NOT ($type IN {
+                                    "public.file-url", "public.url", "public.item",
+                                    "public.data", "public.content", "public.xml"
+                                } OR $type BEGINSWITH "dyn.")
+                            ).@count == 0
+                        )
+                    ).@count == 1
+                ).@count == 1
                 </string>
             </dict>
             <key>NSExtensionMainStoryboard</key>
