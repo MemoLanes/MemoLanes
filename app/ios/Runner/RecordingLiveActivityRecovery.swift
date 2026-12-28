@@ -8,6 +8,7 @@ import UIKit
 final class RecordingLiveActivityRecovery: NSObject {
     static let shared = RecordingLiveActivityRecovery()
     private var lastActivity: Activity<TraceletActivityAttributes>?
+    private var wasDisabled = false
 
     // A fix can arrive while Tracelet is still requesting the card.
     private var latestAccuracy: RecordingAccuracy?
@@ -19,6 +20,16 @@ final class RecordingLiveActivityRecovery: NSObject {
             name: UIScene.didActivateNotification,
             object: nil
         )
+        // Settings can turn access off and back on during a single background trip.
+        Task {
+            for await enabled in ActivityAuthorizationInfo().activityEnablementUpdates {
+                if !enabled {
+                    wasDisabled = true
+                } else if wasDisabled && UIApplication.shared.applicationState == .active {
+                    restoreIfNeeded()
+                }
+            }
+        }
         Task {
             for await activity in Activity<TraceletActivityAttributes>.activityUpdates {
                 guard let startedAt = TraceletSdk.shared.configManager?.getLiveActivityConfig()?.startedAt,
@@ -37,6 +48,9 @@ final class RecordingLiveActivityRecovery: NSObject {
     }
 
     @objc fileprivate func restoreIfNeeded() {
+        let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        let reauthorized = wasDisabled && enabled
+        wasDisabled = !enabled
         let sdk = TraceletSdk.shared
         // A background relaunch can resume native tracking before Flutter calls ready().
         let recording = sdk.stateManager?.enabled == true &&
@@ -50,7 +64,7 @@ final class RecordingLiveActivityRecovery: NSObject {
             lastActivity = nil
             return
         }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard enabled else { return }
 
         let currentActivities = activities.filter {
             $0.content.state.startedAt == startedAt
@@ -62,7 +76,7 @@ final class RecordingLiveActivityRecovery: NSObject {
         } else if lastActivity?.content.state.startedAt != startedAt {
             lastActivity = currentActivities.first
         }
-        switch Self.foregroundAction(for: lastActivity?.activityState) {
+        switch Self.foregroundAction(for: lastActivity?.activityState, reauthorized: reauthorized) {
         case .keep:
             return
         case .retry:
@@ -104,11 +118,12 @@ final class RecordingLiveActivityRecovery: NSObject {
         case keep, retry, replace
     }
 
-    static func foregroundAction(for state: ActivityState?) -> ForegroundAction {
+    static func foregroundAction(for state: ActivityState?, reauthorized: Bool = false) -> ForegroundAction {
         switch state {
         case nil: return .retry
         case .ended: return .replace
-        // ActivityKit uses dismissed for both user and system removals.
+        // Respect a swipe dismissal unless the user explicitly re-enabled access.
+        case .dismissed where reauthorized: return .replace
         default: return .keep
         }
     }
@@ -144,8 +159,12 @@ func registerRecordingLiveActivityChannel(with registry: FlutterPluginRegistry) 
     )
     channel.setMethodCallHandler { call, result in
         switch call.method {
-        case "isSupported":
-            if #available(iOS 17.0, *) { result(true) } else { result(false) }
+        case "areActivitiesEnabled":
+            if #available(iOS 17.0, *) {
+                result(ActivityAuthorizationInfo().areActivitiesEnabled)
+            } else {
+                result(nil)
+            }
         case "restoreIfNeeded":
             if #available(iOS 17.0, *), UIApplication.shared.applicationState == .active {
                 RecordingLiveActivityRecovery.shared.restoreIfNeeded()

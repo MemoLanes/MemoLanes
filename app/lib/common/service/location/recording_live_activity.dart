@@ -7,15 +7,16 @@ import 'location_service.dart';
 
 const _channel = MethodChannel('com.memolanes/recording_live_activity');
 
-Future<bool> isRecordingLiveActivitySupported() async {
+/// Null if unavailable, false if supported but disabled in iOS Settings.
+Future<bool?> recordingLiveActivityAuthorization() async {
   try {
-    return await _channel.invokeMethod<bool>('isSupported') ?? false;
+    return await _channel.invokeMethod<bool>('areActivitiesEnabled');
   } catch (error, stackTrace) {
     log.error(
-      '[Recording Live Activity] Checking support failed: $error',
+      '[Recording Live Activity] Checking authorization failed: $error',
       stackTrace,
     );
-    return false;
+    return null;
   }
 }
 

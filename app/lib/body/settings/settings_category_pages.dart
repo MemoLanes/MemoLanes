@@ -53,15 +53,60 @@ class JourneyRecordingSettingsPage extends StatefulWidget {
 class _JourneyRecordingSettingsPageState
     extends State<JourneyRecordingSettingsPage> {
   bool _notificationEnabled = _readNotificationPreference();
-  bool _liveActivitySupported = false;
+  bool? _liveActivityAllowed;
+  AppLifecycleListener? _lifecycle;
+  bool _enableOnReturn = false;
 
   @override
   void initState() {
     super.initState();
     if (defaultTargetPlatform == TargetPlatform.iOS) {
-      isRecordingLiveActivitySupported().then((supported) {
-        if (mounted && supported) setState(() => _liveActivitySupported = true);
-      });
+      _lifecycle = AppLifecycleListener(onResume: _refreshLiveActivity);
+      _refreshLiveActivity();
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshLiveActivity() async {
+    final allowed = await recordingLiveActivityAuthorization();
+    if (!mounted) return;
+    final enable = _enableOnReturn && allowed == true;
+    _enableOnReturn = false;
+    setState(() => _liveActivityAllowed = allowed);
+    if (enable && !_liveActivityPreference) {
+      _saveRecordingPreference(MMKVKey.recordingLiveActivityEnabled, true);
+    }
+  }
+
+  bool get _liveActivityPreference => MMKVUtil.getBool(
+    MMKVKey.recordingLiveActivityEnabled,
+    defaultValue: true,
+  );
+
+  Future<void> _openLiveActivitySettings() async {
+    final confirmed = await showCommonDialog(
+      context,
+      context.tr(
+        'settings.categories.journey_recording.live_activity_settings_message',
+      ),
+      title: context.tr(
+        'settings.categories.journey_recording.live_activity_settings_title',
+      ),
+      hasCancel: true,
+      confirmButtonText: context.tr('permission_sheet.open_system_settings'),
+    );
+    if (!confirmed || !mounted) return;
+    _enableOnReturn = true;
+    try {
+      if (!await openAppSettings()) _enableOnReturn = false;
+    } catch (error, stackTrace) {
+      _enableOnReturn = false;
+      log.error('[Settings] Opening iOS settings failed: $error', stackTrace);
     }
   }
 
@@ -70,11 +115,21 @@ class _JourneyRecordingSettingsPageState
     defaultValue: true,
   );
 
+  static bool _canChangePreference(GpsRecordingStatus status, String key) =>
+      switch (status) {
+        GpsRecordingStatus.none => true,
+        GpsRecordingStatus.paused =>
+          key == MMKVKey.recordingLiveActivityEnabled,
+        GpsRecordingStatus.recording => false,
+      };
+
   @override
   Widget build(BuildContext context) {
     final gpsManager = context.watch<GpsManager>();
-    final canChangeRecordingSettings =
-        gpsManager.recordingStatus == GpsRecordingStatus.none;
+    final canChangeSmartPowerSaving = _canChangePreference(
+      gpsManager.recordingStatus,
+      MMKVKey.smartPowerSavingEnabled,
+    );
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.journey_recording.title'),
@@ -92,36 +147,27 @@ class _JourneyRecordingSettingsPageState
                 trailing: const LabelTileContent(showArrow: true),
                 onTap: _openPermissions,
               ),
-              for (final (label, key) in [
-                if (gpsManager.locationBackend.supportsSmartPowerSaving)
-                  ('smart_power_saving', MMKVKey.smartPowerSavingEnabled),
-                if (_liveActivitySupported &&
-                    gpsManager.locationBackend.supportsRecordingLiveActivity)
-                  (
-                    'recording_live_activity',
-                    MMKVKey.recordingLiveActivityEnabled,
-                  ),
-              ])
+              if (gpsManager.locationBackend.supportsSmartPowerSaving)
                 SettingsTile(
                   label: context.tr(
-                    'settings.categories.journey_recording.$label',
+                    'settings.categories.journey_recording.smart_power_saving',
                   ),
                   position: LabelTilePosition.middle,
                   bottom: false,
-                  onTap: canChangeRecordingSettings
-                      ? null
-                      : () => showCommonDialog(
-                          context,
-                          context.tr('journey.stop_ongoing_journey'),
-                        ),
+                  onTap: canChangeSmartPowerSaving ? null : _showStopJourney,
                   trailing: Switch(
-                    value: MMKVUtil.getBool(key, defaultValue: true),
-                    onChanged: canChangeRecordingSettings
-                        ? (value) =>
-                              _setRecordingPreference(key, value, gpsManager)
+                    value: MMKVUtil.getBool(
+                      MMKVKey.smartPowerSavingEnabled,
+                      defaultValue: true,
+                    ),
+                    onChanged: canChangeSmartPowerSaving
+                        ? _setSmartPowerSaving
                         : null,
                   ),
                 ),
+              if (_liveActivityAllowed != null &&
+                  gpsManager.locationBackend.supportsRecordingLiveActivity)
+                _liveActivityTile(gpsManager.recordingStatus),
               SettingsTile(
                 label: context.tr('general.advanced_settings.raw_data_mode'),
                 position: LabelTilePosition.bottom,
@@ -191,22 +237,70 @@ class _JourneyRecordingSettingsPageState
     );
   }
 
-  Future<void> _setRecordingPreference(
-    String key,
-    bool enabled,
-    GpsManager gpsManager,
-  ) async {
+  void _showStopJourney() {
+    showCommonDialog(context, context.tr('journey.stop_ongoing_journey'));
+  }
+
+  Widget _liveActivityTile(GpsRecordingStatus status) {
+    final blocked = _liveActivityAllowed == false;
+    final preferred = _liveActivityPreference;
+    final canChange = _canChangePreference(
+      status,
+      MMKVKey.recordingLiveActivityEnabled,
+    );
+    // Restoring system access for an already configured recording is safe.
+    final locked = !canChange && !(blocked && preferred);
+    void onChanged(bool value) {
+      if (blocked) {
+        _openLiveActivitySettings();
+      } else {
+        _saveRecordingPreference(MMKVKey.recordingLiveActivityEnabled, value);
+      }
+    }
+
+    return SettingsTile(
+      label: context.tr(
+        'settings.categories.journey_recording.recording_live_activity',
+      ),
+      description: blocked
+          ? context.tr(
+              'settings.categories.journey_recording.live_activity_disabled',
+            )
+          : '',
+      position: LabelTilePosition.middle,
+      bottom: false,
+      onTap: locked
+          ? () => showCommonDialog(
+              context,
+              context.tr(
+                'settings.categories.journey_recording.pause_for_live_activity',
+              ),
+            )
+          : blocked
+          ? _openLiveActivitySettings
+          : null,
+      trailing: Switch(
+        value: preferred && !blocked,
+        onChanged: locked ? null : onChanged,
+      ),
+    );
+  }
+
+  Future<void> _setSmartPowerSaving(bool enabled) async {
     final motionPermission = PermissionService().motionPermission;
-    if (key == MMKVKey.smartPowerSavingEnabled &&
-        enabled &&
-        !await motionPermission.isGranted) {
+    if (enabled && !await motionPermission.isGranted) {
       if (!mounted) return;
       await showPermissionRequestSheet(context);
       if (!await motionPermission.isGranted) return;
     }
-    if (!mounted || gpsManager.recordingStatus != GpsRecordingStatus.none) {
-      return;
+    if (mounted) {
+      _saveRecordingPreference(MMKVKey.smartPowerSavingEnabled, enabled);
     }
+  }
+
+  void _saveRecordingPreference(String key, bool enabled) {
+    final status = context.read<GpsManager>().recordingStatus;
+    if (!_canChangePreference(status, key)) return;
     if (!MMKVUtil.putBool(key, enabled)) {
       log.error(
         '[Settings] Failed to save $key (enabled=$enabled)',

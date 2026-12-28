@@ -16,9 +16,15 @@ final class RecordingLiveActivityRecoveryTests: XCTestCase {
         )
         let expiry = Date(timeIntervalSinceNow: 12)
         await RecordingAccuracy(startedAt: start, expiresAt: expiry, meters: 5).apply(to: activity)
-        XCTAssertEqual(activity.content.state.status, "recording:5")
-        XCTAssertEqual(activity.content.state.startedAt, start)
-        XCTAssertEqual(activity.content.staleDate, expiry)
+        // ActivityKit may publish the new content just after update() returns.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while activity.content.staleDate == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let content = activity.content
+        XCTAssertEqual(content.state.status, "recording:5")
+        XCTAssertEqual(content.state.startedAt, start)
+        XCTAssertEqual(content.staleDate, expiry)
         await RecordingAccuracy(startedAt: .now, expiresAt: expiry, meters: 15).apply(to: activity)
         await RecordingAccuracy(startedAt: start, expiresAt: .distantPast, meters: 30).apply(to: activity)
         XCTAssertEqual(activity.content.state.status, "recording:5")
@@ -60,5 +66,12 @@ final class RecordingLiveActivityRecoveryTests: XCTestCase {
         for state in [ActivityState.active, .stale, .dismissed] {
             XCTAssertEqual(RecordingLiveActivityRecovery.foregroundAction(for: state), .keep)
         }
+    }
+
+    @MainActor
+    func testReauthorizationReplacesDismissedCardWithoutDuplicatingAnActiveOne() {
+        XCTAssertEqual(RecordingLiveActivityRecovery.foregroundAction(for: .dismissed, reauthorized: true), .replace)
+        XCTAssertEqual(RecordingLiveActivityRecovery.foregroundAction(for: .active, reauthorized: true), .keep)
+        XCTAssertEqual(RecordingLiveActivityRecovery.foregroundAction(for: nil, reauthorized: true), .retry)
     }
 }

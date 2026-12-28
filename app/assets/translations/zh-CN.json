@@ -540,7 +540,11 @@
       "journey_recording": {
         "title": "旅途与录制",
         "smart_power_saving": "智能省电",
-        "recording_live_activity": "实时活动"
+        "recording_live_activity": "实时活动",
+        "live_activity_disabled": "系统已禁用",
+        "pause_for_live_activity": "请先暂停录制，再更改实时活动设置。",
+        "live_activity_settings_title": "实时活动已在系统设置中关闭",
+        "live_activity_settings_message": "请在系统设置中为「迹忆」开启「实时活动」，以便在锁屏和灵动岛查看录制状态。"
       },
       "map": {
         "title": "地图设置"

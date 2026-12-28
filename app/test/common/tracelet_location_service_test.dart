@@ -110,7 +110,9 @@ void main() {
     const channel = MethodChannel('com.memolanes/recording_live_activity');
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(defaultTargetPlatform, TargetPlatform.iOS);
-      if (call.method == 'isSupported') return platform.liveActivitySupported;
+      if (call.method == 'areActivitiesEnabled') {
+        return platform.liveActivityAllowed;
+      }
       platform.operations.add(call.method);
       if (call.method == 'updateAccuracy') {
         platform.accuracyUpdates.add(call.arguments as Map<Object?, Object?>);
@@ -159,9 +161,20 @@ void main() {
     });
 
     test(
+      'system denial keeps the config for reauthorization during recording',
+      () async {
+        platform.liveActivityAllowed = false;
+        await service.startLocationUpdates(true);
+        expect(platform.enabled, isTrue);
+        expect(platform.config!.ios.liveActivityConfig, isNotNull);
+        await service.stopLocationUpdates();
+      },
+    );
+
+    test(
       'unsupported iOS versions record without Live Activity updates',
       () async {
-        platform.liveActivitySupported = false;
+        platform.liveActivityAllowed = null;
         final fixes = StreamController<TlLocation>.broadcast();
         platform.liveLocations = fixes;
         addTearDown(fixes.close);
@@ -818,6 +831,17 @@ void main() {
       }
     });
 
+    test('resume applies Live Activity changes made while paused', () async {
+      for (final enabled in [true, false, true]) {
+        await manager.changeRecordingState(GpsRecordingStatus.paused);
+        preferences.values[MMKVKey.recordingLiveActivityEnabled] = enabled;
+        await manager.changeRecordingState(GpsRecordingStatus.recording);
+        expect(platform.enabled, isTrue);
+        expect(platform.config!.ios.liveActivityConfig != null, enabled);
+      }
+      await manager.changeRecordingState(GpsRecordingStatus.none);
+    });
+
     test('resume before the first frame reports whether GPS started', () async {
       await manager.changeRecordingState(GpsRecordingStatus.paused);
       var paused = true;
@@ -1324,7 +1348,7 @@ class _HeartbeatTracelet extends TraceletPlatform {
   bool throwOnStopWatch = false;
   final stoppedWatchIds = <int>[];
   final operations = <String>[];
-  bool liveActivitySupported = true;
+  bool? liveActivityAllowed = true;
   final accuracyUpdates = <Map<Object?, Object?>>[];
   StreamController<TlLocation>? liveLocations;
   StreamController<TlLocation>? watchedLocations;

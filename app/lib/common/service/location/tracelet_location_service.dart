@@ -378,7 +378,8 @@ class TraceletLocationService extends ILocationService {
           MMKVKey.recordingLiveActivityEnabled,
           defaultValue: true,
         ) &&
-        await isRecordingLiveActivitySupported();
+        // Keep the config so iOS can start the card if access is granted mid-recording.
+        await recordingLiveActivityAuthorization() != null;
     return base.copyWith(
       geo: base.geo.copyWith(
         // Preserve route detail at the moving pace.

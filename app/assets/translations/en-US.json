@@ -539,7 +539,11 @@
       "journey_recording": {
         "title": "Journey & Recording",
         "smart_power_saving": "Smart Power Saving",
-        "recording_live_activity": "Live Activity"
+        "recording_live_activity": "Live Activity",
+        "live_activity_disabled": "Disabled in iOS Settings",
+        "pause_for_live_activity": "Pause recording before changing the Live Activity setting.",
+        "live_activity_settings_title": "Live Activities are off in iOS Settings",
+        "live_activity_settings_message": "Turn on Live Activities for MemoLanes in Settings to see your recording status on the Lock Screen and in the Dynamic Island."
       },
       "map": {
         "title": "Map Settings"
