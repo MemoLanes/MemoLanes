@@ -54,7 +54,7 @@ class ShareHandlerUtil {
     // that asynchronous read are also retained.
     _subscription = _handler.getMediaStream().listen(
       _receive,
-      onError: _receiveError,
+      onError: (Object error, StackTrace stack) => _receiveError(error, stack),
     );
     _initialShareRead = _readInitialShare();
   }
