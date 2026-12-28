@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_sharing_intent/flutter_sharing_intent_platform_interface.dart';
 import 'package:flutter_sharing_intent/model/sharing_file.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/onboarding/onboarding_page.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
@@ -37,6 +37,9 @@ class _Translations extends AssetLoader {
   @override
   Future<Map<String, dynamic>> load(String path, Locale locale) async => {
     'common': {'ok': 'OK', 'cancel': 'Cancel', 'info': 'Info'},
+    'data': {
+      'import_data': {'unreadable_file': 'Cannot read the selected file.'},
+    },
     'import': {
       'shared_file': {
         'confirm_title': 'Import file',
@@ -149,9 +152,7 @@ void main() {
     expect(find.byType(CommonDialog), findsNothing);
   });
 
-  testWidgets('keeps the latest file and rejects multiple attachments', (
-    tester,
-  ) async {
+  Future<_ShareHandler> startSharing(WidgetTester tester) async {
     final handler = _ShareHandler();
     final key = GlobalKey<NavigatorState>();
     await tester.pumpWidget(_app(key));
@@ -165,13 +166,18 @@ void main() {
       await service.dispose();
       await handler.events.close();
     });
+    return handler;
+  }
 
+  testWidgets('keeps the latest file and rejects multiple attachments', (
+    tester,
+  ) async {
+    final handler = await startSharing(tester);
     handler.events.add([
       SharedFile(value: 'caption', type: SharedMediaType.TEXT),
       SharedFile(
         value: Uri.file('/shared/西湖 徒步.gpx').toString(),
         type: SharedMediaType.FILE,
-        isViewAction: true,
       ),
     ]);
     handler.initialShare.complete(_media('older.gpx'));
@@ -193,6 +199,31 @@ void main() {
         .onPressed();
     await tester.pumpAndSettle();
     expect(find.byType(CommonDialog), findsNothing);
+  });
+
+  testWidgets('an unreadable share and a retry use the same dialog', (
+    tester,
+  ) async {
+    final handler = await startSharing(tester);
+    final error = PlatformException(code: 'UNREADABLE_SHARE');
+    handler.initialShare.completeError(error);
+    await tester.pumpAndSettle();
+    expect(find.text('Cannot read the selected file.'), findsOneWidget);
+
+    final dialog = find.byType(CommonDialog);
+    final notice = tester.widget<CommonDialog>(dialog);
+    handler.events.add(_media('retry.gpx'));
+    notice.buttons.single.onPressed();
+    await tester.pumpAndSettle();
+    expect(find.text('Receive retry.gpx?'), findsOneWidget);
+    expect(dialog, findsOneWidget);
+
+    handler.events.addError(error);
+    await tester.pumpAndSettle();
+    expect(find.text('Cannot read the selected file.'), findsOneWidget);
+    tester.widget<CommonDialog>(dialog).buttons.single.onPressed();
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
   });
 
   testWidgets('a late share interrupts the automatic tour and opens import', (
