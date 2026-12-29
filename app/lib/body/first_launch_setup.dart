@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:memolanes/theme/app_colors.dart';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -28,15 +26,18 @@ Future<void> _showPrivacyAndRegionSheet(
   BuildContext context, {
   required bool privacyAlreadyAccepted,
 }) async {
-  final accepted = await showAppDialog<_FirstLaunchAccepted>(
-    context,
-    barrierDismissible: false,
-    builder: (_) =>
-        FirstLaunchSetupSheet(initialPrivacyAccepted: privacyAlreadyAccepted),
-  );
-
-  if (accepted == null) {
-    exit(0);
+  _FirstLaunchAccepted? accepted;
+  // Reopen if the route is dismissed without explicit confirmation.
+  while (accepted == null) {
+    if (!context.mounted) return;
+    accepted = await showAppDialog<_FirstLaunchAccepted>(
+      context,
+      barrierDismissible: false,
+      builder: (_) => FirstLaunchSetupSheet(
+        initialPrivacyAccepted: privacyAlreadyAccepted,
+        initialWorldview: WorldviewManager.instance.currentWorldview,
+      ),
+    );
   }
   MMKVUtil.putInt(
     MMKVKey.privacyAgreementAccepted,
@@ -77,9 +78,11 @@ class FirstLaunchSetupSheet extends StatefulWidget {
   const FirstLaunchSetupSheet({
     super.key,
     required this.initialPrivacyAccepted,
+    required this.initialWorldview,
   });
 
   final bool initialPrivacyAccepted;
+  final Worldview initialWorldview;
 
   @override
   State<FirstLaunchSetupSheet> createState() => _FirstLaunchSetupSheetState();
@@ -93,7 +96,7 @@ class _FirstLaunchSetupSheetState extends State<FirstLaunchSetupSheet> {
   void initState() {
     super.initState();
     _privacyAccepted = widget.initialPrivacyAccepted;
-    _selectedWorldview = WorldviewManager.instance.currentWorldview;
+    _selectedWorldview = widget.initialWorldview;
   }
 
   Future<void> _openPrivacyPolicy() async {
@@ -118,62 +121,53 @@ class _FirstLaunchSetupSheetState extends State<FirstLaunchSetupSheet> {
     Navigator.of(context).pop(_FirstLaunchAccepted(_selectedWorldview));
   }
 
-  void _onExit() {
-    Navigator.of(context).pop();
-  }
-
   @override
   Widget build(BuildContext context) {
-    return AppDialogContent(
-      title: context.tr("privacy.setup_title"),
-      actions: AppDialogActions(
-        children: [
-          AppButton(
-            label: context.tr("privacy.exit"),
-            onPressed: _onExit,
-            variant: AppButtonVariant.secondary,
-          ),
-          AppButton(
-            label: context.tr("common.continue"),
-            labelMaxLines: 2,
-            onPressed: _privacyAccepted ? _onContinue : null,
-          ),
-        ],
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(
-              context.tr("privacy.setup_desc"),
-              style: AppTypography.supporting.copyWith(
+    return PopScope(
+      canPop: false,
+      child: AppDialogContent(
+        title: context.tr("privacy.setup_title"),
+        actions: AppButton(
+          label: context.tr("common.continue"),
+          labelMaxLines: 2,
+          onPressed: _privacyAccepted ? _onContinue : null,
+          expand: true,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                context.tr("privacy.setup_desc"),
+                style: AppTypography.supporting.copyWith(
+                  color: context.appColors.mutedInkColor,
+                ),
+              ),
+            ),
+            _SectionTitle(text: context.tr("privacy.region_title")),
+            SetupTile(
+              icon: Icons.public,
+              title: regionPreferenceTitle(context, _selectedWorldview),
+              onTap: _showRegionPicker,
+              minHeight: _setupTileMinHeight,
+              trailing: Icon(
+                Icons.keyboard_arrow_right,
                 color: context.appColors.mutedInkColor,
               ),
             ),
-          ),
-          _SectionTitle(text: context.tr("privacy.region_title")),
-          SetupTile(
-            icon: Icons.public,
-            title: regionPreferenceTitle(context, _selectedWorldview),
-            onTap: _showRegionPicker,
-            minHeight: _setupTileMinHeight,
-            trailing: Icon(
-              Icons.keyboard_arrow_right,
-              color: context.appColors.mutedInkColor,
+            const SizedBox(height: 2),
+            _SectionTitle(text: context.tr("privacy.name")),
+            _PrivacyAgreementTile(
+              accepted: _privacyAccepted,
+              onChanged: (value) {
+                setState(() => _privacyAccepted = value);
+              },
+              onOpenPrivacyPolicy: _openPrivacyPolicy,
             ),
-          ),
-          const SizedBox(height: 2),
-          _SectionTitle(text: context.tr("privacy.name")),
-          _PrivacyAgreementTile(
-            accepted: _privacyAccepted,
-            onChanged: (value) {
-              setState(() => _privacyAccepted = value);
-            },
-            onOpenPrivacyPolicy: _openPrivacyPolicy,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
