@@ -27,13 +27,16 @@ Future<void> _showPrivacyAndRegionSheet(
   required bool privacyAlreadyAccepted,
 }) async {
   _FirstLaunchAccepted? accepted;
+  // Reopen if the route is dismissed without explicit confirmation.
   while (accepted == null) {
     if (!context.mounted) return;
     accepted = await showAppDialog<_FirstLaunchAccepted>(
       context,
       barrierDismissible: false,
-      builder: (_) =>
-          FirstLaunchSetupSheet(initialPrivacyAccepted: privacyAlreadyAccepted),
+      builder: (_) => FirstLaunchSetupSheet(
+        initialPrivacyAccepted: privacyAlreadyAccepted,
+        initialWorldview: WorldviewManager.instance.currentWorldview,
+      ),
     );
   }
   MMKVUtil.putInt(
@@ -75,11 +78,11 @@ class FirstLaunchSetupSheet extends StatefulWidget {
   const FirstLaunchSetupSheet({
     super.key,
     required this.initialPrivacyAccepted,
-    this.initialWorldview,
+    required this.initialWorldview,
   });
 
   final bool initialPrivacyAccepted;
-  final Worldview? initialWorldview;
+  final Worldview initialWorldview;
 
   @override
   State<FirstLaunchSetupSheet> createState() => _FirstLaunchSetupSheetState();
@@ -93,8 +96,7 @@ class _FirstLaunchSetupSheetState extends State<FirstLaunchSetupSheet> {
   void initState() {
     super.initState();
     _privacyAccepted = widget.initialPrivacyAccepted;
-    _selectedWorldview =
-        widget.initialWorldview ?? WorldviewManager.instance.currentWorldview;
+    _selectedWorldview = widget.initialWorldview;
   }
 
   Future<void> _openPrivacyPolicy() async {
