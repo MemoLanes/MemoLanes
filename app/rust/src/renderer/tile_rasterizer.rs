@@ -266,11 +266,7 @@ fn add_block_32(bitmap: &mut BitMap2D, block: &Block, start_x: usize, start_y: u
     for (y, band) in rows.as_chunks::<2>().0.iter().enumerate() {
         let cols = u64::from_be_bytes(band[0]) | u64::from_be_bytes(band[1]);
         if cols != 0 {
-            bitmap.or_row_u32(
-                start_x,
-                start_y + y,
-                pack_or_pairs_u64(cols.reverse_bits()),
-            );
+            bitmap.or_row_u32(start_x, start_y + y, pack_or_pairs_u64(cols.reverse_bits()));
         }
     }
 }
