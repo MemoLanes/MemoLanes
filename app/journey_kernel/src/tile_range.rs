@@ -257,7 +257,8 @@ fn append_compressed_tile_range_tail(
         FTA_COMPRESSION_NONE => out.extend_from_slice(raw_tail),
         FTA_COMPRESSION_LZ4 => out.extend_from_slice(&compress_prepend_size(raw_tail)),
         FTA_COMPRESSION_ZSTD => {
-            let compressed = zstd_compress_block(raw_tail, 3)?;
+            // Level 1 yields smaller payloads and faster encode/decode on sparse tile bitmaps.
+            let compressed = zstd_compress_block(raw_tail, 1)?;
             out.extend_from_slice(&(raw_tail.len() as u32).to_le_bytes());
             out.extend_from_slice(&compressed);
         }
