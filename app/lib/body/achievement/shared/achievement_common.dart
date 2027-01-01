@@ -12,7 +12,6 @@ export 'package:memolanes/common/achievement_stats_store.dart'
     show AchievementAreaStats;
 
 const achievementCardPadding = EdgeInsets.all(16);
-const achievementHeaderInset = 24.0;
 const _lightAchievementGoldSurfaceStart = Color(0xFFFFF7D9);
 const _darkAchievementGoldSurfaceStart = Color(0xFF3A311B);
 const _lightAchievementGoldSurfaceEnd = Color(0xFFF1E5B5);
@@ -208,85 +207,6 @@ class _FallbackCountryFlag extends StatelessWidget {
         color: context.appColors.mutedInkColor,
         size: size * 0.54,
       ),
-    );
-  }
-}
-
-/// Fade only the edges where more scrollable content is hidden.
-class AchievementScrollFade extends StatefulWidget {
-  const AchievementScrollFade({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<AchievementScrollFade> createState() => _AchievementScrollFadeState();
-}
-
-class _AchievementScrollFadeState extends State<AchievementScrollFade> {
-  static const _topHeight = 16.0;
-  static const _bottomHeight = 24.0;
-  double _topOpacity = 0;
-  double _bottomOpacity = 0;
-
-  bool _update(ScrollMetrics metrics, int depth) {
-    if (depth != 0 || metrics.axis != Axis.vertical) return false;
-    final top = (metrics.extentBefore / _topHeight).clamp(0.0, 1.0);
-    final bottom = (metrics.extentAfter / _bottomHeight).clamp(0.0, 1.0);
-    if (top != _topOpacity || bottom != _bottomOpacity) {
-      setState(() {
-        _topOpacity = top;
-        _bottomOpacity = bottom;
-      });
-    }
-    return false;
-  }
-
-  Widget _fade({required bool bottom}) {
-    final color = context.appColors.canvasColor;
-    return Positioned(
-      top: bottom ? null : 0,
-      bottom: bottom ? 0 : null,
-      left: 1,
-      right: 1,
-      height: bottom ? _bottomHeight : _topHeight,
-      child: IgnorePointer(
-        child: DecoratedBox(
-          key: ValueKey(
-            bottom ? 'achievement-bottom-fade' : 'achievement-top-fade',
-          ),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: bottom ? Alignment.bottomCenter : Alignment.topCenter,
-              end: bottom ? Alignment.topCenter : Alignment.bottomCenter,
-              colors: [
-                color.withValues(alpha: bottom ? _bottomOpacity : _topOpacity),
-                color.withValues(alpha: 0),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Restored scroll positions and viewport resizes can change the visible
-    // offset without a scroll gesture.
-    final content = NotificationListener<ScrollMetricsNotification>(
-      onNotification: (n) => _update(n.metrics, n.depth),
-      child: NotificationListener<ScrollUpdateNotification>(
-        onNotification: (n) => _update(n.metrics, n.depth),
-        child: widget.child,
-      ),
-    );
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        content,
-        if (_topOpacity > 0) _fade(bottom: false),
-        if (_bottomOpacity > 0) _fade(bottom: true),
-      ],
     );
   }
 }

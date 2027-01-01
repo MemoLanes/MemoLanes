@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/achievement/achievement_panel.dart';
 import 'package:memolanes/body/achievement/achievement_region_area_list_page.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/cards/achievement_coming_soon_card.dart';
@@ -11,7 +10,10 @@ import 'package:memolanes/body/achievement/cards/achievement_source_card.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/achievement_stats_store.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
+import 'package:memolanes/common/app_layout.dart';
+import 'package:memolanes/common/component/collapsible_map_panel.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
+import 'package:memolanes/common/component/scroll_views/scrollbar.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/theme/app_colors.dart';
@@ -27,7 +29,6 @@ class AchievementBody extends StatefulWidget {
 }
 
 class _AchievementBodyState extends State<AchievementBody> {
-  final _overviewScroll = ScrollController();
   late final StreamSubscription<void> _journeyFinalizedSub;
 
   @override
@@ -43,7 +44,6 @@ class _AchievementBodyState extends State<AchievementBody> {
 
   @override
   void dispose() {
-    _overviewScroll.dispose();
     unawaited(_journeyFinalizedSub.cancel());
     super.dispose();
   }
@@ -56,36 +56,21 @@ class _AchievementBodyState extends State<AchievementBody> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    return AchievementPanel(
-      controller: controller,
-      child: controller.showingRegions
+    final showingRegions = controller.showingRegions;
+    return CollapsibleMapPanel(
+      split: AppLayoutScope.of(context).mapPanelSplit,
+      collapsed: controller.collapsed,
+      onToggleCollapsed: controller.toggleCollapsed,
+      onBack: showingRegions ? controller.requestBack : null,
+      icon: Icons.emoji_events_rounded,
+      title: switch ((showingRegions, controller.selectedId)) {
+        (false, _) => context.tr('achievement.title'),
+        (true, null) => context.tr('achievement.region_list.country_title'),
+        _ => null,
+      },
+      child: showingRegions
           ? AchievementRegionList(controller: controller)
           : _overview(),
-    );
-  }
-
-  Widget _overviewScrollbar(Widget child) {
-    final color = context.appColors.deepGreen;
-    // PageContentLayout inherits this controller for its vertical scroll view.
-    return PrimaryScrollController(
-      controller: _overviewScroll,
-      automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
-      child: ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-        child: RawScrollbar(
-          scrollbarOrientation: ScrollbarOrientation.right,
-          thumbVisibility: true,
-          trackVisibility: true,
-          interactive: true,
-          thumbColor: color.withValues(alpha: .86),
-          trackColor: color.withValues(alpha: .16),
-          thickness: 5,
-          radius: const Radius.circular(4),
-          trackRadius: const Radius.circular(4),
-          padding: const EdgeInsets.only(top: 2, right: 6, bottom: 18),
-          child: AchievementScrollFade(child: child),
-        ),
-      ),
     );
   }
 
@@ -93,12 +78,12 @@ class _AchievementBodyState extends State<AchievementBody> {
     final hasOngoingJourney = context.select(
       (GpsManager gps) => gps.recordingStatus != GpsRecordingStatus.none,
     );
-    return _overviewScrollbar(
-      PageContentLayout(
+    return MlScrollbar(
+      child: PageContentLayout(
         key: const PageStorageKey('achievement-overview'),
-        topPadding: 0,
+        topPadding: 6,
         bottomPadding: 16,
-        framePadding: const EdgeInsets.only(left: 8, right: 16),
+        framePadding: const EdgeInsets.only(left: 16),
         consumeChildMargins: true,
         children: [
           if (hasOngoingJourney) ...[

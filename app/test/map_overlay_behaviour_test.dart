@@ -11,18 +11,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/duo_hardware_test_data.dart';
 import 'support/fake_preferences.dart';
 import 'support/no_location_gps.dart';
+import 'support/scrollbar.dart';
 
 import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/common/update_notifier.dart';
 
-import 'package:memolanes/body/journey/compact_journey_info_card.dart';
 import 'package:memolanes/body/journey/journey_body.dart';
 import 'package:memolanes/body/journey/editor/journey_track_edit_mode_bar.dart';
 import 'package:memolanes/body/journey/editor/top_persistent_toast.dart';
 import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
 import 'package:memolanes/body/journey/list/journey_list_controller.dart'
-    show JourneyDayMap;
+    show JourneyDayMap, JourneyListController;
+import 'package:memolanes/body/map/journey_flow_controller.dart';
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
 import 'package:memolanes/body/map/overlay/journey_detail_card.dart';
 import 'package:memolanes/body/map/overlay/normal_map_overlay.dart';
@@ -45,6 +46,7 @@ import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/main_map_layers.dart';
+import 'package:memolanes/constants/style_constants.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
@@ -454,213 +456,284 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
 
-  testWidgets('changing dates discards the previous day’s pending preview', (
-    tester,
-  ) async {
-    final pending = Completer<JourneyDayMap>.sync();
-    fixtureApi.pendingPreview = pending.future;
-    addTearDown(() => fixtureApi.pendingPreview = null);
-    final previews = <JourneyDayMap?>[];
-    await _pumpScene(
-      tester,
-      _viewports.first,
-      _OverlayMode.journeys,
-      overlayBuilder: (_) => JourneyOverlay(
-        onJourneySelected: (_) => fail('Changing dates opened a journey'),
-        onDayMap: previews.add,
-        isLoading: false,
-        refreshRevision: 0,
-      ),
+  group('journey picker', () {
+    final calendar = find.byType(JourneyListCalendar);
+    final list = find.descendant(
+      of: find.byType(JourneyBody),
+      matching: find.byType(CustomScrollView),
     );
-    final controller = tester
-        .widget<JourneyListCalendar>(find.byType(JourneyListCalendar))
-        .controller;
-    final date = controller.selectedDate;
-    final previous = DateTime.utc(date.year, date.month, date.day - 1);
-    fixtureApi.pendingPreview = null;
-    final switching = controller.selectDate(previous.toSimpleDate());
-    pending.complete((
-      _DayRenderer(date.toFrbNaiveDate()),
-      _DayRenderer.bounds,
-    ));
-    expect(previews, isEmpty);
-    await switching;
-    await tester.pumpAndSettle();
-    final preview = previews.single!;
-    expect((preview.$1 as _DayRenderer).date, previous);
-    expect(preview.$2, _DayRenderer.bounds);
-  });
+    final tiles = find.descendant(
+      of: find.byType(JourneyBody),
+      matching: find.byType(LabelTile),
+    );
+    late JourneyFlowController flow;
 
-  testWidgets('journey records stay reachable in narrow and wide cards', (
-    tester,
-  ) async {
-    fixtureApi.journeyCount = 25;
-    addTearDown(() => fixtureApi.journeyCount = 1);
-    for (final (viewport, stacked) in [
-      (const _Viewport('tablet', Size(1194, 834), DuoBarEdge.unknown), true),
-      (const _Viewport('phone', Size(393, 852), DuoBarEdge.unknown), true),
-      (_viewports.firstWhere((scene) => scene.name == 'inner-portrait'), false),
-      (const _Viewport('landscape', Size(667, 375), DuoBarEdge.unknown), true),
-      (const _Viewport('short', Size(560, 360), DuoBarEdge.unknown), true),
-    ]) {
-      JourneyHeader? selected;
-      final frame = await _pumpScene(
-        tester,
-        viewport,
-        _OverlayMode.journeys,
-        overlayBuilder: (_) => JourneyOverlay(
-          onJourneySelected: (journey) async => selected = journey,
-          isLoading: false,
-          refreshRevision: 0,
-        ),
-      );
-      final panel = tester.getRect(find.byType(JourneyInfoPanelSurface));
-      final split = frame.mapPanelSplit;
-      final padding = split?.mapPadding ?? frame.pickerMapFitPadding;
-      expect(panel, split?.panel ?? frame.pickerBounds);
-      expect(
-        padding.deflateRect(Offset.zero & frame.size).overlaps(panel),
-        isFalse,
-      );
-      if (split == null) {
-        expect(panel.top - frame.safeBounds.top, greaterThanOrEqualTo(120));
-      }
-      final list = find.descendant(
-        of: find.byType(JourneyBody),
-        matching: find.byType(CustomScrollView),
-      );
-      final position = tester
-          .widget<CustomScrollView>(list)
-          .controller!
-          .position;
-      position.jumpTo(position.maxScrollExtent);
-      await tester.pumpAndSettle();
-      if (stacked) {
-        expect(find.byType(JourneyListCalendar).hitTestable(), findsNothing);
-      }
-      await tester.tap(
-        find.descendant(of: list, matching: find.byType(LabelTile)).last,
-      );
-      await tester.pumpAndSettle();
-      expect(selected?.id, 'fixture');
-      expect(tester.takeException(), isNull);
-    }
-    final controller = tester
+    setUp(() => flow = JourneyFlowController());
+    tearDown(() {
+      flow.dispose();
+      fixtureApi.journeyCount = 1;
+      fixtureApi.pendingPreview = null;
+    });
+
+    JourneyListController calendarController(
+      WidgetTester tester, {
+      bool skipOffstage = true,
+    }) => tester
         .widget<JourneyListCalendar>(
-          find.byType(JourneyListCalendar, skipOffstage: false),
+          find.byType(JourneyListCalendar, skipOffstage: skipOffstage),
         )
         .controller;
-    fixtureApi.journeyCount = 0;
-    await controller.refresh();
-    await tester.pumpAndSettle();
-    final emptyDescription = find.text(
-      tr('journey.list.empty_all_description'),
-    );
-    await tester.ensureVisible(emptyDescription);
-    await tester.pumpAndSettle();
-    expect(emptyDescription.hitTestable(), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
-  const textScale = 1.8;
-  testWidgets(
-    'Chinese picker retains its mode and reachable rows after resizing at $textScale',
-    (tester) async {
-      final portrait = _Viewport(
-        'inner-portrait',
-        const Size(669, 951),
-        DuoBarEdge.horizontal,
-        padding: const EdgeInsets.fromLTRB(0, 24, 0, 34),
-        textScale: textScale,
-      );
-      JourneyHeader? selected;
-      Widget picker(AppLayout _) => JourneyOverlay(
-        onJourneySelected: (journey) async => selected = journey,
-        isLoading: false,
-        refreshRevision: 0,
-      );
-      await _pumpScene(
+    ScrollController listScroll(WidgetTester tester) =>
+        PrimaryScrollController.of(tester.element(list));
+
+    Future<AppLayout> pumpPicker(
+      WidgetTester tester,
+      _Viewport viewport, {
+      Locale locale = const Locale('en', 'US'),
+      Future<void> Function(JourneyHeader)? onJourneySelected,
+      ValueChanged<JourneyDayMap?>? onDayMap,
+      VoidCallback? onMapTap,
+    }) => _pumpScene(
+      tester,
+      viewport,
+      _OverlayMode.journeys,
+      locale: locale,
+      overlayBuilder: (_) => ListenableBuilder(
+        listenable: flow,
+        builder: (_, _) {
+          final overlay = JourneyOverlay(
+            controller: flow,
+            child: JourneyBody(
+              onJourneySelected: onJourneySelected,
+              onDayMap: onDayMap,
+            ),
+          );
+          if (onMapTap == null) return overlay;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onMapTap,
+              ),
+              overlay,
+            ],
+          );
+        },
+      ),
+    );
+
+    testWidgets('changing dates discards the previous day’s pending preview', (
+      tester,
+    ) async {
+      final pending = Completer<JourneyDayMap>.sync();
+      fixtureApi.pendingPreview = pending.future;
+      final previews = <JourneyDayMap?>[];
+      await pumpPicker(
         tester,
-        portrait,
-        _OverlayMode.journeys,
-        locale: const Locale('zh', 'CN'),
-        overlayBuilder: picker,
+        _viewports.first,
+        onJourneySelected: (_) => fail('Changing dates opened a journey'),
+        onDayMap: previews.add,
       );
-      final calendar = find.byType(JourneyListCalendar);
-      final controller = tester
-          .widget<JourneyListCalendar>(calendar)
-          .controller;
+      final controller = calendarController(tester);
       final date = controller.selectedDate;
-      final next = find.descendant(
-        of: calendar,
-        matching: find.byIcon(Icons.chevron_right),
-      );
-      await tester.ensureVisible(next);
+      final previous = DateTime.utc(date.year, date.month, date.day - 1);
+      fixtureApi.pendingPreview = null;
+      final switching = controller.selectDate(previous.toSimpleDate());
+      pending.complete((
+        _DayRenderer(date.toFrbNaiveDate()),
+        _DayRenderer.bounds,
+      ));
+      expect(previews, isEmpty);
+      await switching;
       await tester.pumpAndSettle();
-      expect(next.hitTestable(), findsOneWidget);
-      final year = find
-          .descendant(
-            of: calendar,
-            matching: find.byType(AppCalendarModePicker),
-          )
-          .first;
-      await tester.ensureVisible(year);
-      await tester.pumpAndSettle();
-      await tester.tap(year);
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<CalendarDatePicker2>(find.byType(CalendarDatePicker2))
-            .config
-            .calendarViewMode,
-        CalendarDatePicker2Mode.year,
-      );
-      await _pumpScene(
-        tester,
-        _Viewport(
-          'keyboard',
-          Size(500, portrait.size.height),
-          portrait.edge,
-          padding: portrait.padding,
-          keyboard: 300,
-          textScale: textScale,
+      final preview = previews.single!;
+      expect((preview.$1 as _DayRenderer).date, previous);
+      expect(preview.$2, _DayRenderer.bounds);
+    });
+
+    testWidgets('dragging the scrollbar reaches the last journey', (
+      tester,
+    ) async {
+      fixtureApi.journeyCount = 25;
+      for (final (viewport, stacked) in [
+        (const _Viewport('tablet', Size(1194, 834), DuoBarEdge.unknown), true),
+        (const _Viewport('phone', Size(393, 852), DuoBarEdge.unknown), true),
+        (const _Viewport('small', Size(320, 480), DuoBarEdge.unknown), true),
+        (
+          _viewports.firstWhere((scene) => scene.name == 'inner-portrait'),
+          false,
         ),
-        _OverlayMode.journeys,
-        locale: const Locale('zh', 'CN'),
-        overlayBuilder: picker,
-      );
-      expect(
-        tester.widget<JourneyListCalendar>(calendar).controller,
-        same(controller),
-      );
-      expect(controller.selectedDate, date);
-      expect(
-        tester
-            .widget<CalendarDatePicker2>(find.byType(CalendarDatePicker2))
-            .config
-            .calendarViewMode,
-        CalendarDatePicker2Mode.year,
-      );
-      final position = tester
-          .widget<CustomScrollView>(find.byType(CustomScrollView))
-          .controller!
-          .position;
-      position.jumpTo(position.maxScrollExtent);
+        (
+          const _Viewport('landscape', Size(667, 375), DuoBarEdge.unknown),
+          true,
+        ),
+        (const _Viewport('short', Size(560, 360), DuoBarEdge.unknown), true),
+      ]) {
+        JourneyHeader? selected;
+        final frame = await pumpPicker(
+          tester,
+          viewport,
+          onJourneySelected: (journey) async => selected = journey,
+        );
+        final panel = tester.getRect(find.byType(AppDialogSurface));
+        final split = frame.mapPanelSplit;
+        final padding = frame.pickerFitPadding(collapsed: false);
+        expect(panel, frame.pickerBoundsFor(split));
+        expect(
+          padding.deflateRect(Offset.zero & frame.size).overlaps(panel),
+          isFalse,
+        );
+        if (split == null) {
+          expect(
+            panel.top - frame.safeBounds.top,
+            greaterThanOrEqualTo(StyleConstants.minimumMapExtent),
+          );
+        }
+        // Resizing can preserve the previous viewport's scroll position.
+        listScroll(tester).jumpTo(0);
+        await tester.pumpAndSettle();
+        final bar = find.ancestor(
+          of: list,
+          matching: find.byType(RawScrollbar),
+        );
+        await tester.dragFrom(
+          scrollbarThumbStart(tester, bar),
+          Offset(0, tester.getSize(bar).height),
+        );
+        await tester.pumpAndSettle();
+        if (stacked) {
+          expect(calendar.hitTestable(), findsNothing);
+        }
+        await tap(tester, tiles.last);
+        expect(selected?.id, 'fixture');
+        expect(tester.takeException(), isNull);
+      }
+      fixtureApi.journeyCount = 0;
+      await calendarController(tester, skipOffstage: false).refresh();
       await tester.pumpAndSettle();
-      final row = find
-          .descendant(
-            of: find.byType(JourneyBody),
-            matching: find.byType(LabelTile),
-          )
-          .first;
-      expect(row.hitTestable(), findsOneWidget);
-      await tester.tap(row);
+      final emptyDescription = find.text(
+        tr('journey.list.empty_all_description'),
+      );
+      await tester.ensureVisible(emptyDescription);
       await tester.pumpAndSettle();
-      expect(selected?.id, 'fixture');
+      expect(emptyDescription.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
-    },
-    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
-  );
+    }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
+    testWidgets(
+      'journey picker collapses to a pill and preserves its state on reopen',
+      (tester) async {
+        fixtureApi.journeyCount = 25;
+        var mapTaps = 0;
+        await pumpPicker(
+          tester,
+          phone,
+          onJourneySelected: flow.open,
+          onMapTap: () => mapTaps++,
+        );
+        final header = find.byKey(const ValueKey('map-panel-header'));
+        final toggle = find.byKey(const ValueKey('map-panel-toggle'));
+        final expandedCenter = tester.getCenter(header);
+        final controller = calendarController(tester);
+        final selectedDate = controller.selectedDate;
+        listScroll(tester).jumpTo(48);
+        await tester.pumpAndSettle();
+
+        await tap(tester, toggle);
+        expect(find.text(tr('common.expand_all')), findsOneWidget);
+        expect(calendar, findsNothing);
+        expect(find.byType(RawScrollbar), findsNothing);
+        await tester.tapAt(expandedCenter);
+        expect(mapTaps, 1);
+
+        await tap(tester, toggle);
+        expect(find.text(tr('common.expand_all')), findsNothing);
+        expect(calendarController(tester), same(controller));
+        expect(controller.selectedDate, selectedDate);
+        expect(listScroll(tester).offset, 48);
+        expect(tester.takeException(), isNull);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+    );
+
+    const textScale = 1.8;
+    testWidgets(
+      'Chinese picker retains its mode and reachable rows after resizing at $textScale',
+      (tester) async {
+        final portrait = _Viewport(
+          'inner-portrait',
+          const Size(669, 951),
+          DuoBarEdge.horizontal,
+          padding: const EdgeInsets.fromLTRB(0, 24, 0, 34),
+          textScale: textScale,
+        );
+        JourneyHeader? selected;
+        await pumpPicker(
+          tester,
+          portrait,
+          locale: const Locale('zh', 'CN'),
+          onJourneySelected: (journey) async => selected = journey,
+        );
+        final controller = calendarController(tester);
+        final date = controller.selectedDate;
+        final next = find.descendant(
+          of: calendar,
+          matching: find.byIcon(Icons.chevron_right),
+        );
+        await tester.ensureVisible(next);
+        await tester.pumpAndSettle();
+        expect(next.hitTestable(), findsOneWidget);
+        final year = find
+            .descendant(
+              of: calendar,
+              matching: find.byType(AppCalendarModePicker),
+            )
+            .first;
+        await tester.ensureVisible(year);
+        await tester.pumpAndSettle();
+        await tap(tester, year);
+        expect(
+          tester
+              .widget<CalendarDatePicker2>(find.byType(CalendarDatePicker2))
+              .config
+              .calendarViewMode,
+          CalendarDatePicker2Mode.year,
+        );
+        await pumpPicker(
+          tester,
+          _Viewport(
+            'keyboard',
+            Size(500, portrait.size.height),
+            portrait.edge,
+            padding: portrait.padding,
+            keyboard: 300,
+            textScale: textScale,
+          ),
+          locale: const Locale('zh', 'CN'),
+          onJourneySelected: (journey) async => selected = journey,
+        );
+        expect(calendarController(tester), same(controller));
+        expect(controller.selectedDate, date);
+        expect(
+          tester
+              .widget<CalendarDatePicker2>(find.byType(CalendarDatePicker2))
+              .config
+              .calendarViewMode,
+          CalendarDatePicker2Mode.year,
+        );
+        final position = listScroll(tester).position;
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(tiles.first.hitTestable(), findsOneWidget);
+        await tap(tester, tiles.first);
+        expect(selected?.id, 'fixture');
+        expect(tester.takeException(), isNull);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+    );
+  });
 
   group('layer popup', () {
     final button = find.byType(LayerButton);
@@ -931,7 +1004,7 @@ void main() {
     await tester.pumpAndSettle();
     final timeSurface = find.descendant(
       of: find.byWidgetPredicate((widget) => widget is WoltModalSheet),
-      matching: find.byType(JourneyInfoPanelSurface),
+      matching: find.byType(MapPanelSurface),
     );
     _expectModalFits(tester, tabletop, timeSurface);
     await _pumpScene(
@@ -1026,7 +1099,7 @@ Widget _editorModeBar(
 Widget _editingCard(AppLayout _) {
   final date = DateTime.now();
   return MapOverlayPanel.detail(
-    child: JourneyInfoPanelSurface(
+    child: MapPanelSurface(
       child: SingleChildScrollView(
         child: JourneyDetailCard(
           journey: JourneyHeader(
@@ -1221,10 +1294,8 @@ Future<AppLayout> _pumpScene(
                                   trackingMode: TrackingMode.off,
                                   onTrackingPressed: () {},
                                 ),
-                                _OverlayMode.journeys => JourneyOverlay(
-                                  onJourneySelected: (_) async {},
-                                  isLoading: false,
-                                  refreshRevision: 0,
+                                _OverlayMode.journeys => const JourneyOverlay(
+                                  child: JourneyBody(onJourneySelected: null),
                                 ),
                               },
                           if (navigationVisible)

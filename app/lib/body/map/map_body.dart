@@ -4,8 +4,8 @@ import 'dart:convert';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:json_annotation/json_annotation.dart';
-import 'package:memolanes/body/achievement/achievement_panel_layout.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
+import 'package:memolanes/body/journey/journey_body.dart';
 import 'package:memolanes/body/journey/list/journey_list_controller.dart'
     show JourneyDayMap;
 import 'package:memolanes/body/map/overlay/journey_overlay.dart';
@@ -374,16 +374,16 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
       mapRendererProxy: proxy,
       initialMapView: _roughMapView,
       flyToBounds: journeyMap?.$2,
-      boundsPadding:
-          split?.mapPadding ??
-          (previewingDay ? layout.pickerMapFitPadding : null),
+      boundsPadding: previewingDay
+          ? layout.pickerFitPadding(collapsed: widget.journeys.pickerCollapsed)
+          : split?.mapPadding,
       achievementRegion: regions == null || regions.cameraRevision == 0
           ? null
           : (
               revision: regions.cameraRevision,
               outline: regions.outline,
               loading: regions.isGeometryLoading,
-              padding: layout.achievementFitPadding(regions.collapsed),
+              padding: layout.pickerFitPadding(collapsed: regions.collapsed),
             ),
       flyToView: _returnFromJourneys,
       overlayPanel: session != null && split == null ? _detailPanelKey : null,
@@ -434,10 +434,7 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
       case MapMode.journeys:
         final session = widget.journeys.session;
         return JourneyOverlay(
-          onJourneySelected: _openJourneyDetails,
-          onDayMap: (map) => setState(() => _dayMap = map),
-          isLoading: widget.journeys.phase == JourneyPhase.opening,
-          refreshRevision: widget.journeys.pickerRevision,
+          controller: widget.journeys,
           detail: session == null
               ? null
               : JourneyDetailOverlay(
@@ -448,6 +445,11 @@ class MapBodyState extends State<MapBody> with WidgetsBindingObserver {
                       ? _screenshotButton()
                       : null,
                 ),
+          child: JourneyBody(
+            onJourneySelected: _openJourneyDetails,
+            onDayMap: (map) => setState(() => _dayMap = map),
+            refreshRevision: widget.journeys.pickerRevision,
+          ),
         );
     }
   }

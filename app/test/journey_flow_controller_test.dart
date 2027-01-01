@@ -112,6 +112,29 @@ void main() {
     expect(flow.pickerRevision, 1);
   });
 
+  test('picker collapse handles back and resets on open and leave', () async {
+    expect(flow.pickerCollapsed, isFalse);
+    flow.togglePickerCollapsed();
+    expect(flow.pickerCollapsed, isTrue);
+    expect(flow.requestBack(), JourneyBackResult.handled);
+    expect(flow.pickerCollapsed, isFalse);
+    expect(flow.requestBack(), JourneyBackResult.unhandled);
+
+    flow.togglePickerCollapsed();
+    expect(flow.pickerCollapsed, isTrue);
+    expect(flow.leave(), isTrue);
+    expect(flow.pickerCollapsed, isFalse);
+
+    flow.togglePickerCollapsed();
+    final opening = flow.open(journey);
+    expect(flow.pickerCollapsed, isFalse);
+    flow.togglePickerCollapsed();
+    expect(flow.pickerCollapsed, isFalse);
+    backend.requests.last.complete((_MapRenderer(), null));
+    await opening;
+    expect(flow.pickerCollapsed, isFalse);
+  });
+
   test('disposing a flow invalidates outstanding loads', () async {
     final disposedFlow = JourneyFlowController();
     final opening = disposedFlow.open(journey);

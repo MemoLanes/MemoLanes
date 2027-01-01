@@ -143,7 +143,9 @@
     "continue": "继续",
     "select_year": "选择年份",
     "select_month": "选择月份",
-    "save_confirm": "是否保存？"
+    "save_confirm": "是否保存？",
+    "collapse_card": "收起卡片",
+    "expand_all": "展开全部"
   },
   "startup_error": {
     "map_initialization_failed": "地图初始化失败，请重启应用后重试。",
@@ -331,8 +333,6 @@
   },
   "achievement": {
     "title": "成就",
-    "collapse": "收起卡片",
-    "expand": "展开全部",
     "area_units": {
       "square_meters": "m²",
       "square_kilometers": "km²",

@@ -1,5 +1,32 @@
 import 'package:flutter/widgets.dart';
 import 'package:memolanes/common/app_layout.dart';
+import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/constants/style_constants.dart';
+import 'package:memolanes/theme/app_colors.dart';
+
+class MapPanelSurface extends StatelessWidget {
+  const MapPanelSurface({
+    super.key,
+    required this.child,
+    this.backgroundAlpha = 0.84,
+  });
+
+  final Widget child;
+  final double backgroundAlpha;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppDialogSurface(
+      style: AppDialogSurfaceStyle.glass,
+      glassBackgroundAlpha: backgroundAlpha,
+      shadowAlpha: context.appColors.mapOverlayShadowAlpha,
+      shadowBlurRadius: StyleConstants.mapOverlayShadowBlurRadius,
+      shadowSpreadRadius: StyleConstants.mapOverlayShadowSpreadRadius,
+      shadowOffset: StyleConstants.mapOverlayShadowOffset,
+      child: child,
+    );
+  }
+}
 
 enum _PanelKind { picker, detail, controls, toolbar }
 
@@ -82,7 +109,7 @@ class MapOverlayPanelState extends State<MapOverlayPanel> {
     }
     final split = widget.split;
     final bounds = switch (widget._kind) {
-      _PanelKind.picker => split?.panel ?? layout.pickerBounds,
+      _PanelKind.picker => layout.pickerBoundsFor(split),
       _PanelKind.detail => split?.detail ?? layout.detailBounds,
       _PanelKind.toolbar => layout.toolbarBoundsFor(widget.minimumHeight),
       _PanelKind.controls => throw StateError('Controls use natural height'),
