@@ -256,6 +256,7 @@ export class CanvasMeshLayer implements CustomLayerInterface {
     let offset = 0;
     try {
       for (const chart of charts) {
+        if (chart.vertexCount === 0) continue;
         const image = this.getImage(chart.plane);
         gl.bindTexture(gl.TEXTURE_2D, chart.texture);
         if (image && image !== chart.uploaded) {
