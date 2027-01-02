@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/achievement/achievement_body.dart';
-import 'package:memolanes/body/achievement/achievement_panel_layout.dart';
 import 'package:memolanes/body/achievement/achievement_region_explorer_controller.dart';
 import 'package:memolanes/body/achievement/shared/achievement_common.dart';
 import 'package:memolanes/common/achievement_regions.dart';
@@ -12,7 +14,9 @@ import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/app_navigation_shell.dart';
 import 'package:memolanes/common/component/cards/empty_state_card.dart';
+import 'package:memolanes/common/component/scroll_views/scrollbar.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/constants/style_constants.dart';
 import 'package:memolanes/src/rust/api/achievement.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:provider/provider.dart';
@@ -20,14 +24,13 @@ import 'package:provider/provider.dart';
 import 'support/achievement_region_fixtures.dart';
 import 'support/localized_test_app.dart';
 import 'support/no_location_gps.dart';
+import 'support/scrollbar.dart';
 
 const _country = GeoEntityId(field0: 1);
 const _province = GeoEntityId(field0: 2);
 const _locked = GeoEntityId(field0: 3);
-const _header = ValueKey('achievement-panel-header');
-const _toggle = ValueKey('achievement-panel-toggle');
-const _fade = ValueKey('achievement-top-fade');
-const _bottomFade = ValueKey('achievement-bottom-fade');
+const _header = ValueKey('map-panel-header');
+const _toggle = ValueKey('map-panel-toggle');
 
 class _Api extends Fake implements RustLibApi {
   @override
@@ -112,6 +115,47 @@ extension on WidgetTester {
   }
 }
 
+Future<void> _expectScrollFades(
+  WidgetTester tester, {
+  Finder? fade,
+  bool top = false,
+  bool bottom = false,
+}) async {
+  // Apply the panel's mask to a solid strip so list padding and text don't
+  // affect the alpha samples.
+  final mask = tester.renderObject<RenderShaderMask>(
+    fade ?? find.byType(MlScrollFade),
+  );
+  const bounds = Rect.fromLTWH(0, 0, 1, 64);
+  ui.Shader? shader;
+  ui.Picture? picture;
+  ui.Image? image;
+  try {
+    shader = mask.shaderCallback(bounds);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+      ..drawRect(bounds, Paint())
+      ..drawRect(
+        bounds,
+        Paint()
+          ..shader = shader
+          ..blendMode = mask.blendMode,
+      );
+    picture = recorder.endRecording();
+    final renderedImage = picture.toImageSync(1, 64);
+    image = renderedImage;
+    final bytes = (await tester.runAsync(() => renderedImage.toByteData()))!;
+    int alpha(int y) => bytes.getUint8(4 * y + 3);
+    expect(alpha(0) < 255, top, reason: 'top fade');
+    expect(alpha(32), 255);
+    expect(alpha(63) < 255, bottom, reason: 'bottom fade');
+  } finally {
+    image?.dispose();
+    picture?.dispose();
+    shader?.dispose();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -134,7 +178,10 @@ void main() {
     await tester.drag(header, const Offset(0, 120));
     await tester.pumpAndSettle();
     expect(controller.collapsed, isTrue);
-    expect(find.text('Expand all'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.text('Expand all')),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
     expect(find.text('Achievements'), findsNothing);
     expect(tester.getCenter(header).dx, expandedCenter.dx);
     expect(tester.getCenter(header).dy, greaterThan(expandedCenter.dy));
@@ -146,6 +193,35 @@ void main() {
     expect(controller.collapsed, isFalse);
     expect(tester.getCenter(header), expandedCenter);
     expect(controller.cameraRevision, 0);
+  });
+
+  testWidgets('keyboard reopens the card without activating hidden regions', (
+    tester,
+  ) async {
+    final controller = await _pumpPanel(tester);
+    controller.select(_country);
+    await tester.pumpAndSettle();
+    final row = Focus.of(tester.element(find.text('Ontario')));
+    row.requestFocus();
+    await tester.pumpAndSettle();
+    expect(row.hasPrimaryFocus, isTrue);
+
+    await tester.tapAndSettle(find.byKey(_toggle));
+    expect(row.hasFocus, isFalse);
+    expect(row.canRequestFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(Focus.of(tester.element(find.text('Expand all'))).hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(controller.collapsed, isFalse);
+    expect(controller.selectedId, _country);
+
+    row.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(controller.selectedId, _province);
   });
 
   testWidgets('the panel reverses smoothly without resizing the list', (
@@ -195,13 +271,11 @@ void main() {
     tester,
   ) async {
     final controller = await _pumpPanel(tester);
-    final top = find.byKey(_fade);
-    final bottom = find.byKey(_bottomFade);
+    final fade = find.byType(MlScrollFade);
     final area = find.text('Explored Area');
     ScrollPosition position() => Scrollable.of(tester.element(area)).position;
 
-    expect(top, findsNothing);
-    expect(bottom, findsOneWidget);
+    await _expectScrollFades(tester, bottom: true);
     position().jumpTo(48);
     await tester.pumpAndSettle();
     controller.toggleCollapsed();
@@ -209,19 +283,22 @@ void main() {
     controller.toggleCollapsed();
     await tester.pumpAndSettle();
     expect(position().pixels, 48);
-    expect(top, findsOneWidget);
+    await _expectScrollFades(tester, top: true, bottom: true);
 
-    // A gesture starting on the fade should still reach the list.
-    await tester.dragFrom(tester.getCenter(top), const Offset(0, 110));
+    // A gesture starting on the faded edge should still reach the list.
+    await tester.dragFrom(
+      tester.getRect(fade).topCenter + const Offset(0, 8),
+      const Offset(0, 110),
+    );
     await tester.pumpAndSettle();
-    expect(top, findsNothing);
+    expect(position().pixels, 0);
+    await _expectScrollFades(tester, bottom: true);
     position().jumpTo(position().maxScrollExtent);
     await tester.pumpAndSettle();
-    expect(bottom, findsNothing);
+    await _expectScrollFades(tester, top: true);
     controller.showCountryRanking();
     await tester.pumpAndSettle();
-    expect(top, findsNothing);
-    expect(bottom, findsNothing);
+    await _expectScrollFades(tester);
   });
 
   testWidgets(
@@ -238,17 +315,16 @@ void main() {
       await tester.pumpAndSettle();
       controller.select(_country);
       await tester.pumpAndSettle();
-      final fade = find.byKey(_fade);
-      final listTop = tester.getTopLeft(find.byType(AchievementScrollFade)).dy;
-      expect(fade, findsNothing);
-      expect(find.byKey(_bottomFade), findsOneWidget);
+      final fade = find.byType(MlScrollFade);
+      final listTop = tester.getTopLeft(fade).dy;
+      await _expectScrollFades(tester, bottom: true);
       expect(
         listTop,
         greaterThan(tester.getBottomLeft(find.byKey(_header)).dy),
       );
       Scrollable.of(tester.element(sort)).position.jumpTo(40);
       await tester.pumpAndSettle();
-      expect(tester.getTopLeft(fade).dy, listTop);
+      await _expectScrollFades(tester, top: true, bottom: true);
 
       await tester.tapAndSettle(find.text('Province 2'));
       expect(sort, findsNothing);
@@ -258,11 +334,11 @@ void main() {
 
       controller.requestBack();
       await tester.pumpAndSettle();
-      expect(fade, findsNothing);
+      await _expectScrollFades(tester);
       controller.select(_country);
       await tester.pumpAndSettle();
       expect(Scrollable.of(tester.element(sort)).position.pixels, 40);
-      expect(tester.getTopLeft(fade).dy, listTop);
+      await _expectScrollFades(tester, top: true, bottom: true);
     },
   );
 
@@ -271,10 +347,6 @@ void main() {
   ) async {
     final controller = await _pumpPanel(tester);
     final bar = find.byType(RawScrollbar);
-    final scrollbar = tester.widget<RawScrollbar>(bar);
-    final direction = Directionality.of(tester.element(bar));
-    final inset = scrollbar.padding!.resolve(direction).right;
-    final thickness = scrollbar.thickness!;
     final header = find.byKey(_header);
     final headerPosition = tester.getCenter(header);
     final area = find.text('Explored Area');
@@ -282,7 +354,7 @@ void main() {
 
     // Drag the thumb down. A content drag in this direction would stay at zero.
     await tester.dragFrom(
-      tester.getTopRight(bar) + Offset(-inset - thickness / 2, 36),
+      scrollbarThumbStart(tester, bar),
       const Offset(0, 90),
     );
     await tester.pumpAndSettle();
@@ -378,7 +450,7 @@ void main() {
           'Subdivision statistics are not yet available for this region.';
       expect(find.widgetWithText(EmptyStateCard, message), findsOneWidget);
       expect(find.text(message).hitTestable(), findsOneWidget);
-      expect(find.byKey(_bottomFade), findsNothing);
+      await _expectScrollFades(tester);
       await tester.tapAndSettle(find.byIcon(Icons.arrow_back_ios_new));
       expect(find.text(message), findsNothing);
       expect(find.text(sibling), findsOneWidget);
@@ -418,6 +490,17 @@ void main() {
       );
       controller.select(_country);
       await tester.pumpAndSettle();
+      final header = find.byKey(_header);
+      final layout = AppLayoutScope.of(tester.element(header));
+      final panelTop = tester.getTopLeft(header).dy;
+      final map = layout
+          .pickerFitPadding(collapsed: false)
+          .deflateRect(Offset.zero & layout.size);
+      expect(
+        panelTop - layout.safeBounds.top,
+        greaterThanOrEqualTo(StyleConstants.minimumMapExtent),
+      );
+      expect(map.bottom, lessThan(panelTop));
       final name = find.text('加拿大');
       final rate = find.text('0.010%');
       final back = find.byIcon(Icons.arrow_back_ios_new).hitTestable();
@@ -505,8 +588,8 @@ void main() {
 
     final header = find.byKey(_header);
     final layout = AppLayoutScope.of(tester.element(header));
-    final expandedPadding = layout.achievementFitPadding(false);
-    final collapsedPadding = layout.achievementFitPadding(true);
+    final expandedPadding = layout.pickerFitPadding(collapsed: false);
+    final collapsedPadding = layout.pickerFitPadding(collapsed: true);
     expect(collapsedPadding.bottom, lessThan(expandedPadding.bottom));
     for (final collapsed in [true, false]) {
       final revision = controller.cameraRevision;
@@ -571,7 +654,7 @@ void main() {
     await tester.tapAndSettle(find.text('Canada'));
     expect(controller.outline?.entityId, _country);
     expect(tester.getRect(surface), split.panel);
-    expect(layout.achievementFitPadding(false), split.mapPadding);
+    expect(layout.pickerFitPadding(collapsed: false), split.mapPadding);
     final viewport = Offset.zero & layout.size;
     final visible = split.mapPadding.deflateRect(viewport);
     await tester.tapAt(visible.center);
@@ -580,7 +663,9 @@ void main() {
     await tester.tapAndSettle(find.byKey(_toggle));
     final button = tester.getRect(header);
     expect(button.bottomCenter, split.panel.bottomCenter);
-    final fullMap = layout.achievementFitPadding(true).deflateRect(viewport);
+    final fullMap = layout
+        .pickerFitPadding(collapsed: true)
+        .deflateRect(viewport);
     expect(fullMap.width, greaterThan(visible.width));
     expect(fullMap.overlaps(button), isFalse);
     expect(controller.canTakeScreenshot, isTrue);
@@ -594,7 +679,7 @@ void main() {
     await tester.pumpAndSettle();
     final portrait = AppLayoutScope.of(tester.element(header));
     expect(portrait.mapPanelSplit, isNull);
-    expect(tester.getRect(surface), portrait.achievementPanel.expanded);
+    expect(tester.getRect(surface), portrait.pickerBounds);
     expect(controller.outline?.entityId, _country);
   });
 
@@ -615,7 +700,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(560, 360));
     await tester.pumpAndSettle();
     final layout = AppLayoutScope.of(tester.element(surface));
-    final padding = layout.achievementFitPadding(false);
+    final padding = layout.pickerFitPadding(collapsed: false);
     expect(
       layout.size.height - padding.bottom,
       lessThan(tester.getTopLeft(surface).dy),
@@ -632,7 +717,10 @@ void main() {
     expect(sort, findsOneWidget);
     await tester.tapAndSettle(find.byKey(_toggle));
     expect(controller.collapsed, isTrue);
-    expect(layout.achievementFitPadding(true).bottom, lessThan(padding.bottom));
+    expect(
+      layout.pickerFitPadding(collapsed: true).bottom,
+      lessThan(padding.bottom),
+    );
     expect(controller.requestBack(), isTrue);
     expect(controller.requestBack(), isTrue);
     await tester.pumpAndSettle();
