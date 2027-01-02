@@ -4,7 +4,7 @@ use chrono::Utc;
 use memolanes_app::{
     api::api,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
-    main_db::MainDb,
+    main_db::{FinalizeJourneyResult, MainDb},
 };
 use rusqlite::Connection;
 use tempdir::TempDir;
@@ -49,7 +49,7 @@ fn recording_uses_capture_time_for_replay_and_journey_boundaries() {
             )
             .unwrap()
     };
-    let record = |fix| api::on_location_update(fix).unwrap();
+    let record = |fix| api::on_location_update(fix, false).unwrap();
     record(point(1, 0.0));
     record(point(20, 0.00002));
     assert_eq!(counts(), (2, 2));
@@ -79,29 +79,39 @@ fn recording_uses_capture_time_for_replay_and_journey_boundaries() {
     record(point(35, 0.00004));
     assert_eq!(counts(), (4, 7));
 
-    assert!(api::finalize_ongoing_journey().unwrap());
+    assert_eq!(
+        api::finalize_ongoing_journey(false).unwrap(),
+        FinalizeJourneyResult::Saved
+    );
     assert!(!api::has_ongoing_journey().unwrap());
     assert_eq!(counts(), (0, 0));
     assert_eq!(api::list_all_journeys().unwrap().len(), 1);
     record(point(50, 0.00005));
 
     // Short gaps use capture time, even though the cache is drained much later.
-    assert!(
-        !api::on_location_update(point(60, 0.00006))
+    assert_eq!(
+        api::on_location_update(point(60, 0.00006), false)
             .unwrap()
-            .previous_journey_finalized
+            .previous_journey_finalization,
+        FinalizeJourneyResult::Noop
     );
 
     let next_day = point(86_400, 0.0001);
     let mut inaccurate = next_day.clone();
     inaccurate.raw_gps_point.accuracy = Some(100.0);
-    let result = api::on_location_update(inaccurate).unwrap();
-    assert!(result.previous_journey_finalized);
+    let result = api::on_location_update(inaccurate, false).unwrap();
+    assert_eq!(
+        result.previous_journey_finalization,
+        FinalizeJourneyResult::Saved
+    );
     assert!(!api::has_ongoing_journey().unwrap());
     assert_eq!(counts(), (0, 1));
 
-    let result = api::on_location_update(next_day.clone()).unwrap();
-    assert!(!result.previous_journey_finalized);
+    let result = api::on_location_update(next_day.clone(), false).unwrap();
+    assert_eq!(
+        result.previous_journey_finalization,
+        FinalizeJourneyResult::Noop
+    );
     assert_eq!(api::list_all_journeys().unwrap().len(), 2);
     assert_eq!(counts(), (1, 2));
     record(next_day);
@@ -114,7 +124,7 @@ fn recording_uses_capture_time_for_replay_and_journey_boundaries() {
          BEGIN SELECT RAISE(ABORT, 'injected point failure'); END;",
         )
         .unwrap();
-    assert!(api::on_location_update(point(172_800, 0.0002)).is_err());
+    assert!(api::on_location_update(point(172_800, 0.0002), false).is_err());
     assert_eq!(api::list_all_journeys().unwrap().len(), 3);
     assert!(!api::has_ongoing_journey().unwrap());
     assert_eq!(counts(), (0, 0));

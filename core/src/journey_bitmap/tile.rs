@@ -152,6 +152,15 @@ impl Tile {
         self.blocks.is_empty()
     }
 
+    pub(super) fn is_subset_of(&self, other: &Tile) -> bool {
+        self.iter().all(|(block_key, block)| {
+            block.is_empty()
+                || other
+                    .get(&block_key)
+                    .is_some_and(|other_block| block.is_subset_of(other_block))
+        })
+    }
+
     pub(super) fn remove_empty_blocks(&mut self) -> bool {
         let before = self.blocks.len();
         self.retain_blocks(|_, block| !block.is_empty());
@@ -435,6 +444,13 @@ impl Block {
 
     pub fn count(&self) -> u32 {
         self.data.iter().map(|x| x.count_ones()).sum()
+    }
+
+    pub(super) fn is_subset_of(&self, other: &Block) -> bool {
+        self.data
+            .iter()
+            .zip(other.data.iter())
+            .all(|(self_byte, other_byte)| self_byte & !other_byte == 0)
     }
 
     pub fn is_visited(&self, x: u8, y: u8) -> bool {

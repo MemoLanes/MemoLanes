@@ -30,6 +30,7 @@ use memolanes_app::{
     gps::RawGPSPoint,
     import_data,
     journey_header::JourneyKind,
+    main_db::FinalizeJourneyResult,
 };
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -269,9 +270,15 @@ async fn api_achievement_explored_area_and_region_contract() {
         renderer.into_inner().unwrap().get_current_area()
     };
     assert_eq!(ground_area(None), 0);
-    assert!(api::finalize_ongoing_journey().unwrap());
+    assert_eq!(
+        api::finalize_ongoing_journey(true).unwrap(),
+        FinalizeJourneyResult::Saved
+    );
     record_gpx("./tests/data/raw_gps_laojunshan.gpx");
-    assert!(api::finalize_ongoing_journey().unwrap());
+    assert_eq!(
+        api::finalize_ongoing_journey(true).unwrap(),
+        FinalizeJourneyResult::Saved
+    );
 
     // Relabel the second journey to Flight, so the layers are distinct: one
     // Default journey, one Flight journey, `All` the union of the two.

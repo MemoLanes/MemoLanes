@@ -1,7 +1,7 @@
 use memolanes_app::{
     api::api,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
-    main_db::MainDb,
+    main_db::{FinalizeJourneyResult, MainDb},
 };
 use tempdir::TempDir;
 
@@ -32,7 +32,7 @@ fn only_valid_fixes_contribute_to_the_track_and_raw_recording() {
     api::toggle_raw_data_mode(true);
     let mut db = MainDb::open(folder).unwrap();
     let first = point(1, 0.0);
-    api::on_location_update(first.clone()).unwrap();
+    api::on_location_update(first.clone(), true).unwrap();
 
     let mut invalid = Vec::new();
     for timestamp in [None, Some(i64::MAX), Some(i64::MIN)] {
@@ -59,21 +59,22 @@ fn only_valid_fixes_contribute_to_the_track_and_raw_recording() {
     future.received_timestamp_ms = BASE + 2_000;
     invalid.push(future);
     for fix in invalid {
-        assert!(
-            !api::on_location_update(fix)
+        assert_eq!(
+            api::on_location_update(fix, true)
                 .unwrap()
-                .previous_journey_finalized
+                .previous_journey_finalization,
+            FinalizeJourneyResult::Noop
         );
     }
 
     // A delayed fix keeps its capture time and follows the last valid point.
     let mut delayed = point(10, 0.00002);
     delayed.received_timestamp_ms += 2 * 86_400_000;
-    api::on_location_update(delayed.clone()).unwrap();
+    api::on_location_update(delayed.clone(), true).unwrap();
     let stationary = point(30, 0.00002);
-    api::on_location_update(stationary.clone()).unwrap();
+    api::on_location_update(stationary.clone(), true).unwrap();
     api::toggle_raw_data_mode(false);
-    api::on_location_update(point(50, 0.00002)).unwrap();
+    api::on_location_update(point(50, 0.00002), true).unwrap();
 
     let raw = db
         .with_txn(|txn| txn.get_ongoing_journey_raw_data())

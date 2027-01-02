@@ -1,5 +1,5 @@
 pub mod test_utils;
-use memolanes_app::{api::api, gps::RawGPSPoint, import_data};
+use memolanes_app::{api::api, gps::RawGPSPoint, import_data, main_db::FinalizeJourneyResult};
 use std::fs;
 use tempdir::TempDir;
 
@@ -34,7 +34,10 @@ fn basic() {
         test_utils::record_gpx_point(raw_data);
         if i == 1000 {
             assert!(api::has_ongoing_journey().unwrap());
-            assert!(api::finalize_ongoing_journey().unwrap());
+            assert_eq!(
+                api::finalize_ongoing_journey(true).unwrap(),
+                FinalizeJourneyResult::Saved
+            );
         }
     }
 
@@ -54,9 +57,15 @@ fn basic() {
     }
 
     assert!(api::has_ongoing_journey().unwrap());
-    assert!(api::finalize_ongoing_journey().unwrap());
+    assert_eq!(
+        api::finalize_ongoing_journey(true).unwrap(),
+        FinalizeJourneyResult::Saved
+    );
     assert!(!api::has_ongoing_journey().unwrap());
-    assert!(!api::finalize_ongoing_journey().unwrap());
+    assert_eq!(
+        api::finalize_ongoing_journey(true).unwrap(),
+        FinalizeJourneyResult::Noop
+    );
 
     for raw_data in remaining_elements {
         test_utils::record_gpx_point(raw_data);

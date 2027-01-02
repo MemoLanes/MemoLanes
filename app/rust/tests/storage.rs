@@ -1,15 +1,15 @@
 pub mod test_utils;
 use crate::test_utils::{draw_line1, draw_line2, draw_line3};
 use chrono::NaiveDate;
-use memolanes_app::main_db::NewJourney;
+use memolanes_app::main_db::{FinalizeJourneyResult, NewJourney};
 use memolanes_app::{
     cache_db::LayerKind,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor::ProcessResult,
-    journey_bitmap::JourneyBitmap,
+    journey_bitmap::{area, JourneyBitmap},
     journey_data::JourneyData,
     journey_header::JourneyKind,
-    storage::Storage,
+    storage::{Storage, DROP_COVERED_JOURNEY_MAX_AREA_CM2},
 };
 use std::fs;
 use tempdir::TempDir;
@@ -63,7 +63,10 @@ fn storage_for_main_map_renderer() {
         assert_map(true, &first);
         assert_map(false, &empty);
 
-        assert!(storage.finalize_ongoing_journey().unwrap());
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Saved
+        );
         assert_map(false, &first);
         assert_map(true, &first);
 
@@ -84,14 +87,20 @@ fn storage_for_main_map_renderer() {
             second
         );
 
-        assert!(storage.finalize_ongoing_journey().unwrap());
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Saved
+        );
         assert_map(false, &combined);
         assert_map(true, &combined);
         assert!(storage
             .get_latest_bitmap_for_main_map_renderer(&None, true)
             .unwrap()
             .is_empty());
-        assert!(!storage.finalize_ongoing_journey().unwrap());
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Noop
+        );
         assert_map(true, &combined);
     });
 }
@@ -178,9 +187,15 @@ fn raw_data_mode_controls_capture_and_finalization() {
                     Ok(())
                 })
                 .unwrap();
-            assert!(storage.finalize_ongoing_journey().unwrap());
+            assert_eq!(
+                storage.finalize_ongoing_journey(true).unwrap(),
+                FinalizeJourneyResult::Saved
+            );
             assert_eq!(notifications.load(Ordering::Relaxed), 1);
-            assert!(!storage.finalize_ongoing_journey().unwrap());
+            assert_eq!(
+                storage.finalize_ongoing_journey(true).unwrap(),
+                FinalizeJourneyResult::Noop
+            );
             assert_eq!(notifications.load(Ordering::Relaxed), 1);
             storage
                 .with_db_txn(|txn| {
@@ -225,6 +240,188 @@ fn raw_data_mode_persists_across_restarts() {
     drop(storage);
 
     assert!(!init().get_raw_data_mode());
+}
+
+fn bitmap_with_point(longitude: f64, latitude: f64) -> JourneyBitmap {
+    let mut bitmap = JourneyBitmap::new();
+    bitmap
+        .edit()
+        .add_line(longitude, latitude, longitude, latitude);
+    bitmap
+}
+
+fn record_point(storage: &Storage, longitude: f64, latitude: f64, process_result: ProcessResult) {
+    let timestamp_ms = 1_697_349_115_000;
+    storage
+        .record_gps_data(
+            &ExtendedRawGPSPoint {
+                received_timestamp_ms: timestamp_ms,
+                raw_gps_point: RawGPSPoint {
+                    point: Point {
+                        latitude,
+                        longitude,
+                    },
+                    timestamp_ms: Some(timestamp_ms),
+                    accuracy: None,
+                    altitude: None,
+                    speed: None,
+                },
+            },
+            process_result,
+        )
+        .unwrap();
+}
+
+fn insert_bitmap_history(storage: &Storage, kind: JourneyKind, bitmap: JourneyBitmap) {
+    storage
+        .with_db_txn(|txn| {
+            test_utils::insert_bitmap_journey(
+                txn,
+                NaiveDate::from_ymd_opt(2023, 10, 15).unwrap(),
+                kind,
+                bitmap,
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn discarded_journey_clears_raw_points_and_notifies_after_commit() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let (longitude, latitude) = (121.4737, 31.2304);
+    setup_storage_for_test(|mut storage| {
+        let history = bitmap_with_point(longitude, latitude);
+        assert!(area::journey_bitmap_area_cm2(&history, None) <= DROP_COVERED_JOURNEY_MAX_AREA_CM2);
+        insert_bitmap_history(&storage, JourneyKind::DefaultKind, history.clone());
+        storage.toggle_raw_data_mode(true);
+        record_point(&storage, longitude, latitude, ProcessResult::Append);
+        assert!(!storage
+            .with_db_txn(|txn| txn.get_ongoing_journey_raw_data())
+            .unwrap()
+            .is_empty());
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let callback_notifications = notifications.clone();
+        storage.set_finalized_journey_changed_callback(Box::new(move |storage| {
+            // Re-entering Storage verifies the callback runs after the
+            // committed cleanup and outside the database lock.
+            storage
+                .with_db_txn(|txn| {
+                    assert!(txn.get_ongoing_journey(None)?.is_none());
+                    assert!(txn.get_ongoing_journey_raw_data()?.is_empty());
+                    assert_eq!(txn.query_journeys(None, None, None)?.len(), 1);
+                    Ok(())
+                })
+                .unwrap();
+            callback_notifications.fetch_add(1, Ordering::Relaxed);
+        }));
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Discarded
+        );
+        assert_eq!(notifications.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            storage
+                .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), true)
+                .unwrap(),
+            history
+        );
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Noop
+        );
+        assert_eq!(notifications.load(Ordering::Relaxed), 1);
+
+        // Ignored raw-only points are cleaned up as Noop without notifying.
+        record_point(&storage, longitude, latitude, ProcessResult::Ignore);
+        assert_eq!(
+            storage.finalize_ongoing_journey(false).unwrap(),
+            FinalizeJourneyResult::Noop
+        );
+        assert!(storage
+            .with_db_txn(|txn| txn.get_ongoing_journey_raw_data())
+            .unwrap()
+            .is_empty());
+        assert_eq!(notifications.load(Ordering::Relaxed), 1);
+    });
+}
+
+#[test]
+fn finalize_keeps_journeys_outside_the_duplicate_policy() {
+    let small_history = bitmap_with_point(0.0, 85.0);
+    let partial_candidate = bitmap_with_point(0.0002, 85.0);
+    assert!(
+        area::journey_bitmap_area_cm2(&small_history, None) <= DROP_COVERED_JOURNEY_MAX_AREA_CM2
+    );
+    assert!(
+        area::journey_bitmap_area_cm2(&partial_candidate, None)
+            <= DROP_COVERED_JOURNEY_MAX_AREA_CM2
+    );
+    assert!(!partial_candidate.is_subset_of(&small_history));
+    let mut overlap = partial_candidate.clone();
+    overlap.edit().intersection(&small_history);
+    assert!(!overlap.is_empty());
+    let mut large_history = JourneyBitmap::new();
+    large_history.edit().add_line(0.0, 0.0, 0.01, 0.0);
+    assert!(
+        area::journey_bitmap_area_cm2(&large_history, None) > DROP_COVERED_JOURNEY_MAX_AREA_CM2
+    );
+
+    for (name, points, history, drop_enabled) in [
+        ("new coverage", vec![(0.0002, 85.0)], None, true),
+        (
+            "partial coverage",
+            vec![(0.0002, 85.0)],
+            Some((JourneyKind::DefaultKind, small_history.clone())),
+            true,
+        ),
+        (
+            "feature disabled",
+            vec![(0.0, 85.0)],
+            Some((JourneyKind::DefaultKind, small_history.clone())),
+            false,
+        ),
+        (
+            "flight history only",
+            vec![(0.0, 85.0)],
+            Some((JourneyKind::Flight, small_history)),
+            true,
+        ),
+        (
+            "large covered trip",
+            vec![(0.0, 0.0), (0.01, 0.0)],
+            Some((JourneyKind::DefaultKind, large_history)),
+            true,
+        ),
+    ] {
+        setup_storage_for_test(|storage| {
+            let expected_count = if let Some((kind, bitmap)) = history {
+                insert_bitmap_history(&storage, kind, bitmap);
+                2
+            } else {
+                1
+            };
+            for (longitude, latitude) in points {
+                record_point(&storage, longitude, latitude, ProcessResult::Append);
+            }
+            assert_eq!(
+                storage.finalize_ongoing_journey(drop_enabled).unwrap(),
+                FinalizeJourneyResult::Saved,
+                "{name}"
+            );
+            assert_eq!(
+                storage
+                    .with_db_txn(|txn| txn.query_journeys(None, None, None))
+                    .unwrap()
+                    .len(),
+                expected_count,
+                "{name}"
+            );
+        });
+    }
 }
 
 fn assert_cache(storage: &Storage, default: &JourneyBitmap, flight: &JourneyBitmap) {

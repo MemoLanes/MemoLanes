@@ -6,11 +6,13 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:memolanes/common/journey_idle_timer.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/common/recording/location_recording.dart';
 import 'package:memolanes/common/recording_health_service.dart';
 import 'package:memolanes/common/service/location/last_known_location.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
 import 'package:memolanes/common/service/location/location_service_factory.dart';
 import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/src/rust/main_db.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:mutex/mutex.dart';
@@ -161,21 +163,28 @@ class GpsManager extends ChangeNotifier {
       await _m.protect(() async {
         if (recordingStatus == GpsRecordingStatus.none || !isCurrent()) return;
         await _locationService.flushRecording();
-        final finalized = isCurrent() && await api.tryAutoFinalizeJourney();
-        if (finalized) await _handleIdleFinalization();
+        if (!isCurrent()) return;
+        final result = await api.tryAutoFinalizeJourney(
+          dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
+        );
+        if (result != FinalizeJourneyResult.noop) {
+          await _handleIdleFinalization(result);
+        }
       });
     } catch (error, stackTrace) {
       log.error("[GpsManager] idle finalization failed: $error", stackTrace);
     }
   }
 
-  Future<void> _handleIdleFinalization() async {
+  Future<void> _handleIdleFinalization(FinalizeJourneyResult result) async {
     if (recordingStatus == GpsRecordingStatus.paused) {
       recordingStatus = GpsRecordingStatus.none;
       notifyListeners();
       await _syncInternalStateWithoutLock();
     }
-    _showJourneySaved();
+    if (result == FinalizeJourneyResult.saved) {
+      _showJourneySaved();
+    }
   }
 
   void _showJourneySaved() {
@@ -185,6 +194,7 @@ class GpsManager extends ChangeNotifier {
   }
 
   void _notifyJourneyFinalized() {
+    if (_journeyFinalizedController.isClosed) return;
     _journeyFinalizedController.add(null);
   }
 
@@ -403,12 +413,18 @@ class GpsManager extends ChangeNotifier {
       );
 
       if (needToFinalize) {
-        if (await api.finalizeOngoingJourney()) {
-          Fluttertoast.showToast(msg: tr("journey.finalize_saved"));
-        } else {
-          Fluttertoast.showToast(msg: tr("journey.finalize_empty"));
+        final result = await api.finalizeOngoingJourney(
+          dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
+        );
+        final messageKey = switch (result) {
+          FinalizeJourneyResult.saved => "journey.finalize_saved",
+          FinalizeJourneyResult.discarded => "journey.finalize_discarded",
+          FinalizeJourneyResult.noop => "journey.finalize_empty",
+        };
+        Fluttertoast.showToast(msg: tr(messageKey));
+        if (result == FinalizeJourneyResult.saved) {
+          _notifyJourneyFinalized();
         }
-        _notifyJourneyFinalized();
       }
     });
     return true;
@@ -439,8 +455,11 @@ class GpsManager extends ChangeNotifier {
             // A restored recording may still receive fixes sampled before launch.
             if (recordingStatus == GpsRecordingStatus.paused) {
               await _locationService.flushRecording();
-              if (await api.tryAutoFinalizeJourney()) {
-                await _handleIdleFinalization();
+              final result = await api.tryAutoFinalizeJourney(
+                dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
+              );
+              if (result != FinalizeJourneyResult.noop) {
+                await _handleIdleFinalization(result);
               }
             }
             await _syncInternalStateWithoutLock();
