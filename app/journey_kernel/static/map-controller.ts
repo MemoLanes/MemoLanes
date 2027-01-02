@@ -195,22 +195,9 @@ export class MapController {
     });
     this.map.on("idle", () => this.updatePolarProjectionMode());
     if (this.params.initialBounds && this.polarGlobeLocked) {
-      const bounds = this.params.initialBounds;
       // The built-in initial-bounds path shares Mercator's polar clipping.
       // Run our spherical fit before initialize() starts loading journey data.
-      this.map.once("load", () =>
-        this.fitBounds(
-          [
-            [bounds.west, bounds.south],
-            [bounds.east, bounds.north],
-          ],
-          {
-            padding: this.params.initialBoundsPadding,
-            maxZoom: MAX_MAP_ZOOM,
-            duration: 0,
-          },
-        ),
-      );
+      this.map.once("load", () => this.fitInitialBounds());
     }
     this.setupWebGLContextMonitoring();
   }
@@ -327,6 +314,13 @@ export class MapController {
   /** Start loading tiles. Use waitForDisplay() for the first usable frame. */
   async initialize(): Promise<void> {
     await this.map.once("load");
+
+    // A starting WebView can report stale or 0x0 surface dimensions before its
+    // first native layout pass. Ensure the canvas matches the container before
+    // fitting initial bounds and requesting journey tiles.
+    await this.ensureCorrectCanvasDimensions();
+    this.fitInitialBounds();
+
     this.journeyTileProvider = new JourneyTileProvider(this.map, this.params);
     this.registerParamsHooks();
     this.currentJourneyLayer = this.switchRenderingLayer();
@@ -347,9 +341,23 @@ export class MapController {
       );
     }
     this.applyMapStyle();
+  }
 
-    // A starting WebView can report stale surface dimensions.
-    await this.ensureCorrectCanvasDimensions();
+  private fitInitialBounds(): void {
+    const bounds = this.params.initialBounds;
+    if (!bounds) return;
+    this.fitBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ],
+      {
+        padding: this.params.initialBoundsPadding,
+        maxZoom: MAX_MAP_ZOOM,
+        duration: 0,
+        essential: true,
+      },
+    );
   }
 
   /**
@@ -678,6 +686,7 @@ export class MapController {
         const container = this.map.getContainer();
         const canvas = this.map.getCanvas();
         const dpr = window.devicePixelRatio || 1;
+        const hasSize = container.clientWidth > 0 && container.clientHeight > 0;
         const expectedW = Math.round(container.clientWidth * dpr);
         const expectedH = Math.round(container.clientHeight * dpr);
 
@@ -685,7 +694,7 @@ export class MapController {
         const wOk = Math.abs(canvas.width - expectedW) <= 1;
         const hOk = Math.abs(canvas.height - expectedH) <= 1;
 
-        if (!wOk || !hOk) {
+        if (!hasSize || !wOk || !hOk) {
           attempts++;
           this.map.resize();
 
