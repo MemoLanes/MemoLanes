@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:memolanes/body/journey/journey_body.dart';
 import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
 import 'package:memolanes/body/journey/list/journey_list_controller.dart';
 import 'package:memolanes/body/map/overlay/journey_detail_card.dart';
@@ -139,25 +140,24 @@ void main() {
   testWidgets('journey calendar keeps its month after closing details', (
     tester,
   ) async {
-    var showingDetail = false;
-    var revision = 0;
-    late StateSetter updateHost;
+    final flow = JourneyFlowController();
+    addTearDown(flow.dispose);
     await pumpApp(
       tester,
-      StatefulBuilder(
-        builder: (context, setState) {
-          updateHost = setState;
-          return Scaffold(
-            body: JourneyOverlay(
-              onJourneySelected: (_) async {},
-              isLoading: false,
-              refreshRevision: revision,
-              detail: showingDetail
-                  ? const ColoredBox(color: Colors.transparent)
-                  : null,
+      Scaffold(
+        body: ListenableBuilder(
+          listenable: flow,
+          builder: (_, _) => JourneyOverlay(
+            controller: flow,
+            detail: flow.session == null
+                ? null
+                : JourneyDetailOverlay(controller: flow),
+            child: JourneyBody(
+              onJourneySelected: flow.open,
+              refreshRevision: flow.pickerRevision,
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
 
@@ -167,13 +167,16 @@ void main() {
     await controller.displayMonth(SimpleDate(2023, 12, 1));
     await tester.pumpAndSettle();
 
-    updateHost(() => showingDetail = true);
+    final nextMonth = Focus.of(
+      tester.element(find.byIcon(Icons.chevron_right)),
+    );
+    expect(nextMonth.canRequestFocus, isTrue);
+    await flow.open(journey);
     await tester.pumpAndSettle();
-    updateHost(() {
-      showingDetail = false;
-      revision++;
-    });
+    expect(nextMonth.canRequestFocus, isFalse);
+    flow.requestBack();
     await tester.pumpAndSettle();
+    expect(nextMonth.canRequestFocus, isTrue);
     expect(controller.selectedDate.year, 2023);
     expect(controller.selectedDate.month, 12);
     expect(find.textContaining(RegExp(r'^Dec(ember)?$')), findsOneWidget);

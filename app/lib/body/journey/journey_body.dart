@@ -8,6 +8,7 @@ import 'package:memolanes/body/journey/list/journey_list_calendar.dart';
 import 'package:memolanes/body/journey/list/journey_list_controller.dart';
 import 'package:memolanes/body/journey/list/journey_list_empty_state.dart';
 import 'package:memolanes/common/app_haptics.dart';
+import 'package:memolanes/common/component/scroll_views/scrollbar.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
 import 'package:memolanes/common/journey_kind_visuals.dart';
@@ -52,7 +53,6 @@ class JourneyBody extends StatefulWidget {
 
 class _JourneyBodyState extends State<JourneyBody> {
   late final JourneyListController _controller;
-  final ScrollController _scrollController = ScrollController();
   // Keep the selected calendar mode/month when its viewport changes shape.
   final _calendarKey = GlobalKey();
 
@@ -80,7 +80,6 @@ class _JourneyBodyState extends State<JourneyBody> {
     _controller
       ..removeListener(_onControllerChanged)
       ..dispose();
-    _scrollController.dispose();
     super.dispose();
   }
 
@@ -93,7 +92,7 @@ class _JourneyBodyState extends State<JourneyBody> {
       return const SliverFillRemaining(
         hasScrollBody: false,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(14, 12, 14, 24),
+          padding: EdgeInsets.only(bottom: 24),
           child: JourneyListEmptyState(type: JourneyListEmptyType.all),
         ),
       );
@@ -118,7 +117,7 @@ class _JourneyBodyState extends State<JourneyBody> {
 
     final timeFormat = DateFormat('HH:mm:ss');
     return SliverPadding(
-      padding: const EdgeInsets.only(right: 12, bottom: 20),
+      padding: const EdgeInsets.only(bottom: 20),
       sliver: SliverList.builder(
         itemCount: _controller.journeyHeaders.length,
         itemBuilder: (context, index) =>
@@ -127,28 +126,17 @@ class _JourneyBodyState extends State<JourneyBody> {
     );
   }
 
-  Widget _buildJourneyScrollView({Widget? header}) {
-    return ScrollbarTheme(
-      data: ScrollbarThemeData(
-        thumbColor: WidgetStatePropertyAll(
-          context.appColors.deepGreen.withValues(alpha: 0.72),
-        ),
-        trackColor: WidgetStatePropertyAll(
-          context.appColors.softGreen.withValues(alpha: 0.88),
-        ),
-        trackBorderColor: WidgetStatePropertyAll(context.appColors.lineColor),
-      ),
-      child: Scrollbar(
-        controller: _scrollController,
-        thumbVisibility: true,
-        trackVisibility: true,
-        interactive: true,
-        thickness: 6,
-        radius: const Radius.circular(99),
-        scrollbarOrientation: ScrollbarOrientation.right,
+  Widget _buildJourneyScrollView({
+    Widget? header,
+    double topPadding = 12,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 16),
+  }) {
+    return MlScrollbar(
+      child: Padding(
+        padding: padding,
         child: CustomScrollView(
-          controller: _scrollController,
           slivers: [
+            SliverToBoxAdapter(child: SizedBox(height: topPadding)),
             if (header != null) SliverToBoxAdapter(child: header),
             _buildJourneySliver(),
           ],
@@ -239,35 +227,40 @@ class _JourneyBodyState extends State<JourneyBody> {
     }
 
     final firstDate = _controller.firstDate;
-    if (firstDate == null) return _buildJourneyScrollView();
-
     return LayoutBuilder(
       builder: (context, constraints) {
-        const widePadding = EdgeInsets.all(16);
-        // Use the card's clear width, including on portrait inner screens.
-        if (constraints.maxWidth - widePadding.horizontal >= 560) {
-          return Padding(
-            padding: widePadding,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  flex: 11,
+        if (firstDate == null) return _buildJourneyScrollView();
+        if (constraints.maxWidth - 32 < 560) {
+          // The calendar can scroll away instead of squeezing the list.
+          return _buildJourneyScrollView(
+            header: _stackedHeader(firstDate),
+            topPadding: 6,
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              flex: 11,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: MlScrollFade(
                   child: SingleChildScrollView(
                     primary: false,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                     child: _calendar(firstDate),
                   ),
                 ),
-                const SizedBox(width: 16),
-                Expanded(flex: 9, child: _buildJourneyScrollView()),
-              ],
+              ),
             ),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-          // The calendar can leave the viewport instead of squeezing the list.
-          child: _buildJourneyScrollView(header: _stackedHeader(firstDate)),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 9,
+              child: _buildJourneyScrollView(
+                padding: const EdgeInsets.only(right: 16),
+              ),
+            ),
+          ],
         );
       },
     );

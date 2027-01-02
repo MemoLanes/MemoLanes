@@ -6,6 +6,7 @@ import 'package:memolanes/common/achievement_regions.dart';
 import 'package:memolanes/common/component/cards/empty_state_card.dart';
 import 'package:memolanes/common/component/cards/option_card.dart';
 import 'package:memolanes/common/component/page_content_layout.dart';
+import 'package:memolanes/common/component/scroll_views/scrollbar.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/src/rust/achievement/region.dart' show RegionEntity;
 import 'package:memolanes/theme/app_colors.dart';
@@ -39,7 +40,7 @@ class AchievementRegionList extends StatelessWidget {
         final inline =
             summary != null &&
             summaryLimit < MediaQuery.textScalerOf(context).scale(112);
-        final list = AchievementScrollFade(
+        final list = MlScrollbar(
           key: PageStorageKey((controller.parent, controller.sortMode, inline)),
           child: PageContentLayout(
             topPadding: inline ? 8 : 12,
@@ -61,12 +62,7 @@ class AchievementRegionList extends StatelessWidget {
               constraints: BoxConstraints(maxHeight: summaryLimit),
               child: SingleChildScrollView(
                 primary: false,
-                padding: const EdgeInsets.fromLTRB(
-                  achievementHeaderInset,
-                  8,
-                  achievementHeaderInset,
-                  0,
-                ),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 child: summary,
               ),
             ),
@@ -78,7 +74,7 @@ class AchievementRegionList extends StatelessWidget {
   }
 
   Widget _leafDetails(BuildContext context, Widget summary) {
-    return AchievementScrollFade(
+    return MlScrollbar(
       key: PageStorageKey(controller.selectedId),
       child: PageContentFrame(
         child: CustomScrollView(

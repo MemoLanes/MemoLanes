@@ -30,21 +30,30 @@ class JourneyFlowController extends ChangeNotifier {
   JourneyPhase _phase = JourneyPhase.picker;
   JourneyDetailSession? _session;
   int _pickerRevision = 0;
+  bool _pickerCollapsed = false;
   final _loadToken = AsyncLoadToken();
   bool _disposed = false;
 
   JourneyPhase get phase => _phase;
   JourneyDetailSession? get session => _session;
   int get pickerRevision => _pickerRevision;
+  bool get pickerCollapsed => _pickerCollapsed;
   bool get appChromeVisible => _session == null;
   bool get isEditing =>
       _phase == JourneyPhase.editing || _phase == JourneyPhase.saving;
   bool get _isMutating =>
       _phase == JourneyPhase.saving || _phase == JourneyPhase.deleting;
 
+  void togglePickerCollapsed() {
+    if (_disposed || _phase != JourneyPhase.picker) return;
+    _pickerCollapsed = !_pickerCollapsed;
+    notifyListeners();
+  }
+
   Future<void> open(JourneyHeader journey) async {
     if (_disposed || _phase != JourneyPhase.picker) return;
     final token = _loadToken.begin();
+    _pickerCollapsed = false;
     _phase = JourneyPhase.opening;
     notifyListeners();
     try {
@@ -83,6 +92,11 @@ class JourneyFlowController extends ChangeNotifier {
     if (_disposed) return JourneyBackResult.unhandled;
     switch (_phase) {
       case JourneyPhase.picker:
+        if (_pickerCollapsed) {
+          _pickerCollapsed = false;
+          notifyListeners();
+          return JourneyBackResult.handled;
+        }
         return JourneyBackResult.unhandled;
       case JourneyPhase.opening:
         _loadToken.invalidate();
@@ -106,6 +120,7 @@ class JourneyFlowController extends ChangeNotifier {
     if (_disposed || _isMutating) return false;
     _loadToken.invalidate();
     if (_session != null) _pickerRevision++;
+    _pickerCollapsed = false;
     _session = null;
     _phase = JourneyPhase.picker;
     notifyListeners();

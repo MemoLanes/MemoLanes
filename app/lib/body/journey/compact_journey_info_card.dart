@@ -1,40 +1,15 @@
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/journey_kind_visuals.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/constants/app_typography.dart';
-import 'package:memolanes/constants/style_constants.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
 
 String formatJourneyInfoTime(DateTime? time) {
   if (time == null) return '—';
   return DateFormat('yyyy-MM-dd HH:mm').format(time.toLocal());
-}
-
-class JourneyInfoPanelSurface extends StatelessWidget {
-  const JourneyInfoPanelSurface({
-    super.key,
-    required this.child,
-    this.backgroundAlpha = 0.84,
-  });
-
-  final Widget child;
-  final double backgroundAlpha;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppDialogSurface(
-      style: AppDialogSurfaceStyle.glass,
-      glassBackgroundAlpha: backgroundAlpha,
-      shadowAlpha: context.appColors.mapOverlayShadowAlpha,
-      shadowBlurRadius: StyleConstants.mapOverlayShadowBlurRadius,
-      shadowSpreadRadius: StyleConstants.mapOverlayShadowSpreadRadius,
-      shadowOffset: StyleConstants.mapOverlayShadowOffset,
-      child: child,
-    );
-  }
 }
 
 class JourneyInfoCardHeader extends StatelessWidget {
@@ -207,7 +182,7 @@ class ReadOnlyJourneyInfoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final note = journey.note?.trim();
 
-    return JourneyInfoPanelSurface(
+    return MapPanelSurface(
       child: SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 13),

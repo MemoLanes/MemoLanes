@@ -559,7 +559,7 @@ class AppLayout {
     );
     final height = math.min(
       math.min(budget.maxHeight, preferredHeight),
-      bottomMapCardMaxHeight,
+      _maxCardHeightWithMap,
     );
     return Alignment.bottomCenter.inscribe(
       Size(budget.maxWidth, height),
@@ -567,22 +567,38 @@ class AppLayout {
     );
   }
 
-  /// Keep the map above stacked landscape cards. When the keyboard is open
-  /// or the window is very short, keep the header and a row accessible.
-  double get bottomMapCardMaxHeight {
-    if (size.width <= size.height || _keyboardInset > 0) return double.infinity;
+  /// Reserve space above the card in either orientation. Prioritize the
+  /// header and a row when the keyboard or a short window limits the height.
+  double get _maxCardHeightWithMap {
+    if (_keyboardInset > 0) return double.infinity;
     return math.max(
       _minCardHeight,
       _panelRegion.height - 16 - StyleConstants.minimumMapExtent,
     );
   }
 
-  // The bottom navigation sits outside the picker's usable map area.
-  EdgeInsets get pickerMapFitPadding => map_viewport.fitPaddingAroundOverlay(
-    viewportSize: size,
-    regions: _usesRegions ? regions : [_panelRegion],
-    occupied: pickerBounds,
+  /// Journey details only need the extra height limit in landscape.
+  double get bottomMapCardMaxHeight =>
+      size.width > size.height ? _maxCardHeightWithMap : double.infinity;
+
+  Rect pickerBoundsFor(MapPanelSplit? split) => split?.panel ?? pickerBounds;
+
+  Rect collapsedPickerBounds(Rect expanded) => Alignment.bottomCenter.inscribe(
+    Size(math.min(116, expanded.width), math.min(44, expanded.height)),
+    expanded,
   );
+
+  EdgeInsets pickerFitPadding({required bool collapsed}) {
+    final split = mapPanelSplit;
+    if (!collapsed && split != null) return split.mapPadding;
+    final panel = pickerBoundsFor(split);
+    // Exclude the bottom navigation from the map's available area.
+    return map_viewport.fitPaddingAroundOverlay(
+      viewportSize: size,
+      regions: _usesRegions ? regions : [_panelRegion],
+      occupied: collapsed ? collapsedPickerBounds(panel) : panel,
+    );
+  }
 
   Rect get detailBounds {
     final panel = panelBounds;
