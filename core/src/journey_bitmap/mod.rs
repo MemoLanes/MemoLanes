@@ -134,6 +134,23 @@ impl JourneyBitmap {
         self.storage.is_empty()
     }
 
+    /// Returns whether every visited bit in `self` is also visited in `other`.
+    pub fn is_subset_of(&self, other: &JourneyBitmap) -> bool {
+        self.all_tile_keys().all(|tile_key| {
+            self.peek_tile_without_updating_cache(tile_key, |tile| {
+                let Some(tile) = tile else {
+                    return true;
+                };
+                if tile.is_empty() {
+                    return true;
+                }
+                other.peek_tile_without_updating_cache(tile_key, |other_tile| {
+                    other_tile.is_some_and(|other_tile| tile.is_subset_of(other_tile))
+                })
+            })
+        })
+    }
+
     pub fn tile_count(&self) -> usize {
         self.storage.len()
     }

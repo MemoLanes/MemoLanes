@@ -25,6 +25,7 @@ import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/common/recording/location_recording.dart';
 import 'package:memolanes/common/recording_health_service.dart';
 import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/share_handler_util.dart';
@@ -105,7 +106,7 @@ class _JourneyRecordingSettingsPageState
                 ),
               SettingsTile(
                 label: context.tr('general.advanced_settings.raw_data_mode'),
-                position: LabelTilePosition.bottom,
+                position: LabelTilePosition.middle,
                 bottom: false,
                 labelTrailing: IconButton(
                   tooltip: context.tr(
@@ -127,6 +128,36 @@ class _JourneyRecordingSettingsPageState
                   ),
                 ),
                 trailing: const RawDataSwitch(),
+              ),
+              SettingsTile(
+                label: context.tr('journey.drop_covered_small_journey'),
+                position: LabelTilePosition.bottom,
+                bottom: false,
+                labelTrailing: IconButton(
+                  tooltip: context.tr('journey.drop_covered_small_journey'),
+                  icon: Icon(
+                    Icons.help_outline_rounded,
+                    color: context.appColors.mutedInkColor,
+                    size: 20,
+                  ),
+                  onPressed: () => showCommonDialog(
+                    context,
+                    context.tr(
+                      'journey.drop_covered_small_journey_description',
+                    ),
+                    title: context.tr('journey.drop_covered_small_journey'),
+                  ),
+                ),
+                trailing: Switch(
+                  value: isDropCoveredSmallJourneyEnabled(),
+                  onChanged: (value) {
+                    MMKVUtil.putBool(
+                      MMKVKey.dropCoveredSmallJourneyEnabled,
+                      value,
+                    );
+                    setState(() {});
+                  },
+                ),
               ),
             ],
           ),

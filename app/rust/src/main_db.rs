@@ -50,6 +50,13 @@ pub struct NewJourney {
     pub raw_data: Option<raw_data::SerializedJourneyRawData>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalizeJourneyResult {
+    Noop,
+    Discarded,
+    Saved,
+}
+
 #[derive(PartialEq, Debug, Clone)]
 pub enum Action {
     /// `MergeOne` is aimed to optimize the most common case: end the current ongoing journey and update the internal state.
@@ -299,6 +306,28 @@ impl Txn<'_> {
 
     #[auto_context]
     pub fn create_and_insert_journey(&mut self, journey: NewJourney) -> Result<String> {
+        let (journey_data, postprocessor_algo) = match journey.journey_data {
+            JourneyData::Vector(vector) => (
+                JourneyData::Vector(GpsPostprocessor::process(vector)),
+                Some(GpsPostprocessor::current_algo()),
+            ),
+            JourneyData::Bitmap(bitmap) => (JourneyData::Bitmap(bitmap), None),
+        };
+        self.create_and_insert_prepared_journey(
+            NewJourney {
+                journey_data,
+                ..journey
+            },
+            postprocessor_algo,
+        )
+    }
+
+    #[auto_context]
+    fn create_and_insert_prepared_journey(
+        &mut self,
+        journey: NewJourney,
+        postprocessor_algo: Option<String>,
+    ) -> Result<String> {
         let NewJourney {
             journey_date,
             start,
@@ -309,14 +338,6 @@ impl Txn<'_> {
             journey_data,
             raw_data,
         } = journey;
-        let (journey_data, postprocessor_algo) = match journey_data {
-            JourneyData::Vector(journey_vector) => (
-                JourneyData::Vector(GpsPostprocessor::process(journey_vector)),
-                Some(GpsPostprocessor::current_algo()),
-            ),
-            JourneyData::Bitmap(bitmap) => (JourneyData::Bitmap(bitmap), None),
-        };
-
         let id = Uuid::new_v4().as_hyphenated().to_string();
         let journey_type = journey_data.type_();
         // create new journey
@@ -446,46 +467,43 @@ impl Txn<'_> {
         Ok(())
     }
 
-    /// When `retain_raw_data` is false, discard pending raw points while
-    /// finalizing the processed journey normally.
     #[auto_context]
-    pub fn finalize_ongoing_journey(&mut self, retain_raw_data: bool) -> Result<bool> {
-        let mut journey_date_picker = JourneyDatePicker::new();
-        let new_journey_added = match self.get_ongoing_journey(Some(&mut journey_date_picker))? {
-            None => false,
-            Some(journey_vector) => {
-                // TODO: allow user to set this when recording?
-                let journey_kind = JourneyKind::DefaultKind;
-
-                let serialized_raw_data = if retain_raw_data {
-                    let ongoing_journey_raw_data = self.get_ongoing_journey_raw_data()?;
-                    if ongoing_journey_raw_data.is_empty() {
-                        None
-                    } else {
-                        Some(ongoing_journey_raw_data.serialize()?)
-                    }
-                } else {
-                    None
-                };
-
-                self.create_and_insert_journey(NewJourney {
-                    // In practice, `end` could never be none but just in case ...
-                    // TODO: Maybe we want better journey date strategy
-                    journey_date: journey_date_picker
-                        .pick_journey_date()
-                        .unwrap_or_else(|| Local::now().date_naive()),
-                    start: journey_date_picker.min_time(),
-                    end: journey_date_picker.max_time(),
-                    created_at: None,
-                    journey_kind,
-                    note: None,
-                    journey_data: JourneyData::Vector(journey_vector),
-                    raw_data: serialized_raw_data,
-                })?;
-                true
+    pub(crate) fn save_prepared_ongoing_journey(
+        &mut self,
+        vector: JourneyVector,
+        journey_date_picker: &JourneyDatePicker,
+        retain_raw_data: bool,
+    ) -> Result<()> {
+        let raw_data = if retain_raw_data {
+            let raw_data = self.get_ongoing_journey_raw_data()?;
+            if raw_data.is_empty() {
+                None
+            } else {
+                Some(raw_data.serialize()?)
             }
+        } else {
+            None
         };
+        self.create_and_insert_prepared_journey(
+            NewJourney {
+                journey_date: journey_date_picker
+                    .pick_journey_date()
+                    .unwrap_or_else(|| Local::now().date_naive()),
+                start: journey_date_picker.min_time(),
+                end: journey_date_picker.max_time(),
+                created_at: None,
+                journey_kind: JourneyKind::DefaultKind,
+                note: None,
+                journey_data: JourneyData::Vector(vector),
+                raw_data,
+            },
+            Some(GpsPostprocessor::current_algo()),
+        )?;
+        Ok(())
+    }
 
+    #[auto_context]
+    pub(crate) fn clear_ongoing_journey(&mut self) -> Result<()> {
         self.db_txn.execute("DELETE FROM ongoing_journey;", ())?;
         self.db_txn.execute(
             "DELETE FROM sqlite_sequence WHERE name='ongoing_journey';",
@@ -497,9 +515,25 @@ impl Txn<'_> {
             "DELETE FROM sqlite_sequence WHERE name='ongoing_journey_raw_data';",
             (),
         )?;
+        Ok(())
+    }
 
-        info!("Ongoing journey finalized: new_journey_added={new_journey_added}");
-        Ok(new_journey_added)
+    /// When `retain_raw_data` is false, discard pending raw points while
+    /// finalizing the processed journey normally.
+    #[auto_context]
+    pub fn finalize_ongoing_journey(&mut self, retain_raw_data: bool) -> Result<bool> {
+        let mut date_picker = JourneyDatePicker::new();
+        let saved = match self.get_ongoing_journey(Some(&mut date_picker))? {
+            Some(vector) => {
+                let vector = GpsPostprocessor::process(vector);
+                self.save_prepared_ongoing_journey(vector, &date_picker, retain_raw_data)?;
+                true
+            }
+            None => false,
+        };
+        self.clear_ongoing_journey()?;
+        info!("Ongoing journey finalized: new_journey_added={saved}");
+        Ok(saved)
     }
 
     // TODO: we should consider disallow unbounded queries. Keeping all

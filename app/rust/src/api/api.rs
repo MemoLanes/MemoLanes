@@ -21,7 +21,7 @@ use crate::recording::RecordingState;
 use crate::renderer::internal_server::{prepare_request, WebviewResponse};
 use crate::renderer::MapRenderer;
 use crate::storage::Storage;
-use crate::{archive, build_info, export_data};
+use crate::{archive, build_info, export_data, main_db};
 
 use crate::utils::{db::DbError, get_bounds_from_journey_bitmap, MapBounds};
 
@@ -453,15 +453,18 @@ pub fn get_map_renderer_proxy_for_journey_data(
 }
 
 pub struct LocationUpdateResult {
-    pub previous_journey_finalized: bool,
+    pub previous_journey_finalization: main_db::FinalizeJourneyResult,
 }
 
-pub fn on_location_update(data: ExtendedRawGPSPoint) -> Result<LocationUpdateResult> {
+pub fn on_location_update(
+    data: ExtendedRawGPSPoint,
+    drop_covered_small_journey: bool,
+) -> Result<LocationUpdateResult> {
     let state = get();
     // The idle finalizer takes this same lock. Hold it through the point write.
     let mut recording = state.recording.lock().unwrap();
     // Persist before drawing so a concurrent map reload cannot overwrite this fix with an older snapshot.
-    let recorded = recording.record_location(&state.storage, &data)?;
+    let recorded = recording.record_location(&state.storage, &data, drop_covered_small_journey)?;
 
     let mut main_map_state = state.main_map_state.lock().unwrap();
 
@@ -491,7 +494,7 @@ pub fn on_location_update(data: ExtendedRawGPSPoint) -> Result<LocationUpdateRes
         };
     }
     Ok(LocationUpdateResult {
-        previous_journey_finalized: recorded.previous_journey_finalized,
+        previous_journey_finalization: recorded.previous_journey_finalization,
     })
 }
 
@@ -588,18 +591,26 @@ pub fn set_main_map_layer_filter(new_layer_filter: &LayerFilter) -> Result<()> {
     Ok(())
 }
 
-pub fn finalize_ongoing_journey() -> Result<bool> {
-    let state = get();
-    state.recording.lock().unwrap().finalize(&state.storage)
-}
-
-pub fn try_auto_finalize_journey() -> Result<bool> {
+pub fn finalize_ongoing_journey(
+    drop_covered_small_journey: bool,
+) -> Result<main_db::FinalizeJourneyResult> {
     let state = get();
     state
         .recording
         .lock()
         .unwrap()
-        .try_finalize_at(&state.storage, Utc::now().timestamp_millis())
+        .finalize(&state.storage, drop_covered_small_journey)
+}
+
+pub fn try_auto_finalize_journey(
+    drop_covered_small_journey: bool,
+) -> Result<main_db::FinalizeJourneyResult> {
+    let state = get();
+    state.recording.lock().unwrap().try_finalize_at(
+        &state.storage,
+        Utc::now().timestamp_millis(),
+        drop_covered_small_journey,
+    )
 }
 
 pub fn has_ongoing_journey() -> Result<bool> {

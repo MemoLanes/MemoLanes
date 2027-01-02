@@ -221,6 +221,9 @@
     "end_time": "End Time",
     "created_at": "Created At",
     "note": "Note",
+    "drop_covered_small_journey": "Ignore small duplicate journeys",
+    "drop_covered_small_journey_description": "When enabled, ending a journey will skip saving a new record if its track covers only a small area already fully included in your existing ground tracks. Useful for filtering out stationary drift; existing tracks are not affected.",
+    "finalize_discarded": "Small covered track ignored",
     "finalize_saved": "New journey added",
     "finalize_empty": "No journey detected",
     "delete_all_title": "Delete All Journeys"

@@ -4,6 +4,7 @@ use chrono::DateTime;
 use crate::gps::{ExtendedRawGPSPoint, Point};
 use crate::gps_processor::{GpsPreprocessor, ProcessResult};
 use crate::journey_date_picker::BoundaryTracker;
+use crate::main_db::FinalizeJourneyResult;
 use crate::storage::Storage;
 
 // Allow small clock differences without rejecting fixes delivered from the cache.
@@ -12,15 +13,15 @@ const MAX_FUTURE_OFFSET_MS: i64 = 30_000;
 pub(crate) struct RecordedLocation {
     pub process_result: ProcessResult,
     pub previous_point: Option<Point>,
-    pub previous_journey_finalized: bool,
+    pub previous_journey_finalization: FinalizeJourneyResult,
 }
 
 impl RecordedLocation {
-    fn ignored(previous_journey_finalized: bool) -> Self {
+    fn ignored(previous_journey_finalization: FinalizeJourneyResult) -> Self {
         Self {
             process_result: ProcessResult::Ignore,
             previous_point: None,
-            previous_journey_finalized,
+            previous_journey_finalization,
         }
     }
 }
@@ -45,19 +46,29 @@ impl RecordingState {
         }
     }
 
-    pub(crate) fn finalize(&mut self, storage: &Storage) -> Result<bool> {
-        let finalized = storage.finalize_ongoing_journey()?;
-        if finalized {
+    pub(crate) fn finalize(
+        &mut self,
+        storage: &Storage,
+        drop_covered_small_journey: bool,
+    ) -> Result<FinalizeJourneyResult> {
+        let status = storage.finalize_ongoing_journey(drop_covered_small_journey)?;
+        // Reset state whenever ongoing rows were cleared, even if discarded.
+        if status != FinalizeJourneyResult::Noop {
             *self = Self::new(None);
         }
-        Ok(finalized)
+        Ok(status)
     }
 
-    pub(crate) fn try_finalize_at(&mut self, storage: &Storage, timestamp_ms: i64) -> Result<bool> {
+    pub(crate) fn try_finalize_at(
+        &mut self,
+        storage: &Storage,
+        timestamp_ms: i64,
+        drop_covered_small_journey: bool,
+    ) -> Result<FinalizeJourneyResult> {
         if self.boundary.should_end_at(timestamp_ms) {
-            self.finalize(storage)
+            self.finalize(storage, drop_covered_small_journey)
         } else {
-            Ok(false)
+            Ok(FinalizeJourneyResult::Noop)
         }
     }
 
@@ -67,17 +78,19 @@ impl RecordingState {
         &mut self,
         storage: &Storage,
         data: &ExtendedRawGPSPoint,
+        drop_covered_small_journey: bool,
     ) -> Result<RecordedLocation> {
         let Some(timestamp_ms) = capture_timestamp_ms(data) else {
-            return Ok(RecordedLocation::ignored(false));
+            return Ok(RecordedLocation::ignored(FinalizeJourneyResult::Noop));
         };
-        let previous_journey_finalized = self.try_finalize_at(storage, timestamp_ms)?;
+        let previous_journey_finalization =
+            self.try_finalize_at(storage, timestamp_ms, drop_covered_small_journey)?;
         let location = &data.raw_gps_point;
         if !(-90.0..=90.0).contains(&location.point.latitude)
             || !(-180.0..=180.0).contains(&location.point.longitude)
             || location.accuracy.is_some_and(|a| !a.is_finite() || a < 0.0)
         {
-            return Ok(RecordedLocation::ignored(previous_journey_finalized));
+            return Ok(RecordedLocation::ignored(previous_journey_finalization));
         }
         let previous_point = self.preprocessor.last_kept_point();
         let process_result = self.preprocessor.preprocess(location);
@@ -88,7 +101,7 @@ impl RecordingState {
         Ok(RecordedLocation {
             process_result,
             previous_point,
-            previous_journey_finalized,
+            previous_journey_finalization,
         })
     }
 }

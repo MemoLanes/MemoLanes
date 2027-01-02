@@ -17,6 +17,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:memolanes/src/rust/api/api.dart' show LocationUpdateResult;
 import 'package:memolanes/src/rust/frb_generated.dart' as app_rust;
 import 'package:memolanes/src/rust/gps.dart' show ExtendedRawGPSPoint;
+import 'package:memolanes/src/rust/main_db.dart' show FinalizeJourneyResult;
 // Tracelet.ready() constructs a Rust trip manager even in a queue-only test.
 // ignore: depend_on_referenced_packages, implementation_imports
 import 'package:tracelet_platform_interface/src/rust/api_dart/trip.dart';
@@ -1151,19 +1152,24 @@ class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
   Future<bool> crateApiApiHasOngoingJourney() async => hasOngoingJourney;
 
   @override
-  Future<bool> crateApiApiTryAutoFinalizeJourney() async => false;
+  Future<FinalizeJourneyResult> crateApiApiTryAutoFinalizeJourney({
+    required bool dropCoveredSmallJourney,
+  }) async => FinalizeJourneyResult.noop;
 
   @override
-  Future<bool> crateApiApiFinalizeOngoingJourney() async {
+  Future<FinalizeJourneyResult> crateApiApiFinalizeOngoingJourney({
+    required bool dropCoveredSmallJourney,
+  }) async {
     events.add('finalize');
     final finalized = hasOngoingJourney;
     hasOngoingJourney = false;
-    return finalized;
+    return finalized ? FinalizeJourneyResult.saved : FinalizeJourneyResult.noop;
   }
 
   @override
   Future<LocationUpdateResult> crateApiApiOnLocationUpdate({
     required ExtendedRawGPSPoint data,
+    required bool dropCoveredSmallJourney,
   }) async {
     events.add('record');
     if (failNextWrite) {
@@ -1173,8 +1179,10 @@ class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
     hasOngoingJourney = true;
     recorded.add(data);
     return LocationUpdateResult(
-      previousJourneyFinalized:
-          data.rawGpsPoint.point.longitude == finalizeAtLongitude,
+      previousJourneyFinalization:
+          data.rawGpsPoint.point.longitude == finalizeAtLongitude
+          ? FinalizeJourneyResult.saved
+          : FinalizeJourneyResult.noop,
     );
   }
 }

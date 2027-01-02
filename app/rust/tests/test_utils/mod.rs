@@ -49,10 +49,13 @@ pub struct RenderResult {
 }
 
 pub fn record_gpx_point(sample: &RawGPSPoint) {
-    memolanes_app::api::api::on_location_update(ExtendedRawGPSPoint {
-        raw_gps_point: sample.clone(),
-        received_timestamp_ms: sample.timestamp_ms.unwrap(),
-    })
+    memolanes_app::api::api::on_location_update(
+        ExtendedRawGPSPoint {
+            raw_gps_point: sample.clone(),
+            received_timestamp_ms: sample.timestamp_ms.unwrap(),
+        },
+        true,
+    )
     .unwrap();
 }
 

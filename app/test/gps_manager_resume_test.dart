@@ -5,20 +5,23 @@ import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
 import 'package:memolanes/common/service/location/location_service_factory.dart';
 import 'package:memolanes/src/rust/frb_generated.dart';
+import 'package:memolanes/src/rust/main_db.dart';
 
 import 'support/fake_preferences.dart';
 
 class _RecordingApi extends Fake implements RustLibApi {
   int checks = 0;
-  bool canFinalize = false;
+  FinalizeJourneyResult result = FinalizeJourneyResult.noop;
 
   @override
   Future<bool> crateApiApiHasOngoingJourney() async => true;
 
   @override
-  Future<bool> crateApiApiTryAutoFinalizeJourney() async {
+  Future<FinalizeJourneyResult> crateApiApiTryAutoFinalizeJourney({
+    required bool dropCoveredSmallJourney,
+  }) async {
     checks++;
-    return canFinalize;
+    return result;
   }
 }
 
@@ -63,7 +66,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     expect(api.checks, 2);
 
-    api.canFinalize = true;
+    api.result = FinalizeJourneyResult.discarded;
     await resumeAfterTenMinutes();
     expect(api.checks, 2);
     await tester.pump(const Duration(seconds: 5));
