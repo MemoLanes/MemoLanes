@@ -34,22 +34,31 @@ function fixture(t, bg, fg) {
     else globalThis.document = previousDocument;
   });
   t.mock.method(console, "log", () => {});
-  const source = { setCoordinates() {}, play() {}, pause() {} };
-  let sourceExists = true;
-  let sourceLoaded = true;
+  let attachedLayer;
   const map = {
-    getSource: () => (sourceExists ? source : undefined),
-    isSourceLoaded: () => sourceLoaded,
-    getLayer: () => undefined,
-    removeSource() {},
+    addLayer(layer) {
+      attachedLayer = layer;
+    },
+    getLayer: () => attachedLayer,
+    removeLayer() {
+      attachedLayer = undefined;
+    },
+    triggerRepaint() {},
   };
-  const layer = new JourneyCanvasLayer(map, {}, "canvas-test", bg, fg);
+  const provider = {
+    getViewRange: () => [0, 0, 1, 1, 4],
+    hasVisibleData: () => true,
+    registerTileBufferCallback() {},
+    unregisterTileBufferCallback() {},
+  };
+  const layer = new JourneyCanvasLayer(map, provider, "canvas-test", bg, fg);
+  layer.initialize();
   return {
     layer,
+    provider,
     allocations: () => allocations,
-    setSourceState({ exists = sourceExists, loaded = sourceLoaded } = {}) {
-      sourceExists = exists;
-      sourceLoaded = loaded;
+    detachLayer() {
+      map.removeLayer();
     },
     pixel: (x, y) =>
       Array.from(
@@ -77,17 +86,16 @@ function fixture(t, bg, fg) {
   };
 }
 
-test("an empty canvas becomes displayable only after its source loads", (t) => {
+test("display requires an attached canvas covering the viewport", (t) => {
   const f = fixture(t);
   assert.equal(f.layer.isReadyForDisplay(), false);
-  f.setSourceState({ loaded: false });
   f.draw([]);
-  assert.equal(f.layer.isReadyForDisplay(), false);
-
-  f.setSourceState({ loaded: true });
   assert.equal(f.layer.isReadyForDisplay(), true);
 
-  f.setSourceState({ exists: false, loaded: true });
+  f.provider.hasVisibleData = () => false;
+  assert.equal(f.layer.isReadyForDisplay(), false);
+  f.provider.hasVisibleData = () => true;
+  f.detachLayer();
   assert.equal(f.layer.isReadyForDisplay(), false);
 });
 

@@ -3,10 +3,10 @@
 Offline build tool. Converts Natural Earth GeoJSON into the geo-reference data
 shipped in `app/assets/geo/`:
 
-- `geo_data_<worldview>.bin` — the packed entity/tile data (one per worldview).
-  Its header carries a provenance hash of the inputs; `app/rust/build.rs` reads
-  that hash and compiles it in, so the app can recognize a stale installed copy
-  without loading the asset.
+- `geo_data_<worldview>.bin` — the packed entity/tile data and offline display
+  outlines for one worldview. `app/rust/build.rs` compiles in each file's
+  provenance hash so the app can recognize a stale installed copy without
+  reading the bundled asset.
 - `region_names.<locale>.json` — the localized region-name maps (one per
   locale), resolved from Unicode CLDR (see "Region names" below).
 
@@ -18,6 +18,45 @@ truth: `geo_entity_registry/` (frozen ids), `geo_policy.toml` (editorial
 policy), and `geo_names_overrides.toml` (name overrides). This README covers
 the registry first, then policy, then names.
 
+## Display outlines
+
+The rasterizer generates coverage and display geometry together for each
+worldview and publishes them as one file. Both sections share the same
+provenance. Bump `DISPLAY_RECIPE_VERSION` in `src/cache.rs` when exporter
+changes affect the generated outlines without changing the data inputs or
+file format. To force regeneration locally, remove the relevant
+`assets/geo/geo_data_<worldview>.bin` (from `app/`) and run `just rasterize-geo`.
+
+The asset contains display copies of the resolved admin-0/admin-1 shapes and
+pinned Overture admin-2 shapes, indexed by every non-continent ID in the final
+raster entity table. This includes parents whose children own their blocks.
+
+The exporter cuts crossing polygons at the dateline, preserves explicit polar
+closures, and computes camera bounds from the normalized, validated source. It
+splits exactly coincident segments at source vertices, including collinear
+vertices present in only one ring. It splits shared arcs at junctions and
+simplifies each arc once using the strictest fit budget across its owners
+(approximately one pixel at a 640 × 480 Mercator fit). Divergent source
+segments follow separate arcs. The exporter reconstructs each entity's rings
+from the arcs and writes independently readable compressed geometry frames.
+
+The default grid is `0.0001°`. Failed validation retries with unsimplified arcs
+on the aligned `0.00001°` grid, then retains source coordinates if the grid still
+changes topology. Each retry propagates precision to shared endpoints and
+revalidates their users. Validation compares polygon validity, winding and
+covered area with the prepared source. It also checks boundary contacts,
+crossing order, the order of arcs at junctions, and the nesting of shells and
+holes. A gap that closes to even a single point triggers a retry, including
+when its shores occupy opposite copies of the dateline.
+
+Before atomic publication, the exporter reopens the staged file, checks the
+exact non-continent ID set and compares each decoded outline and its bounds
+with the validated record. Cache reuse checks ID parity, validates each
+decoded polygon, and verifies that its camera bounds fit the outline within
+the simplification tolerance. Generation logs (`[display:<worldview>]`) report repairs
+and precision fallbacks. `just test-geo` checks ID parity in all shipped
+worldviews and the distinct Alaska and U.S. vertices between their shared arcs.
+
 ## What `geo_entity_registry/` is
 
 It is the **frozen, append-only id registry** for geo entities. It assigns every
@@ -28,15 +67,16 @@ country-level diff is not drowned by the ~4.6k provinces:
 - `countries.toml` — keyed by [ADM0_A3](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-3)
   country code (the `ADM0_A3` field in the Natural Earth source)
 - `provinces.toml` — keyed by `adm1_code` (the admin-1 source's own code)
+- `admin2.toml` — keyed by the admin-2 unit's canonical code (`CN-<adcode>`)
 
-Each **country** and **province** entry also stores a `point` — a `[lon, lat]`
+Each **country**, **province** and **admin-2** entry also stores a `point` — a `[lon, lat]`
 representative point (the entity's **union centroid**: its geometry merged across
 every worldview), rounded to 4 decimals. It is informational, not a gate — it makes
 the committed registry diff carry an identity signal (see [below](#why-it-exists)).
 Continents carry no `point` — a continent's identity is its code.
 
 Each file is a standalone document: a `schema` key (format version, currently `1`;
-all three must agree) plus one array of inline tables, one line per entity.
+all files must agree) plus one array of inline tables, one line per entity.
 
 ```toml
 # countries.toml
@@ -169,9 +209,11 @@ tables:
   contributes no block under the target's country mask fails the build (the
   zero-block gate in `main.rs`) — merged features no longer take the parenting
   path where the landless check would have caught them.
-- **`drop_admin2`** — admin-2 features present in the admin-1 source (Hong
-  Kong's 18 districts) with no tier to live in until ADM2 data ships. Their
-  registry ids stay frozen for later re-use.
+- **`drop_admin1_in`** — countries whose admin-1 rows are the
+  local-government tier rather than the first-order one (France's
+  departments, Britain's local authorities, Hong Kong's 18 districts). All of
+  a country's rows drop and the country is the leaf. Their registry ids stay
+  frozen for later re-use.
 - **`unparented`** / **`overrule`** — the parenting escape hatches; see the
   ladder below.
 
@@ -212,7 +254,8 @@ Which country owns a province, in precedence order:
    full;
 2. the declared `adm0_a3` where it names a country here — for a demoted or
    synthesized territory this is its policy-row `into`;
-3. `block_majority` over the country mask;
+3. `block_majority` over the country mask, when that country holds more than
+   half of the province's blocks;
 4. landless — dropped if listed in `unparented`, a hard error otherwise.
 
 ## Region names (`geo_names_overrides.toml`)
@@ -293,6 +336,35 @@ gate (`tests/names_coverage.rs`): every entity in every worldview must resolve t
 a non-empty name in every locale. Commit only the `.toml` — the JSON are
 git-ignored build artifacts.
 
+## Polar achievement coverage
+
+Projections and clipped pixel-area calculations are shared with the runtime
+through the std-only `core/bitmap_geometry` crate.
+
+Geo assets contain three independent tile indices aligned with the journey
+bitmap grids: Mercator (512×512 tiles), north LAEA and south LAEA (128×128 each).
+Each tile still has 128×128 region blocks. The polar squares are clipped to
+positive-area intersections with their cap disks; square corners are ocean.
+Total region areas include all three planes, with polar boundary pixels using
+the same fractional-area and cm² quantization rules as journey bitmaps.
+
+The existing Natural Earth longitude/latitude polygons are the source for every
+plane. Polar preparation clips to the corresponding hemisphere, then adaptively
+densifies source edges before projecting them. This preserves pole closures,
+dateline cuts and polygon holes without replacing the source dataset or
+hardcoding Antarctica. With today's sources the north cap has no land.
+
+Province parenting and refinement remain Mercator-only, with country masks
+authoritative and the existing block-majority behavior unchanged. Polar planes
+use country ownership directly. No retained province currently reaches either
+cap: the whole-country Antarctica admin-1 placeholder is dropped by policy.
+Generation fails if a future source or policy introduces a retained polar
+province, rather than silently omitting its coverage.
+
+This is region/achievement data only; it does not enable polar map rendering.
+Run `just rasterize-geo` after changes. The geo-data version participates in
+provenance and must change when projection, ownership or area semantics change.
+
 ## Future work
 
 - **Per-worldview names.** The worldview-scoped override path
@@ -300,7 +372,7 @@ git-ignored build artifacts.
   implemented but **unused** — no shipped name differs by worldview yet. It
   exists for disputed regions that legitimately carry a different name per
   political view (e.g. Arunachal Pradesh vs Zangnan in the chn worldview).
-- **ADM2.** The tier below admin-1 (`GeoEntityKind::Admin2`) is plumbed but
-  empty — no source ships. Landing it re-adds `drop_admin2`'s Hong Kong
-  districts under their frozen ids and reuses the tier-agnostic refine/area
-  machinery with the admin-1 raster as the coarse side.
+- **Admin-2 beyond China.** Only China ships an admin-2 tier, from the
+  committed Overture snapshot (`tools/geo_admin2_snapshot`). Another country
+  needs a source selected per country; a `drop_admin1_in` country's dropped
+  rows can return as its admin-2 under their frozen ids.

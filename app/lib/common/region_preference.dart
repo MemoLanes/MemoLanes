@@ -1,8 +1,9 @@
+import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:memolanes/common/component/app_option_tile.dart';
-import 'package:memolanes/common/component/setup_bottom_sheet.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/service/device_region.dart';
@@ -43,6 +44,11 @@ class WorldviewManager {
   final Future<void> Function(achievement.Worldview) _activate;
   final void Function(achievement.Worldview) _persist;
   achievement.Worldview? _currentWorldview;
+  final _activating = ValueNotifier(false);
+
+  /// Invalidate region data before a switch, then reload the active worldview
+  /// once the switch settles, including when activation fails.
+  ValueListenable<bool> get activating => _activating;
 
   achievement.Worldview get currentWorldview =>
       _currentWorldview ??
@@ -68,8 +74,13 @@ class WorldviewManager {
         throw StateError('WorldviewManager has not been initialized');
       }
       if (_currentWorldview != worldview) {
-        await _activate(worldview);
-        _currentWorldview = worldview;
+        _activating.value = true;
+        try {
+          await _activate(worldview);
+          _currentWorldview = worldview;
+        } finally {
+          _activating.value = false;
+        }
       }
       // Accepting the recommendation is still an explicit confirmation, even
       // though the already-active geo data does not need to be loaded again.
@@ -82,6 +93,13 @@ class WorldviewManager {
       }
     });
   }
+
+  Future<void> repairGeoData(achievement.Worldview worldview) =>
+      _mutex.protect(() async {
+        if (_currentWorldview == worldview) {
+          await _activate(worldview);
+        }
+      });
 
   static void _persistWorldview(achievement.Worldview worldview) {
     if (!MMKVUtil.putString(MMKVKey.worldviewPreference, worldview.id)) {
@@ -134,7 +152,7 @@ Future<achievement.Worldview?> showWorldviewPicker(
   BuildContext context, {
   required achievement.Worldview selectedWorldview,
 }) {
-  return showSetupCard<achievement.Worldview>(
+  return showAppDialog<achievement.Worldview>(
     context,
     builder: (_) => _RegionPickerSheet(selectedWorldview: selectedWorldview),
   );
@@ -147,9 +165,8 @@ class _RegionPickerSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SetupDialogCard(
+    return AppDialogContent(
       title: context.tr("privacy.region_title"),
-      maxHeightFactor: 0.55,
       contentPadding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
       child: Column(
         children: [

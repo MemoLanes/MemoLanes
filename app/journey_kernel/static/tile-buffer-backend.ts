@@ -1,4 +1,21 @@
-import { TileBuffer } from "../pkg/journey_kernel.js";
+import type { TileBuffer } from "../pkg/journey_kernel.js";
+
+type JourneyKernelModule = typeof import("../pkg/journey_kernel.js");
+
+// Share initialization when multiple main-thread decodes start concurrently.
+// Dynamic import keeps the WASM payload out of the initial main bundle.
+let mainThreadWasm: Promise<JourneyKernelModule> | undefined;
+export function ensureMainThreadWasm(): Promise<JourneyKernelModule> {
+  return (mainThreadWasm ??= import("../pkg/journey_kernel.js")
+    .then(async (wasm) => {
+      await wasm.default();
+      return wasm;
+    })
+    .catch((error) => {
+      mainThreadWasm = undefined;
+      throw error;
+    }));
+}
 
 /** One decoded response. Renderer-specific backends may extend this handle. */
 export interface TileBufferSource {
@@ -18,6 +35,7 @@ export interface TileBufferBackend {
 
 export class MainThreadTileBufferBackend implements TileBufferBackend {
   async decode(id: number, bytes: ArrayBuffer): Promise<TileBufferSource> {
+    const { TileBuffer } = await ensureMainThreadWasm();
     const buffer = TileBuffer.new_from_tile_range_response(
       new Uint8Array(bytes),
     );

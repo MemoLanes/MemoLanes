@@ -9,7 +9,7 @@ license = "GPL-3.0"
 crate-type = ["lib", "cdylib"]
 
 [features]
-wasm = ["wasm-bindgen", "console_error_panic_hook", "wasm-bindgen-futures"]
+wasm = ["wasm-bindgen", "wasm-bindgen-futures"]
 console_error_panic_hook = ["dep:console_error_panic_hook"]
 
 [dependencies]
@@ -26,9 +26,18 @@ bitvec = "1.1"
 lz4_flex = "0.14"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-zstd = "0.13"
+zstd = "0.14"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_log = "1"
 web-sys = { version = "0.3", features = ["console", "Performance", "Window"] }
-ruzstd = "0.9"
+# Disable unused legacy format support and dictionary training for WASM.
+zstd = { version = "0.14", default-features = false }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

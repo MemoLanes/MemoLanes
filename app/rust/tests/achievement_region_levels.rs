@@ -10,7 +10,7 @@ pub mod region_fixture;
 use std::collections::HashMap;
 
 use geo_data_format::{GeoEntityId, Worldview};
-use memolanes_core::{
+use memolanes_app::{
     achievement::{layer::AchievementLayer, on_demand::region_areas_from_snapshot},
     geo::GeoIndex,
     storage::Storage,

@@ -1,7 +1,7 @@
 use chrono::{Datelike, NaiveDate};
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     cache_db::LayerKind, import_data, journey_bitmap::JourneyBitmap, journey_data::JourneyData,
     journey_header::JourneyKind, storage::Storage,
 };
@@ -43,7 +43,7 @@ fn make_synthetic_bitmap(seed: u32) -> JourneyBitmap {
     let end_lng = 151.0 + ((h >> 16) & 0xFF) as f64 / 255.0 * 0.5;
     let end_lat = -34.0 + ((h >> 24) & 0xFF) as f64 / 255.0 * 0.5;
     let mut bm = JourneyBitmap::new();
-    bm.add_line(start_lng, start_lat, end_lng, end_lat);
+    bm.edit().add_line(start_lng, start_lat, end_lng, end_lat);
     bm
 }
 
@@ -129,7 +129,7 @@ fn load_sample_bitmap() -> JourneyBitmap {
     )
     .unwrap();
     let mut bitmap = JourneyBitmap::new();
-    bitmap.merge_vector(&vector);
+    bitmap.edit().merge_vector(&vector);
     bitmap
 }
 
@@ -311,7 +311,7 @@ fn bench_time_machine(c: &mut Criterion) {
 
         // Warm up: populate LayerKind::All monthly caches for the full year
         storage
-            .get_range_bitmap(ranges.year_start, ranges.year_end, None)
+            .get_range_bitmap(Some((ranges.year_start, ranges.year_end)), LayerKind::All)
             .unwrap();
 
         let scenarios: &[(&str, NaiveDate, NaiveDate)] = &[
@@ -333,7 +333,11 @@ fn bench_time_machine(c: &mut Criterion) {
 
         for &(scenario_label, from, to) in scenarios {
             group.bench_function(BenchmarkId::new(src.label, scenario_label), |b| {
-                b.iter(|| storage.get_range_bitmap(from, to, None).unwrap());
+                b.iter(|| {
+                    storage
+                        .get_range_bitmap(Some((from, to)), LayerKind::All)
+                        .unwrap()
+                });
             });
         }
     }

@@ -62,9 +62,22 @@ For more information about contributing and the CLA process, please see our [Con
 有关贡献和 CLA 流程的更多信息，请参阅我们的[贡献指南](.github/CONTRIBUTING.md)。
 
 ## Dev Env Setup
-There are two main components of this app: 1. A rust library for the core logic; 2. a flutter project for the app itself. If you are only going to touch the rust core library then only 1 is required. However, working on the flutter project requires a full setup.
 
-### 1. Rust Core Library Setup
+[memolanes_core](core/) contains journey models, GPS and flight processing,
+bitmaps, and MLDX serialization. With Rust installed, run
+`cargo test --manifest-path core/Cargo.toml --locked` from the repository root.
+
+When changing the Rust version, update the root toolchain and
+[`app/rust/rust-toolchain.toml`](app/rust/rust-toolchain.toml) together.
+Flutter's native builder needs its own copy with the platform targets.
+
+### 1. App Rust Library Setup
+
+[The app library](app/rust/) (`memolanes_app`) owns Flutter bindings, recording,
+database access, rendering, and database-backed MLDX import and export.
+When a shared type exposed to Flutter changes, update its `#[frb(mirror(...))]`
+declaration in `app/rust/src/` and run `just frb-generate` from `app/`.
+
 1. Install [Rust](https://www.rust-lang.org/tools/install).
 2. Install [protobuf](https://grpc.io/docs/protoc-installation/).
 3. Install `just`. You can do it with `cargo install just` or use other package manager mentioned [here](https://just.systems/man/en/packages.html).
@@ -76,7 +89,7 @@ There are two main components of this app: 1. A rust library for the core logic;
 1. Install [Flutter](https://docs.flutter.dev/get-started/install).
 2. Install [flutter_rust_bridge](https://cjycode.com/flutter_rust_bridge/quickstart). It is recommended to install the specific version that this project is using with `cargo install 'flutter_rust_bridge_codegen@2.13.0'`. The actual version can be found using `just get-frb-version` or looking at `app/pubspec.yaml`.
 3. (For Windows) Install [Git Bash](https://git-scm.com/downloads) and make sure `bash` is available on `PATH`. MemoLanes uses Bash to run `just` recipes on all supported platforms.
-4. Install the native `wasm-pack` CLI manually with `cargo install wasm-pack`, then run `rustup target add wasm32-unknown-unknown`.
+4. Install the native `wasm-pack` CLI with `cargo install wasm-pack`, then run `rustup target add wasm32-unknown-unknown` from the repository root.
 5. Install [yarn](https://yarnpkg.com/getting-started/install). Go to `/app/journey_kernel` folder. Install node packages by `yarn install`.
 6. Go to `/app` folder.
 7. Run pre-build via `just pre-build`. Note that this needs to be rerun every time the rust api or journey kernel is updated.

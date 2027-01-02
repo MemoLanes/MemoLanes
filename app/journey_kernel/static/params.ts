@@ -9,10 +9,11 @@
  */
 
 import { getFogStyle, normalizeFogStyleId, type FogStyleId } from "./fog-style";
+import { DEFAULT_RENDER_MODE, resolveRenderMode } from "./layer-config";
+import type { StyleSpecification } from "maplibre-gl";
 
 // Default values for parameters
 const DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
-const DEFAULT_RENDER_MODE = "canvas";
 
 /** Valid projection types for the map */
 export type ProjectionType = "mercator" | "globe";
@@ -31,7 +32,6 @@ export interface JourneyBoundsPadding {
   left: number;
 }
 
-import { AVAILABLE_LAYERS } from "./layer-config";
 export { AVAILABLE_LAYERS, type LayerConfig } from "./layer-config";
 
 // ============================================================================
@@ -54,13 +54,14 @@ export interface ExternalParams {
   fit_padding_bottom?: string | number;
   fit_padding_left?: string | number;
   render?: string;
-  map_style?: string;
+  map_style?: string | StyleSpecification;
+  custom_basemap?: boolean;
   /** Fog palette ID owned and validated by the map renderer. */
   fog_style?: string;
   fog_density?: string;
   projection?: string;
   debug?: string;
-  [key: string]: string | number | undefined;
+  [key: string]: string | number | boolean | StyleSpecification | undefined;
 }
 
 // ============================================================================
@@ -78,14 +79,14 @@ export type MutablePropertyName =
 interface ParamsData {
   // Readonly properties
   cgiEndpoint: string;
-  mapStyle: string;
+  mapStyle: string | StyleSpecification;
+  customBasemap: boolean;
   accessKey: string | null;
   lng: number;
   lat: number;
   zoom: number;
   initialBounds: JourneyBounds | null;
   initialBoundsPadding: JourneyBoundsPadding;
-  requiresMapboxToken: boolean;
   debug: boolean;
   // Mutable properties
   renderMode: string;
@@ -112,7 +113,7 @@ interface ParamsData {
  * });
  *
  * // Setting triggers the hook automatically
- * params.renderMode = 'gl';
+ * params.renderMode = selectedMode;
  *
  * // Unsubscribe when done
  * unsubscribe();
@@ -176,7 +177,9 @@ function createReactiveProxy(data: ParamsData): ReactiveParams {
 
       // Apply value transformations for specific properties
       let newValue = value;
-      if (prop === "fogDensity") {
+      if (prop === "renderMode") {
+        newValue = resolveRenderMode(value);
+      } else if (prop === "fogDensity") {
         // Clamp fogDensity between 0 and 1
         newValue = Math.max(0, Math.min(1, value));
       } else if (prop === "fogStyle") {
@@ -273,27 +276,12 @@ export function createReactiveParams(
     return null;
   }
 
-  // Determine map style
-  const mapStyle = externalParams.map_style || DEFAULT_MAP_STYLE;
-  const requiresMapboxToken = mapStyle.startsWith("mapbox://");
-
-  // Validate access key for mapbox styles
-  if (requiresMapboxToken && !externalParams.access_key) {
-    throw new Error(
-      "Mapbox access token not provided. access_key is required for Mapbox styles.",
+  const requested = externalParams.render || DEFAULT_RENDER_MODE;
+  const renderMode = resolveRenderMode(requested);
+  if (renderMode !== requested) {
+    console.warn(
+      `Rendering mode '${requested}' not available, using ${renderMode} instead.`,
     );
-  }
-
-  // Parse and validate rendering mode
-  let renderMode = DEFAULT_RENDER_MODE;
-  if (externalParams.render) {
-    if (AVAILABLE_LAYERS[externalParams.render]) {
-      renderMode = externalParams.render;
-    } else {
-      console.warn(
-        `Rendering mode '${externalParams.render}' not available, using ${DEFAULT_RENDER_MODE} instead.`,
-      );
-    }
   }
 
   // Helper to parse number with fallback
@@ -326,8 +314,9 @@ export function createReactiveParams(
   // Create the reactive proxy
   return createReactiveProxy({
     cgiEndpoint: externalParams.cgi_endpoint,
-    mapStyle,
-    accessKey: requiresMapboxToken ? externalParams.access_key! : null,
+    mapStyle: externalParams.map_style || DEFAULT_MAP_STYLE,
+    customBasemap: externalParams.custom_basemap === true,
+    accessKey: externalParams.access_key || null,
     lng: parseNum(externalParams.lng, 0),
     lat: parseNum(externalParams.lat, 0),
     zoom: parseNum(externalParams.zoom, 2),
@@ -339,7 +328,6 @@ export function createReactiveParams(
       left: parseNum(externalParams.fit_padding_left, 24),
     },
     renderMode,
-    requiresMapboxToken,
     // The host supplies the palette ID and its initial opacity. RGB values stay
     // owned by fog-style.ts so Dart and TypeScript cannot drift apart.
     fogStyle: normalizeFogStyleId(externalParams.fog_style),

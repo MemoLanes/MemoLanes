@@ -12,26 +12,25 @@ import * as maplibregl from "maplibre-gl";
 import { MapController } from "./map-controller";
 import { LocationFollowController } from "./location-follow-controller";
 import { MAX_MAP_ZOOM } from "./layer-config";
-
-interface MapBounds {
-  west: number;
-  south: number;
-  east: number;
-  north: number;
-}
-
-interface MapPadding {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-}
+import { observeSingleMapTap } from "./single-map-tap";
+import {
+  createAchievementRegionController,
+  type AchievementRegionCommand,
+} from "./achievement-region-controller";
+import type {
+  JourneyBounds as MapBounds,
+  JourneyBoundsPadding as MapPadding,
+} from "./params";
 
 interface MapView {
   lng: number;
   lat: number;
   zoom: number;
 }
+
+type CameraCommand =
+  | { type: "bounds"; bounds: MapBounds; padding: MapPadding }
+  | { type: "view"; view: MapView };
 
 // Type definitions for Flutter message channels
 interface FlutterMessageChannel {
@@ -43,8 +42,14 @@ declare global {
   interface Window {
     readyForDisplay?: FlutterMessageChannel;
     onMapMoved?: FlutterMessageChannel;
+    onMapTap?: FlutterMessageChannel;
+    setMapTapEnabled?: (enabled: boolean) => void;
+    applyAchievementRegionCommand?: (
+      command: AchievementRegionCommand,
+    ) => boolean;
     onMapViewChanged?: FlutterMessageChannel;
     onMapZoomChanged?: FlutterMessageChannel;
+    onMapAttributionChanged?: FlutterMessageChannel;
     trySetup?: () => Promise<void>;
     updateLocationMarker?: (
       lng: number,
@@ -53,9 +58,9 @@ declare global {
       flyto?: boolean,
     ) => void;
     getCurrentMapView?: () => string;
-    refreshMapData?: () => Promise<boolean | null>;
-    flyToBounds?: (bounds: MapBounds, padding: MapPadding) => void;
-    flyToView?: (view: MapView) => void;
+    captureMapScreenshot?: () => Promise<string>;
+    getMapAttribution?: () => string | null;
+    refreshMapData?: (camera?: CameraCommand | null) => Promise<boolean | null>;
   }
 }
 
@@ -64,6 +69,7 @@ export class FlutterBridge {
   private map: maplibregl.Map;
   private locationMarker: maplibregl.Marker;
   private locationFollowController: LocationFollowController;
+  private regions?: ReturnType<typeof createAchievementRegionController>;
 
   constructor(mapController: MapController) {
     this.mapController = mapController;
@@ -77,25 +83,76 @@ export class FlutterBridge {
     this.locationMarker = new maplibregl.Marker({
       element: el,
     });
-    this.locationFollowController = new LocationFollowController(this.map);
-  }
-
-  /**
-   * Notify Flutter that WebView is ready for display
-   */
-  notifyReady(): void {
-    if (window.readyForDisplay) {
-      window.readyForDisplay.postMessage("");
-    }
+    this.locationFollowController = new LocationFollowController(this.map, {
+      camera: this.mapController,
+    });
   }
 
   /**
    * Notify Flutter that the map has been moved by user
    */
   notifyMapMoved(): void {
+    this.regions?.userMoved();
     if (window.onMapMoved) {
       window.onMapMoved.postMessage("");
     }
+  }
+
+  private getMapAttribution(): string | null {
+    // MapLibre has already collected and sanitized the visible source credits.
+    const credits = this.map
+      .getContainer()
+      .querySelector(
+        ".maplibregl-ctrl-attrib:not(.maplibregl-attrib-empty) .maplibregl-ctrl-attrib-inner",
+      );
+    if (!credits?.textContent?.trim()) return null;
+
+    // Preserve links for Flutter's Markdown dialog; treat other content as text.
+    const escapeText = (text: string) =>
+      text.replace(/[!-/:-@\[-`{-~]/g, "\\$&");
+    const toMarkdown = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return escapeText(node.textContent ?? "");
+      }
+      if (node instanceof HTMLBRElement) return "\n";
+      if (node instanceof HTMLAnchorElement) {
+        const label = escapeText(node.textContent ?? "");
+        if (node.protocol !== "https:" && node.protocol !== "http:") {
+          return label;
+        }
+        const href = node.href
+          .replace(/[<>\\\s]/g, encodeURIComponent)
+          .replace(/&/g, "&amp;");
+        return `[${label}](<${href}>)`;
+      }
+      return Array.from(node.childNodes, toMarkdown).join("");
+    };
+    return toMarkdown(credits);
+  }
+
+  observeMapAttribution(): void {
+    const channel = window.onMapAttributionChanged;
+    const control = this.map
+      .getContainer()
+      .querySelector(".maplibregl-ctrl-attrib");
+    if (!channel || !control) return;
+
+    let available = false;
+    const update = () => {
+      const next = Boolean(this.getMapAttribution()?.trim());
+      if (next === available) return;
+      available = next;
+      channel.postMessage(String(next));
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(control, {
+      attributes: true,
+      attributeFilter: ["class"],
+      childList: true,
+      subtree: true,
+    });
+    this.map.once("remove", () => observer.disconnect());
+    update();
   }
 
   /**
@@ -110,18 +167,11 @@ export class FlutterBridge {
    */
   notifyMapViewChanged = (() => {
     let lastPushedMapView: string | undefined;
-    let lastPushTime = 0;
-
-    const THROTTLE_MS = 1_000;
 
     return () => {
       if (!window.onMapViewChanged) return;
 
-      const now = Date.now();
-      if (now - lastPushTime < THROTTLE_MS) {
-        return;
-      }
-
+      // Each idle event may be the last one before a reload.
       const center = this.map.getCenter();
       const payload = {
         lng: Number(center.lng.toFixed(6)),
@@ -137,7 +187,6 @@ export class FlutterBridge {
 
       window.onMapViewChanged.postMessage(json);
       lastPushedMapView = json;
-      lastPushTime = now;
     };
   })();
 
@@ -167,10 +216,53 @@ export class FlutterBridge {
     });
   }
 
+  private fitBounds(
+    bounds: MapBounds,
+    padding: MapPadding,
+    options: maplibregl.FitBoundsOptions = {},
+  ): void {
+    this.mapController.fitBounds(
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
+      ],
+      {
+        padding,
+        maxZoom: MAX_MAP_ZOOM,
+        duration: 900,
+        essential: true,
+        ...options,
+      },
+    );
+  }
+
   /**
    * Setup all window methods that Flutter can call
    */
   setupFlutterCallableMethods(): void {
+    const documentId = window.EXTERNAL_PARAMS?.achievement_map_document;
+    let stopObservingTaps: (() => void) | undefined;
+    window.setMapTapEnabled = (enabled) => {
+      if (enabled) {
+        stopObservingTaps ??= observeSingleMapTap(this.map, () => {
+          window.onMapTap?.postMessage("");
+        });
+      } else {
+        stopObservingTaps?.();
+        stopObservingTaps = undefined;
+      }
+    };
+    this.map.once("remove", () => stopObservingTaps?.());
+    if (typeof documentId === "number") {
+      this.regions = createAchievementRegionController(
+        documentId,
+        this.mapController,
+        () => this.locationFollowController.cancel(),
+        this.fitBounds.bind(this),
+      );
+      window.applyAchievementRegionCommand = this.regions.apply;
+    }
+
     // Update location marker
     window.updateLocationMarker = (
       lng: number,
@@ -197,30 +289,26 @@ export class FlutterBridge {
       });
     };
 
-    // Refresh map data - allows Flutter to trigger a data refresh
-    window.refreshMapData = () => this.mapController.refreshMapData();
+    window.getMapAttribution = () => this.getMapAttribution();
 
-    // Focus a journey within the visible area above its Flutter detail card.
-    window.flyToBounds = (bounds, padding) => {
-      // MapLibre's initial-bounds path calls fitBounds with the same padding
-      // and zoom cap. fitBounds calculates the camera, then calls flyTo.
-      this.map.fitBounds(
-        [
-          [bounds.west, bounds.south],
-          [bounds.east, bounds.north],
-        ],
-        { padding, maxZoom: MAX_MAP_ZOOM, duration: 900, essential: true },
-      );
-    };
+    window.captureMapScreenshot = () => this.mapController.captureScreenshot();
 
-    // Return from journey details to the camera saved before opening them.
-    window.flyToView = (view) => {
-      this.map.flyTo({
-        center: [view.lng, view.lat],
-        zoom: view.zoom,
-        duration: 900,
-        essential: true,
-      });
+    window.refreshMapData = (camera) => {
+      const refresh = this.mapController.refreshMapData();
+      switch (camera?.type) {
+        case "bounds":
+          this.fitBounds(camera.bounds, camera.padding);
+          break;
+        case "view":
+          this.mapController.flyTo({
+            center: [camera.view.lng, camera.view.lat],
+            zoom: camera.view.zoom,
+            duration: 900,
+            essential: true,
+          });
+          break;
+      }
+      return refresh;
     };
   }
 
@@ -239,7 +327,7 @@ export class FlutterBridge {
  * Can be called before FlutterBridge is initialized
  */
 export function notifyFlutterReady(): void {
-  if (window.readyForDisplay) {
-    window.readyForDisplay.postMessage("");
-  }
+  window.readyForDisplay?.postMessage(
+    String(window.EXTERNAL_PARAMS?.achievement_map_document ?? ""),
+  );
 }

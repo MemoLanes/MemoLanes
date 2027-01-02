@@ -1,57 +1,71 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 
 import 'package:memolanes/theme/app_colors.dart';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/app_button.dart';
+import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:memolanes/common/component/setup_bottom_sheet.dart';
+import 'package:memolanes/common/component/setup_tile.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
+
 /// Shows the unified permission request card (layout + copy only).
 ///
 /// Completes after the sheet is closed.
-Future<void> showPermissionRequestSheet(BuildContext context) async {
+Future<void> showPermissionRequestSheet(
+  BuildContext context, {
+  bool autoClose = true,
+}) async {
   final permissions = PermissionService();
   unawaited(permissions.logPermissionState('sheet_open'));
-  await showSetupCard<void>(
+  await showAppDialog<void>(
     context,
-    builder: (_) => _PermissionRequestSheetContent(),
+    builder: (_) => PermissionRequestSheetContent(
+      autoClose: autoClose,
+      permissions: permissions,
+    ),
   );
   await permissions.logPermissionState('sheet_close');
 }
 
-class _PermissionRequestSheetContent extends StatefulWidget {
+class PermissionRequestSheetContent extends StatefulWidget {
+  const PermissionRequestSheetContent({
+    super.key,
+    required this.autoClose,
+    required this.permissions,
+  });
+
+  final PermissionService permissions;
+
+  final bool autoClose;
+
   @override
-  State<_PermissionRequestSheetContent> createState() =>
+  State<PermissionRequestSheetContent> createState() =>
       _PermissionRequestSheetContentState();
 }
 
 class _PermissionRequestSheetContentState
-    extends State<_PermissionRequestSheetContent>
+    extends State<PermissionRequestSheetContent>
     with WidgetsBindingObserver {
-  final PermissionService _permissions = PermissionService();
+  PermissionService get _permissions => widget.permissions;
 
   PermissionTileStatus _location = const PermissionTileStatus(granted: false);
   PermissionTileStatus _battery = const PermissionTileStatus(granted: false);
   PermissionTileStatus _notification = const PermissionTileStatus(
     granted: false,
   );
+  PermissionTileStatus _motion = const PermissionTileStatus(granted: false);
   bool _isClosing = false;
-
-  Future<void> _showLocationRationaleDialog() async {
-    if (!mounted) return;
-    await showCommonDialog(
-      context,
-      context.tr('location_service.location_permission_reason'),
-    );
-  }
 
   Future<void> _showBatteryRationaleDialog() async {
     if (!mounted) return;
@@ -66,6 +80,14 @@ class _PermissionRequestSheetContentState
     await showCommonDialog(
       context,
       context.tr('unexpected_exit_notification.notification_permission_reason'),
+    );
+  }
+
+  Future<void> _showMotionRationaleDialog() async {
+    if (!mounted) return;
+    await showCommonDialog(
+      context,
+      context.tr('permission_sheet.motion_permission_reason'),
     );
   }
 
@@ -101,17 +123,18 @@ class _PermissionRequestSheetContentState
       _location = s.location;
       _battery = s.battery;
       _notification = s.notification;
+      _motion = s.motion;
     });
-    if (closeIfComplete && _hasNoRemainingPermissions(s)) {
+    if (closeIfComplete && widget.autoClose && _allPermissionsGranted) {
       _closeSheet();
     }
   }
 
-  bool _hasNoRemainingPermissions(PermissionSnapshot s) {
-    return s.location.granted &&
-        (!Platform.isAndroid || s.battery.granted) &&
-        s.notification.granted;
-  }
+  bool get _allPermissionsGranted =>
+      _location.granted &&
+      (!_isAndroid || _battery.granted) &&
+      _notification.granted &&
+      _motion.granted;
 
   void _closeSheet() {
     if (!mounted || _isClosing) return;
@@ -143,14 +166,30 @@ class _PermissionRequestSheetContentState
   }
 
   Future<void> _requestLocation({bool closeIfComplete = true}) async {
-    if (!mounted) return;
-    final effects = await _permissions.runLocationRequest();
+    if (!mounted || _location.granted) return;
+    final effects = await _permissions.runLocationRequest(
+      confirmBackground: (opensSettings) async {
+        if (!mounted || _isClosing) return false;
+        return showCommonDialog(
+          context,
+          context.tr('location_service.background_disclosure'),
+          title: context.tr('location_service.background_title'),
+          hasCancel: true,
+          cancelButtonText: context.tr('location_service.not_now'),
+          confirmButtonText: context.tr(
+            opensSettings
+                ? 'location_service.go_to_settings'
+                : 'common.continue',
+          ),
+        );
+      },
+    );
     await _applyEffects(effects);
     await _refreshStatus(closeIfComplete: closeIfComplete);
   }
 
   Future<void> _requestBattery({bool closeIfComplete = true}) async {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     if (_battery.granted) return;
     if (!mounted) return;
     final effects = await _permissions.runBatteryRequest();
@@ -166,8 +205,13 @@ class _PermissionRequestSheetContentState
     await _refreshStatus(closeIfComplete: closeIfComplete);
   }
 
-  void _onSkip() {
-    _closeSheet();
+  Future<void> _requestMotion({bool closeIfComplete = true}) async {
+    if (_motion.granted || !mounted) {
+      return;
+    }
+    final effects = await _permissions.runMotionRequest();
+    await _applyEffects(effects);
+    await _refreshStatus(closeIfComplete: closeIfComplete);
   }
 
   Future<void> _onEnableAll() async {
@@ -175,22 +219,25 @@ class _PermissionRequestSheetContentState
     if (!mounted) return;
     if (!_location.granted) await _requestLocation(closeIfComplete: false);
     if (!mounted) return;
-    if (Platform.isAndroid && !_battery.granted) {
+    if (!_motion.permanentlyDenied) {
+      await _requestMotion(closeIfComplete: false);
+    }
+    if (!mounted) return;
+    if (_isAndroid && !_battery.granted) {
       await _requestBattery(closeIfComplete: false);
     }
     if (!mounted) return;
     if (!_notification.granted) {
       await _requestNotification(closeIfComplete: false);
     }
-    if (!mounted) return;
-    _closeSheet();
+    if (mounted && widget.autoClose) _closeSheet();
   }
 
   @override
   Widget build(BuildContext context) {
-    return SetupDialogCard(
+    return AppDialogContent(
       title: context.tr("permission_sheet.title"),
-      maxHeightFactor: 0.6,
+
       leading: IconButton(
         icon: Icon(
           Icons.arrow_back_ios,
@@ -203,30 +250,52 @@ class _PermissionRequestSheetContentState
           minimumSize: const Size(40, 40),
         ),
       ),
-      actions: [
-        AppButton(
-          label: context.tr("permission_sheet.skip"),
-          labelMaxLines: 2,
-          onPressed: _onSkip,
-          variant: AppButtonVariant.secondary,
-        ),
-        AppButton(
-          label: context.tr("permission_sheet.enable_all"),
-          labelMaxLines: 2,
-          onPressed: _onEnableAll,
-        ),
-      ],
+      actions: AppDialogActions(
+        children: [
+          AppButton(
+            label: context.tr(
+              widget.autoClose
+                  ? 'permission_sheet.skip'
+                  : 'permission_sheet.close',
+            ),
+            labelMaxLines: 2,
+            onPressed: _closeSheet,
+            variant: AppButtonVariant.secondary,
+          ),
+          if (!_allPermissionsGranted)
+            AppButton(
+              label: context.tr("permission_sheet.enable_all"),
+              labelMaxLines: 2,
+              onPressed: _onEnableAll,
+            ),
+        ],
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
       child: Column(
         children: [
           _PermissionTile(
             icon: Icons.location_on,
             title: context.tr("permission_sheet.location_title"),
-            description: context.tr("permission_sheet.location_desc"),
+            description: context.tr('permission_sheet.location_desc'),
             status: _location,
             onTap: _requestLocation,
-            onRationaleTap: _showLocationRationaleDialog,
+            onRationaleTap: () => showCommonDialog(
+              context,
+              context.tr('location_service.background_disclosure'),
+              title: context.tr('location_service.background_title'),
+            ),
           ),
-          if (Platform.isAndroid)
+          _PermissionTile(
+            icon: Icons.directions_walk,
+            title: context.tr('permission_sheet.motion_title'),
+            description: context.tr(
+              'permission_sheet.motion_permission_reason',
+            ),
+            status: _motion,
+            onTap: _requestMotion,
+            onRationaleTap: _showMotionRationaleDialog,
+          ),
+          if (_isAndroid)
             _PermissionTile(
               icon: Icons.battery_charging_full,
               title: context.tr("permission_sheet.battery_title"),

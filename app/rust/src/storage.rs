@@ -1,10 +1,12 @@
 extern crate simplelog;
 use crate::achievement::AchievementReader;
+use crate::api::achievement::RegionGeometry;
 use crate::cache_db::{self, CacheDb, LayerKind};
+use crate::display_geometry;
 use crate::geo::{GeoAssetError, GeoIndex, GeoLookup};
 use crate::gps::ExtendedRawGPSPoint;
 use crate::gps_processor::ProcessResult;
-use crate::journey_area_utils::journey_bitmap_area_cm2;
+use crate::journey_bitmap::area::journey_bitmap_area_cm2;
 use crate::journey_bitmap::JourneyBitmap;
 use crate::journey_data::JourneyData;
 use crate::journey_header::JourneyKind;
@@ -14,11 +16,13 @@ use crate::main_db::{self, Action, FinalizeJourneyResult, MainDb};
 use anyhow::{Context, Ok, Result};
 use auto_context::auto_context;
 use chrono::NaiveDate;
-use std::fs::{remove_file, File};
+use geo_data_format::{GeoData, GeoEntityId};
+use std::fs::{remove_file, File, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Mutex,
+    Arc, Mutex,
 };
 
 // Only suppress small recordings; larger repeated trips remain useful history.
@@ -29,14 +33,27 @@ const DROP_COVERED_JOURNEY_MAX_AREA_CM2: i64 = 100 * 10_000;
 
 type FinalizedJourneyChangedCallback = Box<dyn Fn(&Storage) + Send + Sync + 'static>;
 
+static GEO_INSTALL: Mutex<()> = Mutex::new(());
+
+fn display_repair_marker(installed: &Path) -> PathBuf {
+    installed.with_extension("bin.repair")
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::result::Result::Ok(()),
+        result => result,
+    }
+}
+
 struct Inner {
     main_db: MainDb,
     cache_db: Box<dyn CacheDb + Send>,
-    geo: Option<Box<dyn GeoLookup + Send>>,
+    geo: Option<Arc<GeoIndex>>,
     worldview: Option<geo_data_format::Worldview>,
 }
 
-fn geo_ref(geo: &Option<Box<dyn GeoLookup + Send>>) -> Option<&dyn GeoLookup> {
+fn geo_ref(geo: &Option<Arc<GeoIndex>>) -> Option<&dyn GeoLookup> {
     geo.as_deref().map(|geo| geo as &dyn GeoLookup)
 }
 
@@ -60,7 +77,7 @@ impl Storage {
         let cache_db: Box<dyn CacheDb + Send> = Box::new(cache_db::new(&cache_dir));
         let raw_data_mode =
             main_db.get_setting_with_default(crate::main_db::Setting::RawDataMode, false);
-        Ok(Storage {
+        let storage = Storage {
             support_dir,
             raw_data_mode: AtomicBool::new(raw_data_mode),
             cache_dir,
@@ -71,7 +88,75 @@ impl Storage {
                 worldview: None,
             }),
             finalized_journey_changed_callback: Box::new(|_| {}),
-        })
+        };
+        storage.clean_geo_staging_files();
+        Ok(storage)
+    }
+
+    fn clean_geo_staging_files(&self) {
+        let _install = GEO_INSTALL.lock().unwrap();
+        for &worldview in geo_data_format::Worldview::ALL {
+            let path = self
+                .installed_geo_data_file(worldview)
+                .with_extension("bin.tmp");
+            if let Err(error) = remove_if_present(&path) {
+                warn!("[storage] could not remove {}: {error}", path.display());
+            }
+        }
+    }
+
+    pub fn region_geometry(&self, id: GeoEntityId) -> Result<Option<RegionGeometry>> {
+        let (worldview, geo) = {
+            let dbs = self.dbs.lock().unwrap();
+            (
+                dbs.worldview.context("no active geo worldview")?,
+                dbs.geo.clone().context("no active geo data")?,
+            )
+        };
+        let display = geo.display_geometry(id);
+        if let Err(error) = &display {
+            self.mark_display_for_repair(worldview, id)
+                .with_context(|| {
+                    format!(
+                        "recording display repair after reading ID {} failed: {error:#}",
+                        id.0
+                    )
+                })?;
+        }
+        let geometry = display.and_then(|geometry| {
+            geometry
+                .map(|geometry| display_geometry::feature(id, worldview.into(), geometry))
+                .transpose()
+        });
+        let dbs = self.dbs.lock().unwrap();
+        anyhow::ensure!(
+            dbs.geo
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &geo)),
+            "active geo data changed during display lookup"
+        );
+        geometry
+    }
+
+    fn mark_display_for_repair(
+        &self,
+        worldview: geo_data_format::Worldview,
+        id: GeoEntityId,
+    ) -> Result<()> {
+        let _install = GEO_INSTALL.lock().unwrap();
+        let path = self.installed_geo_data_file(worldview);
+        let marker = display_repair_marker(&path);
+        // A reader can hold an old file across replacement. Confirm the failure
+        // against the installed copy before recording a durable repair request.
+        if !marker.try_exists()?
+            && path.try_exists()?
+            && GeoIndex::open_installed(&path)
+                .and_then(|geo| geo.display_geometry(id))
+                .is_err()
+        {
+            File::create_new(&marker)?.sync_all()?;
+        }
+        Ok(())
     }
 
     pub fn installed_geo_data_file(&self, worldview: geo_data_format::Worldview) -> PathBuf {
@@ -164,11 +249,13 @@ impl Storage {
         legacy_raw_data::delete_legacy_raw_data_file(&self.support_dir, &filename)
     }
 
-    pub fn record_gps_data(&self, data: &ExtendedRawGPSPoint, process_result: ProcessResult) {
+    pub fn record_gps_data(
+        &self,
+        data: &ExtendedRawGPSPoint,
+        process_result: ProcessResult,
+    ) -> Result<()> {
         let main_db = &mut self.dbs.lock().unwrap().main_db;
-        main_db
-            .record_with_raw_data(data, process_result, self.get_raw_data_mode())
-            .unwrap();
+        main_db.record_with_raw_data(data, process_result, self.get_raw_data_mode())
     }
 
     fn should_discard_prepared_ongoing_journey(
@@ -179,12 +266,14 @@ impl Storage {
         let mut candidate = JourneyBitmap::new();
         let mut area_cm2 = 0;
         let exceeds_max_area = match journey_data {
-            JourneyData::Vector(vector) => candidate.merge_vector_until(vector, |candidate| {
-                area_cm2 = journey_bitmap_area_cm2(candidate, None);
-                area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2
-            }),
+            JourneyData::Vector(vector) => {
+                candidate.edit().merge_vector_until(vector, |candidate| {
+                    area_cm2 = journey_bitmap_area_cm2(candidate, None);
+                    area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2
+                })
+            }
             JourneyData::Bitmap(bitmap) => {
-                candidate.merge_with_partial_clone(bitmap);
+                candidate.edit().merge_with_partial_clone(bitmap);
                 area_cm2 = journey_bitmap_area_cm2(&candidate, None);
                 area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2
             }
@@ -214,16 +303,13 @@ impl Storage {
         Ok(fully_covered)
     }
 
-    fn finalize_ongoing_journey_impl(
+    /// Sample the retention setting under the same lock as recording and mode
+    /// changes. Finalization also updates caches and notifies listeners.
+    pub fn finalize_ongoing_journey(
         &self,
-        auto: bool,
         drop_covered_small_journey: bool,
     ) -> Result<FinalizeJourneyResult> {
         let status = self.with_db_and_cache_txn(|txn, cache_db| {
-            if auto && !txn.should_auto_finalize_journey()? {
-                return Ok(FinalizeJourneyResult::default());
-            }
-
             txn.finalize_ongoing_journey_with(self.get_raw_data_mode(), |txn, journey_data| {
                 if drop_covered_small_journey {
                     Self::should_discard_prepared_ongoing_journey(txn, cache_db, journey_data)
@@ -241,21 +327,6 @@ impl Storage {
 
         Ok(status)
     }
-
-    pub fn finalize_ongoing_journey(
-        &self,
-        drop_covered_small_journey: bool,
-    ) -> Result<FinalizeJourneyResult> {
-        self.finalize_ongoing_journey_impl(false, drop_covered_small_journey)
-    }
-
-    pub fn try_auto_finalize_journey(
-        &self,
-        drop_covered_small_journey: bool,
-    ) -> Result<FinalizeJourneyResult> {
-        self.finalize_ongoing_journey_impl(true, drop_covered_small_journey)
-    }
-
     pub fn list_all_legacy_raw_data(&self) -> Result<Vec<LegacyRawDataFile>> {
         legacy_raw_data::list_all_legacy_raw_data(&self.support_dir)
     }
@@ -351,38 +422,51 @@ impl Storage {
         expected_provenance_hash: [u8; 32],
         bytes: &[u8],
     ) -> Result<()> {
+        let _install = GEO_INSTALL.lock().unwrap();
         let path = self.installed_geo_data_file(worldview);
-        let dir = path.parent().expect("installed geo path has a parent");
-        std::fs::create_dir_all(dir)?;
-        let tmp = path.with_extension("bin.tmp");
-        {
-            let mut file = File::create(&tmp)?;
-            std::io::Write::write_all(&mut file, bytes)?;
+        let repair_marker = display_repair_marker(&path);
+        let repairing = repair_marker.try_exists()?;
+        let staged = path.with_extension("bin.tmp");
+        std::fs::create_dir_all(path.parent().expect("installed geo path has a parent"))?;
+        remove_if_present(&staged)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        let result = (|| {
+            file.write_all(bytes)?;
             file.sync_all()?;
-        }
-        let staged = GeoIndex::open(&tmp).and_then(|geo| {
+            drop(file);
+            let data = GeoData::open(&staged)?;
+            if repairing {
+                data.validate_display_parity()?;
+                data.validate_display(|_, _| Ok(()))
+                    .context("checking display frames before replacing damaged installation")?;
+            }
+            let geo = GeoIndex::from_data(data)?;
             anyhow::ensure!(
                 geo.provenance_hash() == expected_provenance_hash,
                 "geo asset provenance {:?} does not match the expected {:?}",
                 geo.provenance_hash(),
                 expected_provenance_hash
             );
-            Self::check_worldview(&geo, worldview)
-        });
-        if let Err(e) = staged {
-            let _ = remove_file(&tmp);
-            return Err(e);
+            Self::check_worldview(&geo, worldview)?;
+            // The old index cannot discard the newly published file before the swap.
+            let mut dbs = self.dbs.lock().unwrap();
+            std::fs::rename(&staged, &path)?;
+            if repairing {
+                remove_if_present(&repair_marker)?;
+            }
+            dbs.geo = Some(Arc::new(geo));
+            dbs.worldview = Some(worldview);
+            Ok(())
+        })();
+        if result.is_err() {
+            if let Err(error) = remove_if_present(&staged) {
+                warn!("[storage] could not remove {}: {error}", staged.display());
+            }
         }
-        #[cfg(windows)]
-        if path.exists() {
-            remove_file(&path)?;
-        }
-        std::fs::rename(&tmp, &path)?;
-        let geo = GeoIndex::open(&path)?;
-        let mut dbs = self.dbs.lock().unwrap();
-        dbs.geo = Some(Box::new(geo));
-        dbs.worldview = Some(worldview);
-        Ok(())
+        result
     }
 
     #[auto_context]
@@ -391,11 +475,17 @@ impl Storage {
         worldview: geo_data_format::Worldview,
         expected_provenance_hash: [u8; 32],
     ) -> Result<bool> {
+        let _install = GEO_INSTALL.lock().unwrap();
+        let mut dbs = self.dbs.lock().unwrap();
         let path = self.installed_geo_data_file(worldview);
-        if !path.exists() {
+        let needs_repair = display_repair_marker(&path).try_exists()?;
+        if needs_repair && dbs.geo.is_some() {
             return Ok(false);
         }
-        let geo = match GeoIndex::open(&path) {
+        if !path.try_exists()? {
+            return Ok(false);
+        }
+        let geo = match GeoIndex::open_installed(&path) {
             std::result::Result::Ok(geo) => geo,
             Err(e) => {
                 warn!(
@@ -410,10 +500,25 @@ impl Storage {
         {
             return Ok(false);
         }
-        let mut dbs = self.dbs.lock().unwrap();
-        dbs.geo = Some(Box::new(geo));
+        dbs.geo = Some(Arc::new(geo));
         dbs.worldview = Some(worldview);
-        Ok(true)
+        // On a cold start a known damaged display can still serve coverage
+        // while the caller obtains the replacement from the bundle.
+        Ok(!needs_repair)
+    }
+
+    pub(crate) fn has_coverage_during_display_repair(
+        &self,
+        worldview: geo_data_format::Worldview,
+        provenance: [u8; 32],
+    ) -> bool {
+        let dbs = self.dbs.lock().unwrap();
+        dbs.worldview == Some(worldview)
+            && dbs
+                .geo
+                .as_ref()
+                .is_some_and(|geo| geo.provenance_hash() == provenance)
+            && display_repair_marker(&self.installed_geo_data_file(worldview)).is_file()
     }
 
     fn check_worldview(geo: &GeoIndex, worldview: geo_data_format::Worldview) -> Result<()> {
@@ -442,29 +547,21 @@ impl Storage {
             };
             if include_ongoing {
                 if let Some(journey_vector) = snapshot.ongoing_journey()? {
-                    bitmap.merge_vector(&journey_vector);
+                    bitmap.edit().merge_vector(&journey_vector);
                 }
             }
             Ok(bitmap)
         })
     }
 
-    /// Finalized coverage within `[from, to]`, optionally filtered to one
-    /// journey kind (`None` → all kinds). Used by the time machine.
+    /// Finalized journeys only. A missing range includes all dates.
     #[auto_context]
     pub fn get_range_bitmap(
         &self,
-        from_date_inclusive: NaiveDate,
-        to_date_inclusive: NaiveDate,
-        kind: Option<&JourneyKind>,
+        range: Option<(NaiveDate, NaiveDate)>,
+        layer: LayerKind,
     ) -> Result<JourneyBitmap> {
-        let layer_kind = match kind {
-            Some(kind) => LayerKind::JourneyKind(*kind),
-            None => LayerKind::All,
-        };
-        self.with_journey_snapshot(|snapshot| {
-            snapshot.finalized_bitmap(&layer_kind, Some((from_date_inclusive, to_date_inclusive)))
-        })
+        self.with_journey_snapshot(|snapshot| snapshot.finalized_bitmap(&layer, range))
     }
 
     #[auto_context]

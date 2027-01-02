@@ -12,20 +12,30 @@ class MMKVKey {
   static const String dbOptimizationCheck = "dbOptimizationCheck";
   static const String mainMapState = "MainMap.mapState";
   static const String isRecording = "GpsManager.isRecording";
+  static const String smartPowerSavingEnabled =
+      'Settings.smartPowerSavingEnabled';
+  static const String recordingStartedAtMs = "GpsManager.recordingStartedAtMs";
   static const String privacyAgreementAccepted = "privacyAgreementAccepted";
   static const String firstLaunchSetupCompletedVersion =
       "FirstLaunchSetup.completedVersion";
+  static const String onboardingCompletedVersion =
+      'Onboarding.onboardingCompletedVersion';
   static const String worldviewPreference = "Settings.worldview";
   static const String mapStyle = "mapStyle";
+  static const String customBasemaps = "Settings.custom_basemaps";
   static const String mapFogMode = "mapFogMode";
   static const String localePreference = "Settings.locale";
   static const String appearanceMode = "Settings.appearanceMode";
+  static const String debugMenuVisible = 'Settings.debugMenuVisible';
   static const String requestedBatteryOptimization =
       'Permission.requestedBatteryOptimization';
   static const String requestedLocation = 'Permission.requestedLocation';
   static const String requestedNotification =
       'Permission.requestedNotification';
+  static const String requestedMotion = 'Permission.requestedMotion';
   static const String permissionSheetShown = 'Permission.sheetShown';
+  static const String permissionSheetCompletedVersion =
+      'Permission.sheetCompletedVersion';
 }
 
 class MMKVUtil {

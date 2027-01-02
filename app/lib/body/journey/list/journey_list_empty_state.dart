@@ -1,10 +1,9 @@
-import 'package:memolanes/theme/app_colors.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/app_button.dart';
-import 'package:memolanes/constants/app_typography.dart';
+import 'package:memolanes/common/component/cards/empty_state_card.dart';
 
-enum JourneyListEmptyType { all, filtered, month }
+enum JourneyListEmptyType { all, filtered, day }
 
 class JourneyListEmptyState extends StatelessWidget {
   final JourneyListEmptyType type;
@@ -33,80 +32,35 @@ class JourneyListEmptyState extends StatelessWidget {
         'journey.list.empty_filtered_description',
         Icons.layers_clear_outlined,
       ),
-      JourneyListEmptyType.month => (
-        'journey.list.empty_month_title',
-        'journey.list.empty_month_description',
+      JourneyListEmptyType.day => (
+        'journey.list.empty_day_title',
+        'journey.list.empty_day_description',
         Icons.calendar_month_outlined,
       ),
     };
 
     return Align(
       alignment: topAligned ? Alignment.topCenter : Alignment.center,
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            compact ? 8 : 24,
-            topAligned ? (compact ? 10 : 24) : 32,
-            compact ? 8 : 24,
-            compact ? 12 : 24,
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: Container(
-              width: double.infinity,
-              padding: EdgeInsets.all(compact ? 18 : 24),
-              decoration: BoxDecoration(
-                color: context.appColors.surfaceColor,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: context.appColors.lineColor),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: context.appColors.softYellow,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      icon,
-                      color: context.appColors.deepYellow,
-                      size: 25,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    context.tr(titleKey),
-                    textAlign: TextAlign.center,
-                    style: AppTypography.subpageTitle.copyWith(
-                      color: context.appColors.inkColor,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    context.tr(descriptionKey),
-                    textAlign: TextAlign.center,
-                    style: AppTypography.supporting.copyWith(
-                      color: context.appColors.mutedInkColor,
-                    ),
-                  ),
-                  if (onShowAll != null) ...[
-                    const SizedBox(height: 12),
-                    AppButton(
-                      onPressed: onShowAll,
-                      icon: Icons.layers_outlined,
-                      size: compact
-                          ? AppButtonSize.compact
-                          : AppButtonSize.regular,
-                      label: context.tr('journey.list.show_all_layers'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          compact ? 8 : 24,
+          topAligned ? (compact ? 10 : 24) : 32,
+          compact ? 8 : 24,
+          compact ? 12 : 24,
+        ),
+        child: EmptyStateCard(
+          compact: compact,
+          icon: icon,
+          title: context.tr(titleKey),
+          description: context.tr(descriptionKey),
+          action: onShowAll == null
+              ? null
+              : AppButton(
+                  onPressed: onShowAll,
+                  icon: Icons.layers_outlined,
+                  size: compact ? AppButtonSize.compact : AppButtonSize.regular,
+                  label: context.tr('journey.list.show_all_layers'),
+                ),
         ),
       ),
     );

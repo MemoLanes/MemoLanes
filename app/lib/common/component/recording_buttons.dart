@@ -1,14 +1,18 @@
 import 'dart:ui' show lerpDouble;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/app_haptics.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/liquid_glass_surface.dart';
+import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
+import 'package:memolanes/common/service/permission_service.dart';
+import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/constants/app_typography.dart';
 import 'package:memolanes/theme/app_colors.dart';
+import 'package:memolanes/utils/nav_helper.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:provider/provider.dart';
 
@@ -24,11 +28,44 @@ const double _recordingEndControlInnerAlpha = 0.8;
 class RecordingButtons extends StatefulWidget {
   const RecordingButtons({super.key});
 
+  static const maximumWidth = 360.0;
+  static const minimumWidth = _recordingControlWidth;
+  static const height = _recordingControlHeight;
+
   @override
   State<RecordingButtons> createState() => _RecordingButtonsState();
 }
 
 class _RecordingButtonsState extends State<RecordingButtons> {
+  bool _startingJourney = false;
+
+  Future<void> _startJourney() async {
+    if (_startingJourney) return;
+    _startingJourney = true;
+    try {
+      AppHaptics.heavy();
+      final gpsManager = context.read<GpsManager>();
+      final update = context.read<UpdateNotifier>().update;
+      if (update != null && update.beforeRecording) {
+        final start = await showUpdateDialog(
+          context,
+          update,
+          beforeRecording: true,
+        );
+        if (!start || !mounted) return;
+      }
+
+      final permissions = PermissionService();
+      if (!permissions.isStartupSheetCompleted) {
+        await tryShowPermissionSheetIfFirstTime();
+        if (!await permissions.checkLocationPermission()) return;
+      }
+      await gpsManager.changeRecordingState(GpsRecordingStatus.recording);
+    } finally {
+      _startingJourney = false;
+    }
+  }
+
   Future<void> _showEndJourneyDialog() async {
     AppHaptics.warning();
     final gpsManager = context.read<GpsManager>();
@@ -54,56 +91,50 @@ class _RecordingButtonsState extends State<RecordingButtons> {
     final gpsManager = context.read<GpsManager>();
 
     return PointerInterceptor(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 360),
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 280),
-          switchInCurve: Curves.easeOutBack,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.94, end: 1).animate(animation),
-              child: child,
-            ),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 280),
+        switchInCurve: Curves.easeOutBack,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1).animate(animation),
+            child: child,
           ),
-          child: switch (status) {
-            GpsRecordingStatus.none => _StartJourneyButton(
-              key: const ValueKey('record-start'),
-              onPressed: () {
-                AppHaptics.heavy();
-                gpsManager.changeRecordingState(GpsRecordingStatus.recording);
-              },
-            ),
-            GpsRecordingStatus.recording => _ActiveJourneyControls(
-              key: const ValueKey('record-active'),
-              isPaused: false,
-              onPrimaryPressed: () {
-                AppHaptics.medium();
-                gpsManager.changeRecordingState(GpsRecordingStatus.paused);
-              },
-              onEndPressed: _showEndJourneyDialog,
-            ),
-            GpsRecordingStatus.paused => _ActiveJourneyControls(
-              key: const ValueKey('record-paused'),
-              isPaused: true,
-              onPrimaryPressed: () {
-                AppHaptics.medium();
-                gpsManager.changeRecordingState(GpsRecordingStatus.recording);
-              },
-              onEndPressed: _showEndJourneyDialog,
-            ),
-          },
         ),
+        child: switch (status) {
+          GpsRecordingStatus.none => StartJourneyButton(
+            key: const ValueKey('record-start'),
+            onPressed: _startJourney,
+          ),
+          GpsRecordingStatus.recording => _ActiveJourneyControls(
+            key: const ValueKey('record-active'),
+            isPaused: false,
+            onPrimaryPressed: () {
+              AppHaptics.medium();
+              gpsManager.changeRecordingState(GpsRecordingStatus.paused);
+            },
+            onEndPressed: _showEndJourneyDialog,
+          ),
+          GpsRecordingStatus.paused => _ActiveJourneyControls(
+            key: const ValueKey('record-paused'),
+            isPaused: true,
+            onPrimaryPressed: () {
+              AppHaptics.medium();
+              gpsManager.changeRecordingState(GpsRecordingStatus.recording);
+            },
+            onEndPressed: _showEndJourneyDialog,
+          ),
+        },
       ),
     );
   }
 }
 
-class _StartJourneyButton extends StatelessWidget {
-  const _StartJourneyButton({super.key, required this.onPressed});
+class StartJourneyButton extends StatelessWidget {
+  const StartJourneyButton({super.key, this.onPressed});
 
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   static const _iconGap = 7.0;
 
@@ -169,6 +200,8 @@ class _StartJourneyButton extends StatelessWidget {
 }
 
 class _ActiveJourneyControls extends StatelessWidget {
+  static const _primaryWidth = 112.0;
+
   const _ActiveJourneyControls({
     super.key,
     required this.isPaused,
@@ -190,7 +223,7 @@ class _ActiveJourneyControls extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              width: 112,
+              width: _primaryWidth,
               height: 42,
               child: LiquidGlassSurface(
                 borderRadius: BorderRadius.circular(18),

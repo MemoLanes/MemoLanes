@@ -5,8 +5,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Tencent/MMKV.git",
       "state" : {
-        "revision" : "ad7657ef9d120dbcdd7432d75aa6c59391149b22",
-        "version" : "2.4.2"
+        "revision" : "1d8877f8d3ea4cd010d42a561319f92a9958ec95",
+        "version" : "2.5.0"
       }
     },
     {

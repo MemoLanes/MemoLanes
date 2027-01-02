@@ -1,7 +1,7 @@
 pub mod test_utils;
 
-use memolanes_core::{export_data, import_data};
-use memolanes_core::{
+use memolanes_app::{export_data, import_data};
+use memolanes_app::{
     gps::{Point, RawGPSPoint},
     gps_processor::{GpsPreprocessor, ProcessResult, SegmentGapRule},
 };
@@ -95,9 +95,10 @@ fn time_difference() {
         gps_preprocessor.last_kept_point().unwrap().latitude,
         120.163857
     );
+    // A late fix after a long gap must be rejected even if it moved far enough to keep.
     let result = gps_preprocessor.preprocess(&RawGPSPoint {
         point: Point {
-            latitude: 120.163856,
+            latitude: 120.173856,
             longitude: 30.2719716,
         },
         timestamp_ms: Some(1697349116449),
@@ -165,7 +166,11 @@ fn run_though_test_data(name: &str) -> HashMap<ProcessResult, i32> {
             "./tests/for_inspection/gps_preprocessor_run_though_test_data_{name}.gpx"
         ))
         .unwrap();
-        export_data::gpx::journey_vector_to_gpx_file(&journey_vector, &mut file).unwrap();
+        export_data::gpx::journeys_to_gpx_file(
+            &[test_utils::vector_export(journey_vector)],
+            &mut file,
+        )
+        .unwrap();
     };
 
     counter

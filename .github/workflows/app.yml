@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "app/**"
+      - "core/**"
+      - "rust-toolchain.toml"
       - "tools/geo_rasterizer/**"
       - ".github/workflows/app.yml"
   push:
@@ -13,6 +15,8 @@ on:
       - main
     paths:
       - "app/**"
+      - "core/**"
+      - "rust-toolchain.toml"
       - "tools/geo_rasterizer/**"
       - ".github/workflows/app.yml"
   workflow_dispatch:
@@ -33,7 +37,22 @@ jobs:
       # ======== START SETUP ========
       - uses: actions/checkout@v5
 
-      # Detect whether geo_rasterizer / geo_data_format sources changed, so the
+      - name: Check that Flutter uses the repository Rust version
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          def channel(path):
+              return tomllib.loads(Path(path).read_text())["toolchain"]["channel"]
+
+          root = channel("../rust-toolchain.toml")
+          app = channel("rust/rust-toolchain.toml")
+          if root != app:
+              raise SystemExit(f"Rust version mismatch: repository {root}, app/rust {app}")
+          PY
+
+      # Detect whether geometry / geo format / rasterizer sources changed, so the
       # geo-only check/test steps run only when related files change. (The
       # rasterize step itself still runs every time so the registry guardrail
       # is never vacuous — but it's a near-instant no-op on a cache hit.)
@@ -42,26 +61,29 @@ jobs:
         with:
           filters: |
             geo:
+              - 'rust-toolchain.toml'
               - 'tools/geo_rasterizer/**'
               - 'app/rust/geo_data_format/**'
+              - 'core/bitmap_geometry/**'
 
       - uses: extractions/setup-just@v4
 
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
-          flutter-version: 3.47
+          flutter-version: '3.50'
           cache: true
 
-      - uses: dtolnay/rust-toolchain@1.98.0
-        with:
-          components: rustfmt, clippy
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             app/rust/
             app/rust/geo_data_format/
+            core/
+            core/bitmap_geometry/
             app/journey_kernel/
             tools/geo_rasterizer/
 
@@ -93,16 +115,29 @@ jobs:
           path: tools/geo_rasterizer/natural_earth/*.geojson
           key: geo-natural-earth-${{ hashFiles('tools/geo_rasterizer/src/download.rs', 'app/rust/geo_data_format/src/**', 'app/rust/geo_data_format/Cargo.toml', 'app/rust/geo_data_format/Cargo.lock') }}
 
-      # Cache the generated geo_data_*.bin. The key hashes the rasterizer and
-      # geo_data_format *sources* (not just the inputs) on purpose: the in-bin
-      # provenance hash keys on inputs + GEO_DATA_VERSION, NOT on algorithm
-      # code, so an algorithm change must bust this cache or stale output would
-      # be served. On a hit, rasterize-geo finds matching provenance and skips.
-      - name: Cache geo_data bins
+      # Hash generator code as well as data inputs so recipe edits also miss CI's cache.
+      - name: Cache generated geo assets
         uses: actions/cache@v5
         with:
-          path: app/assets/geo/geo_data_*.bin
-          key: geo-bins-${{ hashFiles('tools/geo_rasterizer/src/**', 'tools/geo_rasterizer/Cargo.lock', 'tools/geo_rasterizer/geo_entity_registry/*.toml', 'app/rust/geo_data_format/src/**', 'app/rust/geo_data_format/Cargo.lock') }}
+          path: |
+            app/assets/geo/geo_data_*.bin
+            app/assets/geo/geo_data_*.bin.validated
+          key: >-
+            geo-assets-combined-${{ hashFiles(
+            'tools/geo_rasterizer/src/**',
+            'tools/geo_rasterizer/Cargo.*',
+            'tools/geo_rasterizer/geo_policy.toml',
+            'tools/geo_rasterizer/geo_entity_registry/*.toml',
+            'tools/geo_rasterizer/admin2/**',
+            'app/rust/geo_data_format/src/**',
+            'app/rust/geo_data_format/Cargo.*',
+            'core/bitmap_geometry/src/**',
+            'core/bitmap_geometry/Cargo.*') }}
+
+      - name: Bitmap Geometry Check
+        if: steps.changes.outputs.geo == 'true'
+        working-directory: app
+        run: just bitmap-geometry-check
 
       - name: Geo Data Format Check
         if: steps.changes.outputs.geo == 'true'
@@ -113,17 +148,21 @@ jobs:
         if: steps.changes.outputs.geo == 'true'
         working-directory: app
         run: just geo-rasterizer-check
-      - name: Geo Rasterize All Worldviews
+      # Cached binaries are reused; this step still generates the registry and region names.
+      - name: Prepare geo assets
         working-directory: app
         run: just rasterize-geo
 
       - name: Rust Code Check
         working-directory: app
-        run: just rust-check
+        run: |
+          # build.rs watches .env, so a missing file forces Cargo to rebuild every time.
+          touch .env
+          just rust-check
       - name: Geo Tests
         if: steps.changes.outputs.geo == 'true'
         working-directory: app
-        run: just test-geo
+        run: just --no-deps test-geo
 
       # Guardrail: rasterize-geo regenerates the committed id registry (union
       # over Worldview::ALL). CI can't commit, so a non-empty diff means someone bumped
@@ -138,7 +177,7 @@ jobs:
         
       - uses: actions/setup-node@v5
         with:
-          node-version: '24'
+          node-version-file: 'app/journey_kernel/.nvmrc'
           cache: 'yarn'
           cache-dependency-path: 'app/journey_kernel/yarn.lock'
           
@@ -147,7 +186,7 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Install wasm-pack
-        run: cargo binstall -y --force --no-track wasm-pack@0.15.0
+        run: cargo binstall -y --force --no-track wasm-pack@0.15.2
 
       - name: Build Journey Kernel
         working-directory: app
@@ -172,4 +211,4 @@ jobs:
         
       - name: Flutter, Journey Kernel, and Rust Tests
         working-directory: app
-        run: just test-app
+        run: just --no-deps test-app

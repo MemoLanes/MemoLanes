@@ -1,5 +1,5 @@
-use memolanes_core::import_data;
-use memolanes_core::renderer::MapRenderer;
+use memolanes_app::import_data;
+use memolanes_app::renderer::MapRenderer;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

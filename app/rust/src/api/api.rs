@@ -1,25 +1,24 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result};
 use auto_context::auto_context;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
 use flutter_rust_bridge::frb;
 
-use super::import::JourneyInfo;
 use crate::cache_db::LayerKind;
+pub use crate::export_data::RawDataExportType;
 use crate::frb_generated::StreamSink;
 pub use crate::gps::ExtendedRawGPSPoint;
-use crate::gps_processor::{GpsPreprocessor, ProcessResult};
-use crate::journey_bitmap::JourneyBitmap;
+use crate::gps_processor::ProcessResult;
+use crate::journey_bitmap::{BitmapPlane, JourneyBitmap};
 use crate::journey_data::JourneyData;
-use crate::journey_header::{JourneyHeader, JourneyKind, JourneyType};
-use crate::journey_vector::JourneyVector;
+use crate::journey_header::{JourneyHeader, JourneyInfo, JourneyKind};
 use crate::legacy_raw_data::LegacyRawDataFile;
 use crate::logs;
-use crate::renderer::internal_server::{dispatch_request, WebviewResponse};
+use crate::recording::RecordingState;
+use crate::renderer::internal_server::{prepare_request, WebviewResponse};
 use crate::renderer::MapRenderer;
 use crate::storage::Storage;
 use crate::{archive, build_info, export_data, main_db};
@@ -33,7 +32,7 @@ use log::{error, info, warn};
 #[frb(ignore)]
 pub(super) struct MainState {
     pub storage: Storage,
-    pub gps_preprocessor: Mutex<GpsPreprocessor>,
+    recording: Mutex<RecordingState>,
     main_map_state: Arc<Mutex<MainMapState>>,
 }
 
@@ -58,26 +57,20 @@ pub fn short_commit_hash() -> String {
     build_info::SHORT_COMMIT_HASH.to_string()
 }
 
-#[auto_context]
-fn reload_main_map_bitmap(storage: &Storage, main_map_state: &mut MainMapState) -> Result<()> {
-    if main_map_state.dropped_for_power_saving {
-        return Ok(());
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppUpdateLevel {
+    Normal,
+    Warning,
+    RecordingReminder,
+}
 
-    let layer_filter = main_map_state.layer_filter;
-
-    // TODO: merge layer filter with layer kind
-    let layer_kind = match (layer_filter.default_kind, layer_filter.flight_kind) {
-        (true, true) => Some(LayerKind::All),
-        (true, false) => Some(LayerKind::JourneyKind(JourneyKind::DefaultKind)),
-        (false, true) => Some(LayerKind::JourneyKind(JourneyKind::Flight)),
-        (false, false) => None,
-    };
-
-    let journey_bitmap = storage
-        .get_latest_bitmap_for_main_map_renderer(&layer_kind, layer_filter.current_journey)?;
-    main_map_state.map_renderer.replace(journey_bitmap);
-    Ok(())
+// Generate the shared Dart model even without a native update service.
+#[frb(unignore)]
+pub struct AppUpdate {
+    pub url: String,
+    pub level: AppUpdateLevel,
+    pub message: HashMap<String, String>,
+    pub banner: HashMap<String, String>,
 }
 
 pub fn init(
@@ -125,11 +118,11 @@ pub fn init(
             flight_kind: false,
         };
 
-        // TODO: use an empty journey bitmap first, because loading could be slow (especially when we don't have cache).
-        // Ideally, we should support main map renderer being none, combine together with `dropped_for_power_saving`
-        // to be more type safe.
+        // Defer loading the bitmap to init_main_map, since rebuilding an uncached bitmap can be slow.
+        // TODO: represent an absent renderer explicitly, including the power-saving state.
         let main_map_state = Arc::new(Mutex::new(MainMapState {
             map_renderer: MapRenderer::new(JourneyBitmap::new()),
+            updates: None,
             dropped_for_power_saving: false,
             layer_filter: default_layer_filter,
         }));
@@ -137,15 +130,19 @@ pub fn init(
         // TODO: redesign the callback to better handle locks and avoid deadlocks
         storage.set_finalized_journey_changed_callback(Box::new(move |storage| {
             let mut main_map_state = main_map_state_copy.lock().unwrap();
-            if let Err(e) = reload_main_map_bitmap(storage, &mut main_map_state) {
+            if let Err(e) = main_map_state.reload(storage) {
                 error!("Failed to get latest bitmap for main map renderer: {e:?}");
             }
         }));
         info!("main map renderer initialized");
 
+        let range_ms = storage
+            .with_db_txn(|txn| txn.get_ongoing_journey_timestamp_range())
+            .expect("Failed to restore ongoing journey timestamps")
+            .map(|(start, end)| (start.timestamp_millis(), end.timestamp_millis()));
         Ok(MainState {
             storage,
-            gps_preprocessor: Mutex::new(GpsPreprocessor::new()),
+            recording: Mutex::new(RecordingState::new(range_ms)),
             main_map_state,
         })
     });
@@ -255,7 +252,16 @@ fn prepare_real_cache_dir(
 pub fn init_main_map() -> Result<()> {
     let state = get();
     let mut main_map_state = state.main_map_state.lock().unwrap();
-    reload_main_map_bitmap(&state.storage, &mut main_map_state)
+    main_map_state.reload(&state.storage)
+}
+
+/// The home WebView is shared across tabs. Its single listener checks the
+/// visible planes' versions after a change, including imports and filtering.
+pub fn subscribe_to_main_map_updates(sink: StreamSink<MainMapUpdate>) -> Result<()> {
+    let mut state = get().main_map_state.lock().unwrap();
+    state.updates = Some(sink);
+    state.notify(MainMapUpdate::DataChanged);
+    Ok(())
 }
 
 pub fn subscribe_to_log_stream(sink: StreamSink<String>) -> Result<()> {
@@ -320,12 +326,12 @@ impl MapRendererProxy {
         path: String,
         query_params: HashMap<String, String>,
     ) -> Result<WebviewResponse> {
-        let resp = match self {
+        let prepared = match self {
             MapRendererProxy::StaticRenderer(mr) => {
-                dispatch_request(&path, &query_params, mr.get_mut().unwrap())
+                prepare_request(&path, &query_params, mr.get_mut().unwrap())
             }
             MapRendererProxy::DynamicRenderer(mr) => {
-                dispatch_request(&path, &query_params, &mut mr.lock().unwrap())
+                prepare_request(&path, &query_params, &mut mr.lock().unwrap())
             }
             MapRendererProxy::MainMapRenderer => {
                 let mut main_map_state = get().main_map_state.lock().unwrap();
@@ -340,10 +346,12 @@ impl MapRendererProxy {
                         )]),
                     });
                 }
-                dispatch_request(&path, &query_params, &mut main_map_state.map_renderer)
+                prepare_request(&path, &query_params, &mut main_map_state.map_renderer)
             }
         };
-        Ok(resp)
+        // Release the shared renderer before compressing the tile range, so
+        // incoming GPS fixes and edits can proceed during compression.
+        Ok(prepared.finish())
     }
 }
 
@@ -355,44 +363,58 @@ pub fn get_map_renderer_proxy_for_main_map() -> MapRendererProxy {
 // TODO: is this interface necessary?
 #[frb(sync)]
 pub fn get_empty_map_renderer_proxy() -> MapRendererProxy {
-    let journey_bitmap = JourneyBitmap::new();
-    let map_renderer = MapRenderer::new(journey_bitmap);
-    MapRendererProxy::StaticRenderer(Mutex::new(map_renderer))
+    static_map(JourneyBitmap::new())
 }
 
-/// [journey_kinds]: empty = no layers; len 1 = that kind only; len 2 = both (pass None).
+fn static_map(bitmap: JourneyBitmap) -> MapRendererProxy {
+    MapRendererProxy::StaticRenderer(Mutex::new(MapRenderer::new(bitmap)))
+}
+
+fn selected_layer(default_kind: bool, flight_kind: bool) -> Option<LayerKind> {
+    match (default_kind, flight_kind) {
+        (true, true) => Some(LayerKind::All),
+        (true, false) => Some(LayerKind::JourneyKind(JourneyKind::DefaultKind)),
+        (false, true) => Some(LayerKind::JourneyKind(JourneyKind::Flight)),
+        (false, false) => None,
+    }
+}
+
+/// Finalized journeys in an inclusive date range, or all dates when omitted.
+/// An empty set of journey kinds produces an empty map.
 pub fn get_map_renderer_proxy_for_journey_date_range(
-    from_date_inclusive: NaiveDate,
-    to_date_inclusive: NaiveDate,
+    range: Option<(NaiveDate, NaiveDate)>,
     journey_kinds: HashSet<JourneyKind>,
 ) -> Result<MapRendererProxy> {
-    let state = get();
-    let get = |journey_kind| {
-        state
-            .storage
-            .get_range_bitmap(from_date_inclusive, to_date_inclusive, journey_kind)
-    };
-    let journey_bitmap = match (
+    Ok(static_map(journey_bitmap_for_range(range, journey_kinds)?))
+}
+
+pub fn get_journey_day_map(
+    date: NaiveDate,
+    journey_kinds: HashSet<JourneyKind>,
+) -> Result<(MapRendererProxy, Option<MapBounds>)> {
+    let mut bitmap = journey_bitmap_for_range(Some((date, date)), journey_kinds)?;
+    let bounds = get_bounds_from_journey_bitmap(&mut bitmap);
+    Ok((static_map(bitmap), bounds))
+}
+
+fn journey_bitmap_for_range(
+    range: Option<(NaiveDate, NaiveDate)>,
+    journey_kinds: HashSet<JourneyKind>,
+) -> Result<JourneyBitmap> {
+    let Some(layer) = selected_layer(
         journey_kinds.contains(&JourneyKind::DefaultKind),
         journey_kinds.contains(&JourneyKind::Flight),
-    ) {
-        (false, false) => JourneyBitmap::new(),
-        (true, false) => get(Some(&JourneyKind::DefaultKind))?,
-        (false, true) => get(Some(&JourneyKind::Flight))?,
-        (true, true) => get(None)?,
+    ) else {
+        return Ok(JourneyBitmap::new());
     };
-
-    let map_renderer = MapRenderer::new(journey_bitmap);
-    Ok(MapRendererProxy::DynamicRenderer(Arc::new(Mutex::new(
-        map_renderer,
-    ))))
+    get().storage.get_range_bitmap(range, layer)
 }
 
 fn get_map_renderer_proxy_for_journey_data_internal(
     journey_data: JourneyData,
 ) -> Result<(MapRendererProxy, Option<MapBounds>)> {
     let mut journey_bitmap = JourneyBitmap::new();
-    journey_data.merge_into(&mut journey_bitmap);
+    journey_data.merge_into(&mut journey_bitmap.edit());
 
     let bounds = get_bounds_from_journey_bitmap(&mut journey_bitmap);
 
@@ -403,13 +425,22 @@ fn get_map_renderer_proxy_for_journey_data_internal(
     ))
 }
 
-pub fn get_map_renderer_proxy_for_journey(
+/// Reads the header and track together, then builds the map after releasing the database lock.
+pub fn get_journey_detail(
     journey_id: &str,
-) -> Result<(MapRendererProxy, Option<MapBounds>)> {
-    let journey_data = get()
-        .storage
-        .with_db_txn(|txn| txn.get_journey_data(journey_id))?;
-    get_map_renderer_proxy_for_journey_data_internal(journey_data)
+) -> Result<Option<(JourneyHeader, MapRendererProxy, Option<MapBounds>)>> {
+    let journey = get().storage.with_db_txn(|txn| {
+        let Some(header) = txn.get_journey_header(journey_id)? else {
+            return Ok(None);
+        };
+        Ok(Some((header, txn.get_journey_data(journey_id)?)))
+    })?;
+    journey
+        .map(|(header, data)| {
+            let (renderer, bounds) = get_map_renderer_proxy_for_journey_data_internal(data)?;
+            Ok((header, renderer, bounds))
+        })
+        .transpose()
 }
 
 pub fn get_map_renderer_proxy_for_journey_data(
@@ -421,20 +452,25 @@ pub fn get_map_renderer_proxy_for_journey_data(
     get_map_renderer_proxy_for_journey_data_internal(journey_data)
 }
 
-// Return `true` if this update contains meaningful data.
-// Meaningful data means it is not ignored by the gps preprocessor.
-pub fn on_location_update(data: ExtendedRawGPSPoint) -> bool {
-    let state = get();
-    // NOTE: On Android, we might received a batch of location updates that are out of order.
-    // Not very sure why yet.
+pub struct LocationUpdateResult {
+    pub previous_journey_finalized: bool,
+}
 
-    // we need handle a batch in one go so we hold the lock for the whole time
-    let mut gps_preprocessor = state.gps_preprocessor.lock().unwrap();
+pub fn on_location_update(
+    data: ExtendedRawGPSPoint,
+    drop_covered_small_journey: bool,
+) -> Result<LocationUpdateResult> {
+    let state = get();
+    // The idle finalizer takes this same lock. Hold it through the point write.
+    let mut recording = state.recording.lock().unwrap();
+    // Persist before drawing so a concurrent map reload cannot overwrite this fix with an older snapshot.
+    let recorded = recording.record_location(&state.storage, &data, drop_covered_small_journey)?;
+
     let mut main_map_state = state.main_map_state.lock().unwrap();
 
     let raw_gps_point = &data.raw_gps_point;
-    let last_point = gps_preprocessor.last_kept_point();
-    let process_result = gps_preprocessor.preprocess(raw_gps_point);
+    let last_point = recorded.previous_point;
+    let process_result = recorded.process_result;
     if !main_map_state.dropped_for_power_saving && main_map_state.layer_filter.current_journey {
         let line_to_add = match process_result {
             ProcessResult::Ignore => None,
@@ -447,31 +483,19 @@ pub fn on_location_update(data: ExtendedRawGPSPoint) -> bool {
         match line_to_add {
             None => (),
             Some((start, end)) => {
-                main_map_state.map_renderer.update(
-                    |journey_bitmap: &mut crate::journey_bitmap::JourneyBitmap, tile_changed| {
-                        journey_bitmap.add_line_with_change_callback(
-                            start.longitude,
-                            start.latitude,
-                            end.longitude,
-                            end.latitude,
-                            tile_changed,
-                        );
-                    },
-                );
+                let previous = main_map_state.map_renderer.get_current_version();
+                main_map_state.map_renderer.update(|editor| {
+                    editor.add_line(start.longitude, start.latitude, end.longitude, end.latitude);
+                });
+                if previous != main_map_state.map_renderer.get_current_version() {
+                    main_map_state.notify(MainMapUpdate::DataChanged);
+                }
             }
         };
-    };
-
-    // Tile-range generation uses the same mutex. Release it before the storage
-    // write so persistence does not extend renderer lock hold time.
-    drop(main_map_state);
-
-    state.storage.record_gps_data(&data, process_result);
-
-    match process_result {
-        ProcessResult::Ignore => false,
-        ProcessResult::Append | ProcessResult::NewSegment => true,
     }
+    Ok(LocationUpdateResult {
+        previous_journey_finalized: recorded.previous_journey_finalized.journey_saved(),
+    })
 }
 
 pub fn list_all_legacy_raw_data() -> Result<Vec<LegacyRawDataFile>> {
@@ -507,11 +531,50 @@ pub struct LayerFilter {
     pub flight_kind: bool,
 }
 
+pub enum MainMapUpdate {
+    DataChanged,
+    LayersChanged,
+}
+
 #[frb(ignore)]
 pub struct MainMapState {
     pub map_renderer: MapRenderer,
+    updates: Option<StreamSink<MainMapUpdate>>,
     pub dropped_for_power_saving: bool,
     pub layer_filter: LayerFilter,
+}
+
+impl MainMapState {
+    fn reload(&mut self, storage: &Storage) -> Result<()> {
+        self.load_layers(storage, self.layer_filter)
+    }
+
+    #[auto_context]
+    fn load_layers(&mut self, storage: &Storage, filter: LayerFilter) -> Result<()> {
+        if self.dropped_for_power_saving {
+            self.layer_filter = filter;
+            return Ok(());
+        }
+        let kind = selected_layer(filter.default_kind, filter.flight_kind);
+        let bitmap =
+            storage.get_latest_bitmap_for_main_map_renderer(&kind, filter.current_journey)?;
+        self.map_renderer.replace(bitmap);
+        if self.layer_filter != filter {
+            self.layer_filter = filter;
+            self.notify(MainMapUpdate::LayersChanged);
+        } else {
+            self.notify(MainMapUpdate::DataChanged);
+        }
+        Ok(())
+    }
+
+    fn notify(&mut self, update: MainMapUpdate) {
+        if let Some(sink) = &mut self.updates {
+            if sink.add(update).is_err() {
+                self.updates = None;
+            }
+        }
+    }
 }
 
 #[frb(sync)]
@@ -523,54 +586,35 @@ pub fn set_main_map_layer_filter(new_layer_filter: &LayerFilter) -> Result<()> {
     let state = get();
     let mut main_map_state = state.main_map_state.lock().unwrap();
     if *new_layer_filter != main_map_state.layer_filter {
-        main_map_state.layer_filter = *new_layer_filter;
-        reload_main_map_bitmap(&state.storage, &mut main_map_state)?;
+        main_map_state.load_layers(&state.storage, *new_layer_filter)?;
     }
     Ok(())
-}
-
-#[auto_context]
-fn reset_gps_preprocessor_if_ongoing_cleared<F>(
-    finalize_op: F,
-) -> Result<main_db::FinalizeJourneyResult>
-where
-    F: FnOnce(&Storage) -> Result<main_db::FinalizeJourneyResult>,
-{
-    let state = get();
-    // TODO: I think we need to hold the gps_preprocessor lock first, otherwise
-    // we might have a deadlock because the locking story in `on_location_update`
-    // is quite complex. We should fix all the locking mess.
-    let mut gps_preprocessor = state.gps_preprocessor.lock().unwrap();
-    let status = finalize_op(&state.storage)?;
-    // A covered journey is not saved, but its ongoing rows were consumed. It
-    // must still start the next recording with a fresh preprocessor.
-    if status.ongoing_cleared() {
-        *gps_preprocessor = GpsPreprocessor::new();
-    }
-    Ok(status)
 }
 
 pub fn finalize_ongoing_journey(
     drop_covered_small_journey: bool,
 ) -> Result<main_db::FinalizeJourneyResult> {
-    reset_gps_preprocessor_if_ongoing_cleared(|storage| {
-        storage.finalize_ongoing_journey(drop_covered_small_journey)
-    })
+    let state = get();
+    state
+        .recording
+        .lock()
+        .unwrap()
+        .finalize(&state.storage, drop_covered_small_journey)
 }
 
 pub fn try_auto_finalize_journey(
     drop_covered_small_journey: bool,
 ) -> Result<main_db::FinalizeJourneyResult> {
-    reset_gps_preprocessor_if_ongoing_cleared(|storage| {
-        storage.try_auto_finalize_journey(drop_covered_small_journey)
-    })
+    let state = get();
+    state.recording.lock().unwrap().try_finalize_at(
+        &state.storage,
+        Utc::now().timestamp_millis(),
+        drop_covered_small_journey,
+    )
 }
 
 pub fn has_ongoing_journey() -> Result<bool> {
-    Ok(get()
-        .storage
-        .with_db_txn(|txn| txn.get_ongoing_journey_timestamp_range())?
-        .is_some())
+    Ok(get().recording.lock().unwrap().boundary.has_timestamps())
 }
 
 /// Lists dates that contain journeys, optionally restricted to selected layers.
@@ -620,33 +664,57 @@ pub fn generate_full_archive(
     include_raw_data: bool,
 ) -> Result<ExportResult> {
     info!("generating full archive");
-    if !has_journeys()? {
-        Ok(ExportResult::DataIsEmpty)
-    } else {
-        let mut file = File::create(target_filepath)?;
-        get().storage.with_db_txn(|txn| {
-            archive::export_all_journeys_as_mldx(txn, &mut file, include_raw_data)
+    get().storage.with_db_txn(|txn| {
+        if !txn.has_journeys()? {
+            return Ok(ExportResult::DataIsEmpty);
+        }
+        export_data::write_export_file(&target_filepath, |file| {
+            archive::export_all_journeys_as_mldx(txn, file, include_raw_data)
         })?;
         Ok(ExportResult::Succeed)
-    }
+    })
 }
 
 pub fn export_all_journeys_as_fwss(target_filepath: String) -> Result<ExportResult> {
     info!("exporting all journeys as FWSS");
-    if !has_journeys()? {
-        Ok(ExportResult::DataIsEmpty)
-    } else {
-        let journey_bitmap = get()
-            .storage
-            .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), false)?;
-        if journey_bitmap.is_empty() {
-            Ok(ExportResult::DataIsEmpty)
-        } else {
-            let mut file = File::create(target_filepath)?;
-            export_data::fow::journey_bitmap_to_fwss_file(&journey_bitmap, &mut file)?;
-            Ok(ExportResult::Succeed)
-        }
+    let journey_bitmap = get()
+        .storage
+        .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), false)?;
+    if !journey_bitmap.has_plane_data(BitmapPlane::Mercator) {
+        return Ok(ExportResult::DataIsEmpty);
     }
+    export_data::write_export_file(&target_filepath, |file| {
+        export_data::fow::journey_bitmap_to_fwss_file(&journey_bitmap, file)
+    })?;
+    Ok(ExportResult::Succeed)
+}
+
+pub fn export_all_journeys_as_gpx(target_filepath: String) -> Result<ExportResult> {
+    Ok(
+        if export_data::export_all_vector_journeys(
+            &get().storage,
+            &target_filepath,
+            export_data::VectorExportFormat::Gpx,
+        )? {
+            ExportResult::Succeed
+        } else {
+            ExportResult::DataIsEmpty
+        },
+    )
+}
+
+pub fn export_all_journeys_as_kml(target_filepath: String) -> Result<ExportResult> {
+    Ok(
+        if export_data::export_all_vector_journeys(
+            &get().storage,
+            &target_filepath,
+            export_data::VectorExportFormat::Kml,
+        )? {
+            ExportResult::Succeed
+        } else {
+            ExportResult::DataIsEmpty
+        },
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -664,13 +732,13 @@ pub enum ExportResult {
 
 enum InternalDataForExport {
     Mldx(
-        JourneyHeader,
+        Box<JourneyHeader>,
         JourneyData,
         Option<crate::raw_data::SerializedJourneyRawData>,
     ),
     Fwss(JourneyData),
-    Gpx(JourneyVector),
-    Kml(JourneyVector),
+    Gpx(export_data::JourneyExport),
+    Kml(export_data::JourneyExport),
 }
 
 /// Uses MLDX section v2 and controls whether the journey's raw GPS attachment
@@ -682,6 +750,9 @@ pub fn export_journey(
     include_raw_data: bool,
 ) -> Result<ExportResult> {
     let data_for_export = get().storage.with_db_txn(|txn| {
+        let journey_header = txn
+            .get_journey_header(&journey_id)?
+            .ok_or_else(|| anyhow!("Journey {journey_id} does not exist"))?;
         let journey_data = txn.get_journey_data(&journey_id)?;
 
         if export_type != ExportType::MLDX {
@@ -694,70 +765,77 @@ pub fn export_journey(
         }
 
         match export_type {
-            ExportType::MLDX => {
-                let journey_header = txn
-                    .get_journey_header(&journey_id)?
-                    .expect("header must exist because we already got the data.");
-                Ok(Some(InternalDataForExport::Mldx(
-                    journey_header,
-                    journey_data,
-                    if include_raw_data {
-                        txn.get_journey_raw_data(&journey_id)?
-                    } else {
-                        None
-                    },
-                )))
-            }
+            ExportType::MLDX => Ok(Some(InternalDataForExport::Mldx(
+                Box::new(journey_header),
+                journey_data,
+                if include_raw_data {
+                    txn.get_journey_raw_data(&journey_id)?
+                } else {
+                    None
+                },
+            ))),
             ExportType::FWSS => Ok(Some(InternalDataForExport::Fwss(journey_data))),
             ExportType::GPX => match journey_data {
                 JourneyData::Bitmap(_) => Err(anyhow!("cannot export bitmap data as gpx")),
-                JourneyData::Vector(vector) => Ok(Some(InternalDataForExport::Gpx(vector))),
+                JourneyData::Vector(vector) => Ok(Some(InternalDataForExport::Gpx(
+                    export_data::JourneyExport::from_header(journey_header, vector),
+                ))),
             },
             ExportType::KML => match journey_data {
                 JourneyData::Bitmap(_) => Err(anyhow!("cannot export bitmap data as kml")),
-                JourneyData::Vector(vector) => Ok(Some(InternalDataForExport::Kml(vector))),
+                JourneyData::Vector(vector) => Ok(Some(InternalDataForExport::Kml(
+                    export_data::JourneyExport::from_header(journey_header, vector),
+                ))),
             },
         }
     })?;
 
-    // the main reason for having `data_for_export` is to run the expensive file generation
-    // outside `with_txn`, so we don't need to hold the lock.
-
+    // Generate files after releasing the database lock. Check FoW coverage
+    // before opening the destination, including when converting vector data.
+    let Some(data_for_export) = data_for_export else {
+        return Ok(ExportResult::DataIsEmpty);
+    };
     match data_for_export {
-        None => Ok(ExportResult::DataIsEmpty),
-        Some(data_for_export) => {
-            let mut file = File::create(&target_filepath)?;
-            match data_for_export {
-                InternalDataForExport::Mldx(header, data, raw_data) => {
-                    archive::export_single_journey_as_mldx(
-                        header,
-                        data,
-                        raw_data,
-                        &mut file,
-                        include_raw_data,
-                    )?
-                }
-                InternalDataForExport::Fwss(data) => {
-                    let bitmap = match data {
-                        JourneyData::Bitmap(bitmap) => bitmap,
-                        JourneyData::Vector(vector) => {
-                            let mut journey_bitmap = JourneyBitmap::new();
-                            journey_bitmap.merge_vector(&vector);
-                            journey_bitmap
-                        }
-                    };
-                    export_data::fow::journey_bitmap_to_fwss_file(&bitmap, &mut file)?
-                }
-                InternalDataForExport::Gpx(vector) => {
-                    export_data::gpx::journey_vector_to_gpx_file(&vector, &mut file)?
-                }
-                InternalDataForExport::Kml(vector) => {
-                    export_data::kml::journey_vector_to_kml_file(&vector, &mut file)?
+        InternalDataForExport::Mldx(header, data, raw_data) => {
+            export_data::write_export_file(&target_filepath, |file| {
+                archive::export_single_journey_as_mldx(
+                    *header,
+                    data,
+                    raw_data,
+                    file,
+                    include_raw_data,
+                    None,
+                )
+            })?;
+        }
+        InternalDataForExport::Fwss(data) => {
+            let bitmap = match data {
+                JourneyData::Bitmap(bitmap) => bitmap,
+                JourneyData::Vector(vector) => {
+                    let mut bitmap = JourneyBitmap::new();
+                    bitmap.edit().merge_vector(&vector);
+                    bitmap
                 }
             };
-            Ok(ExportResult::Succeed)
+            if !bitmap.has_plane_data(BitmapPlane::Mercator) {
+                return Ok(ExportResult::DataIsEmpty);
+            }
+            export_data::write_export_file(&target_filepath, |file| {
+                export_data::fow::journey_bitmap_to_fwss_file(&bitmap, file)
+            })?;
+        }
+        InternalDataForExport::Gpx(journey) => {
+            export_data::write_export_file(&target_filepath, |file| {
+                export_data::gpx::journeys_to_gpx_file(&[journey], file)
+            })?;
+        }
+        InternalDataForExport::Kml(journey) => {
+            export_data::write_export_file(&target_filepath, |file| {
+                export_data::kml::journeys_to_kml_file(&[journey], file)
+            })?;
         }
     }
+    Ok(ExportResult::Succeed)
 }
 
 pub fn journey_has_raw_data(journey_id: String) -> Result<bool> {
@@ -766,17 +844,15 @@ pub fn journey_has_raw_data(journey_id: String) -> Result<bool> {
         .with_db_txn(|txn| txn.has_journey_raw_data(&journey_id))
 }
 
+/// Whether a finalized journey has a raw-data attachment, even without GPS points.
+pub fn has_journeys_raw_data() -> Result<bool> {
+    get().storage.with_db_txn(|txn| txn.has_journeys_raw_data())
+}
+
 pub fn delete_journey_raw_data(journey_id: String) -> Result<bool> {
     get()
         .storage
         .with_db_txn(|txn| txn.delete_journey_raw_data(&journey_id))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RawDataExportType {
-    CSV = 0,
-    GPX = 1,
-    KML = 2,
 }
 
 pub fn export_journey_raw_data(
@@ -784,30 +860,32 @@ pub fn export_journey_raw_data(
     journey_id: String,
     export_type: RawDataExportType,
 ) -> Result<ExportResult> {
-    let serialized_raw_data = get()
-        .storage
-        .with_db_txn(|txn| txn.get_journey_raw_data(&journey_id))?;
-    // The database lock is released before decompressing and decoding points.
-    let raw_data = serialized_raw_data
-        .map(|raw_data| raw_data.deserialize())
-        .transpose()?;
-    let Some(raw_data) = raw_data.filter(|raw_data| !raw_data.is_empty()) else {
+    let Some(raw_data) = export_data::load_journey_raw_data(&get().storage, &journey_id)? else {
         return Ok(ExportResult::DataIsEmpty);
     };
 
-    let mut file = File::create(target_filepath)?;
-    match export_type {
+    export_data::write_export_file(&target_filepath, |file| match export_type {
         RawDataExportType::CSV => {
-            export_data::raw_csv::journey_raw_data_to_csv_file(&raw_data, &mut file)?
+            export_data::raw_csv::journey_raw_data_to_csv_file(&raw_data, file)
         }
-        RawDataExportType::GPX => {
-            export_data::gpx::journey_raw_data_to_gpx_file(&raw_data, &mut file)?
-        }
-        RawDataExportType::KML => {
-            export_data::kml::journey_raw_data_to_kml_file(&raw_data, &mut file)?
-        }
-    }
+        RawDataExportType::GPX => export_data::gpx::journey_raw_data_to_gpx_file(&raw_data, file),
+        RawDataExportType::KML => export_data::kml::journey_raw_data_to_kml_file(&raw_data, file),
+    })?;
     Ok(ExportResult::Succeed)
+}
+
+/// Exports finalized journeys' non-empty raw data v2 attachments as CSV/GPX/KML.
+pub fn export_all_journeys_raw_data(
+    target_filepath: String,
+    export_type: RawDataExportType,
+) -> Result<ExportResult> {
+    Ok(
+        if export_data::export_all_raw_journeys(&get().storage, &target_filepath, export_type)? {
+            ExportResult::Succeed
+        } else {
+            ExportResult::DataIsEmpty
+        },
+    )
 }
 
 #[auto_context]
@@ -893,25 +971,14 @@ pub fn rebuild_cache() -> Result<()> {
     let state = get();
     state.storage.clear_all_cache()?;
     let mut main_map_state = state.main_map_state.lock().unwrap();
-    reload_main_map_bitmap(&state.storage, &mut main_map_state)
+    main_map_state.reload(&state.storage)
 }
 
 // This is used for showing additional prompt to the user when trying to import
 // multiple FoW data. Bitmap does not necessarily mean FoW data, but this is
 // good enough.
 pub fn contains_bitmap_journey() -> Result<bool> {
-    // TODO: we should just have a real SQL query for this, instead of a linear
-    // scan that involves deserializing all journey heads.
-    let journey_headers = get()
-        .storage
-        .with_db_txn(|txn| txn.query_journeys(None, None, None))?;
-
-    Ok(journey_headers
-        .iter()
-        .any(|header| match header.journey_type {
-            JourneyType::Bitmap => true,
-            JourneyType::Vector => false,
-        }))
+    get().storage.with_db_txn(|txn| txn.has_bitmap_journey())
 }
 
 /// flutter_rust_bridge:ignore
@@ -949,7 +1016,7 @@ pub fn reload_resource_for_foreground() -> Result<()> {
     if main_map_state.dropped_for_power_saving {
         info!("loading back main map");
         main_map_state.dropped_for_power_saving = false;
-        reload_main_map_bitmap(&state.storage, &mut main_map_state)?;
+        main_map_state.reload(&state.storage)?;
         info!("main map loaded");
     }
     Ok(())

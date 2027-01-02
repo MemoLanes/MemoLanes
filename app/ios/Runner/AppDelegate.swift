@@ -26,11 +26,12 @@ import notification_when_app_is_killed
   private func registerPlugins(with registry: FlutterPluginRegistry) {
     // The storyboard may reuse the launch engine or create a new one. Check
     // its registry rather than keeping a process-wide registration flag.
-    if !registry.hasPlugin("ShareHandlerIosPlatform") {
+    if !registry.hasPlugin("FlutterSharingIntentPlugin") {
       GeneratedPluginRegistrant.register(with: registry)
     }
 
     DeviceRegionPlugin.register(with: registry)
+    TraceletMotionDiagnosticsPlugin.register(with: registry)
   }
 
   override func applicationWillTerminate(_ application: UIApplication) {

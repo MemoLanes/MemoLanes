@@ -9,8 +9,8 @@
 //! (`rasterize-geo` is ungated), so its coverage is never narrowed.
 
 use geo_data_format::Worldview;
-use memolanes_core::geo::{GeoIndex, GeoLookup};
-use memolanes_core::geo_provenance::bundled_provenance_hash;
+use memolanes_app::geo::{GeoIndex, GeoLookup};
+use memolanes_app::geo_provenance::bundled_provenance_hash;
 
 #[test]
 fn compiled_in_hashes_match_the_shipped_assets() {

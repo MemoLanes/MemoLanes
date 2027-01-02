@@ -15,7 +15,8 @@ use crate::journey_data::JourneyData;
 use crate::journey_date_picker::JourneyDatePicker;
 use crate::journey_header::{JourneyHeader, JourneyKind, JourneyType};
 use crate::journey_vector::{JourneyVector, TrackPoint};
-use crate::{gps, protos, raw_data, utils};
+use crate::{gps, raw_data, utils};
+use memolanes_core::protos::journey::Header;
 
 /* The main database, we are likely to store a lot of protobuf bytes in it,
 less relational stuff. Basically we will use it as a file system with better
@@ -30,9 +31,6 @@ bytes and some index for faster lookup. Instead of storing a single blob, it has
 two parts: header and data, so most common operation only need to fetch and
 deserialize the header.
 */
-
-// 3 is the zstd default
-pub const ZSTD_COMPRESS_LEVEL: i32 = 3;
 
 pub struct Txn<'a> {
     db_txn: rusqlite::Transaction<'a>,
@@ -372,6 +370,7 @@ impl Txn<'_> {
             note,
             postprocessor_algo,
             has_raw_data: raw_data.is_some(),
+            transport_details: None,
         };
         self.insert_journey_with_raw_data(header, journey_data, raw_data)?;
         Ok(id)
@@ -596,8 +595,7 @@ impl Txn<'_> {
         while let Some(row) = rows.next()? {
             let header_bytes = row.get_ref(0)?.as_blob()?;
             let journey_type = JourneyType::of_int(row.get(1)?)?;
-            let header =
-                JourneyHeader::of_proto(protos::journey::Header::parse_from_bytes(header_bytes)?)?;
+            let header = JourneyHeader::of_proto(Header::parse_from_bytes(header_bytes)?)?;
             if header.journey_type != journey_type {
                 bail!(
                     "Invalid DB state, `journey_type` miss match. id: {}.",
@@ -607,6 +605,17 @@ impl Txn<'_> {
             results.push(header);
         }
         Ok(results)
+    }
+
+    /// Exports oldest first, using the display date only when timestamps are absent.
+    pub fn query_journey_ids_for_export(&self) -> Result<Vec<String>> {
+        let mut query = self.db_txn.prepare(
+            "SELECT id FROM journey ORDER BY COALESCE(timestamp_for_ordering, journey_date * 86400), id;",
+        )?;
+        let ids = query
+            .query_map((), |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
     }
 
     /// Returns distinct journey dates, optionally restricted to selected kinds.
@@ -681,9 +690,7 @@ impl Txn<'_> {
 
         match result {
             Some(header_bytes) => {
-                let header = JourneyHeader::of_proto(protos::journey::Header::parse_from_bytes(
-                    &header_bytes,
-                )?)?;
+                let header = JourneyHeader::of_proto(Header::parse_from_bytes(&header_bytes)?)?;
                 Ok(Some(header))
             }
             None => Ok(None),
@@ -735,6 +742,24 @@ impl Txn<'_> {
             .unwrap_or(false))
     }
 
+    pub fn has_journeys_raw_data(&self) -> Result<bool> {
+        Ok(self.db_txn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM journey WHERE raw_data IS NOT NULL);",
+            (),
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn has_bitmap_journey(&self) -> Result<bool> {
+        self.db_txn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM journey WHERE type = ?1);",
+                [JourneyType::Bitmap.to_int()],
+                |row| row.get(0),
+            )
+            .context("has_bitmap_journey")
+    }
+
     #[auto_context]
     pub fn has_journeys(&self) -> Result<bool> {
         let mut query = self.db_txn.prepare("SELECT 1 FROM journey LIMIT 1;")?;
@@ -779,40 +804,6 @@ impl Txn<'_> {
             days.push(row?);
         }
         Ok(days)
-    }
-
-    // TODO: consider moving this to `storage.rs`
-    #[auto_context]
-    pub fn should_auto_finalize_journey(&self) -> Result<bool> {
-        match self.get_ongoing_journey_timestamp_range()? {
-            None => Ok(false),
-            Some((start, end)) => {
-                // NOTE: this logic is not called very frequently
-
-                let now = Local::now();
-                let recording_length_hours = (now.timestamp() - start.timestamp()) / 60 / 60;
-                let required_gap_mins =
-                    crate::journey_date_picker::min_gap(start, now, recording_length_hours);
-
-                let gap_mins = (now.timestamp() - end.timestamp()).max(0) / 60;
-
-                let try_finalize = gap_mins >= required_gap_mins;
-
-                info!(
-                    "Auto finalize ongoing journey: recording_length_hours={recording_length_hours}, gap_mins={gap_mins}, required_gap_mins={required_gap_mins}, try_finalize={try_finalize}"
-                );
-                Ok(try_finalize)
-            }
-        }
-    }
-
-    #[auto_context]
-    pub fn try_auto_finalize_journey(&mut self, retain_raw_data: bool) -> Result<bool> {
-        if self.should_auto_finalize_journey()? {
-            self.finalize_ongoing_journey(retain_raw_data)
-        } else {
-            Ok(false)
-        }
     }
 
     pub fn earliest_journey_date(&self) -> Result<Option<NaiveDate>> {
@@ -934,8 +925,7 @@ fn migrate_to_2_0(tx: &Transaction) -> Result<()> {
         })?;
         rows.map(|row| -> Result<_> {
             let (id, header_bytes) = row?;
-            let header =
-                JourneyHeader::of_proto(protos::journey::Header::parse_from_bytes(&header_bytes)?)?;
+            let header = JourneyHeader::of_proto(Header::parse_from_bytes(&header_bytes)?)?;
             Ok((id, header.journey_kind.to_int()))
         })
         .collect::<Result<Vec<_>>>()?
@@ -976,8 +966,37 @@ fn migrations() -> [utils::db::Migration<'static>; 3] {
 }
 
 #[cfg(test)]
-mod migration_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn opens_and_reopens_existing_database_with_wal_full() -> Result<()> {
+        let dir = tempdir::TempDir::new("main-db-rollback-to-wal")?;
+        let path = dir.path().to_str().unwrap();
+        let conn = utils::db::open_and_migrate(path, "main.db", &migrations())?;
+        let mode: String = conn.query_row("PRAGMA journal_mode = DELETE", (), |row| row.get(0))?;
+        assert_eq!(mode, "delete");
+        conn.execute(
+            "INSERT INTO setting (key, value) VALUES ('RAW_DATA_MODE', 'true')",
+            (),
+        )?;
+        drop(conn);
+
+        // Cover conversion from DELETE and reopening an existing WAL database.
+        for _ in 0..2 {
+            let mut db = MainDb::open(path)?;
+            let mode: String = db
+                .conn
+                .pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+            let synchronous: i32 = db
+                .conn
+                .pragma_query_value(None, "synchronous", |row| row.get(0))?;
+            assert_eq!(mode, "wal");
+            assert_eq!(synchronous, 2);
+            assert!(db.get_setting_with_default(Setting::RawDataMode, false));
+        }
+        Ok(())
+    }
 
     #[test]
     fn migrations_are_in_order() {
@@ -1009,6 +1028,7 @@ mod migration_tests {
             note: None,
             postprocessor_algo: None,
             has_raw_data: false,
+            transport_details: None,
         };
         let header_bytes = header.clone().to_proto().write_to_bytes()?;
         tx.execute(
@@ -1053,6 +1073,17 @@ mod migration_tests {
 impl MainDb {
     pub fn open(support_dir: &str) -> Result<MainDb> {
         let conn = utils::db::open_and_migrate(support_dir, "main.db", &migrations())?;
+        // Switch modes after schema validation and outside the migration transaction.
+        // WAL persists; synchronous must be configured on each connection.
+        let journal_mode: String = conn
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+            .context("enable WAL for main.db")?;
+        anyhow::ensure!(
+            journal_mode.eq_ignore_ascii_case("wal"),
+            "failed to enable WAL for main.db: journal_mode is {journal_mode}"
+        );
+        conn.pragma_update(None, "synchronous", "FULL")
+            .context("set FULL synchronous mode for main.db")?;
         Ok(MainDb { conn })
     }
 

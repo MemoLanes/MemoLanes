@@ -1,4 +1,77 @@
 {
+  "onboarding": {
+    "title": "新手引导",
+    "skip": "跳过",
+    "previous": "上一步",
+    "next": "下一步",
+    "finish": "完成",
+    "progress": "{page} · {current} / {total}",
+    "tabs": {
+      "0": "记录",
+      "1": "时光机",
+      "2": "旅程",
+      "3": "成就",
+      "4": "设置"
+    },
+    "recording": {
+      "title": "开始一段旅程",
+      "body": "点击「开始新旅程」后，App 会持续记录旅程轨迹，自动分段保存。你也可以随时暂停、恢复，或点击结束按钮手动结束旅程。",
+      "rec_hint": "开始录制后，左上角显示 REC；暂停或结束后消失。"
+    },
+    "map_controls": {
+      "title": "地图工具",
+      "body": "箭头：显示当前位置并让地图跟随。\n\nACC：显示定位精度，数字越小越精确。\n\n图层：选择显示当前旅程、地表或飞行轨迹，也可以叠加查看。"
+    },
+    "map_screenshot": {
+      "title": "地图截图",
+      "body": "单击地图进入截图模式，再点击相机按钮截图。"
+    },
+    "time_range": {
+      "title": "选择时间回顾旅程",
+      "body": "点击左侧按钮切换选择模式，在右侧时间轴拖动选择时间或在右侧日历上选择时间范围。"
+    },
+    "journeys": {
+      "title": "选择旅程日期",
+      "body": "选择日期，查看当天的旅程。"
+    },
+    "journey_record": {
+      "title": "选择旅程",
+      "body": "点击一段旅程，可查看轨迹和详情、修改备注，以及补画或擦除轨迹。编辑后保存修改。",
+      "example": "示例旅程 · 仅用于引导演示"
+    },
+    "achievements": {
+      "title": "成就",
+      "body": "成就界面展示探索面积和已点亮的国家与地区。"
+    },
+    "settings": {
+      "title": "设置",
+      "body": "设置界面可调整录制设置、修改地图和外观、管理旅程数据。建议定期通过「数据管理 → 导出所有数据」进行数据备份。\n可在「关于迹忆 → 新手引导」重新查看本引导。"
+    }
+  },
+  "screenshot": {
+    "logo_topRight": "右上角",
+    "logo_bottomRight": "右下角",
+    "logo_hidden": "不显示",
+    "time_info_option": "日期信息",
+    "include_time_info": "保留日期信息",
+    "selected_time": "时光机带你来到了",
+    "button_label": "截图",
+    "generating": "正在生成截图…",
+    "content_options": "画面内容",
+    "journey_info_option": "旅程信息",
+    "region_info_option": "地区信息",
+    "include_region_info": "保留地区名称和探索数据",
+    "logo_option": "水印",
+    "include_journey_info": "保留旅程信息",
+    "logo_unavailable": "水印加载失败，仍可保存图片",
+    "save": "保存到相册",
+    "saved": "图片已保存到相册",
+    "busy": "请等当前操作完成后再截图",
+    "failed": "生成截图失败，请重试",
+    "save_failed": "保存失败，请重试",
+    "share_failed": "分享失败，请重试",
+    "permission_denied": "未获得保存图片的权限，请在系统设置中允许后重试"
+  },
   "home": {
     "start_new_journey": "开始新旅程",
     "pause": "暂停",
@@ -16,12 +89,17 @@
     }
   },
   "permission_sheet": {
+    "setting_title": "权限管理",
     "title": "授权以体验完整功能",
     "enable_all": "全部开启",
     "allow": "允许",
     "skip": "跳过",
+    "close": "关闭",
     "location_title": "位置",
-    "location_desc": "用于地图展示与旅程记录",
+    "location_desc": "显示当前位置与录制旅程",
+    "motion_title": "运动与健身",
+    "motion_permission_reason": "用于录制时判断移动与停留。",
+    "motion_denied_power_saving_off": "迹忆尚未获得「运动与健身」权限，暂时无法开启智能省电。你仍可录制旅程，但录制时可能更耗电。稍后可在「设置 → 旅途与录制」中开启智能省电。",
     "battery_title": "电池优化",
     "battery_desc": "降低系统在后台对应用的限制，旅程记录更稳定",
     "notification_title": "通知",
@@ -31,17 +109,22 @@
   "location_service": {
     "location_permission_denied": "未获得位置权限，位置相关功能暂不可用。你可以稍后再次授权。",
     "location_permission_permanently_denied": "你已拒绝位置权限，因此位置相关功能已被禁用。如果你想使用这些功能，请在应用设置中启用。",
-    "location_permission_reason": "迹忆需要位置权限来收集你的精确位置数据，以记录你的旅行路线并可视化你的旅程历史。所有位置数据都存储在你的设备本地，不会与任何第三方共享。",
+    "background_title": "始终允许访问位置",
+    "not_now": "暂不开启",
+    "go_to_settings": "前往设置",
+    "background_disclosure": "为了更稳定地在后台记录旅程，建议将位置权限设为「始终允许」。\n\n录制期间，迹忆会在后台持续获取你的精确位置。停止录制后，后台定位随之停止。轨迹仅保存在本机。\n\n你也可以仅允许使用期间定位，但后台录制可能受到系统限制。",
     "battery_optimization_reason": "为确保后台持续获取位置信息，请允许应用忽略电池优化。",
     "android_foreground_notification_channel_name": "轨迹记录服务",
     "android_foreground_notification_title": "后台记录中",
     "android_foreground_notification_text": "迹忆将在后台持续记录",
     "location_backend": {
       "title": "定位服务",
-      "native": "原生"
+      "native": "原生",
+      "switch_failed": "无法切换定位服务，请重试。"
     }
   },
   "common": {
+    "operation_failed": "操作失败，请重试。",
     "memolanes": "迹忆",
     "ok": "确定",
     "cancel": "取消",
@@ -102,8 +185,8 @@
       "empty_all_description": "开始探索，留下你的第一段旅途吧。",
       "empty_filtered_title": "没有符合条件的旅途",
       "empty_filtered_description": "试试切换图层，查看其他旅途。",
-      "empty_month_title": "本月没有旅途",
-      "empty_month_description": "试试切换月份或图层，查看其他旅途。",
+      "empty_day_title": "当日没有旅途",
+      "empty_day_description": "试试切换日期或图层，查看其他旅途。",
       "show_all_layers": "查看全部旅途"
     },
     "journey_date_is_empty": "旅程日期是空的",
@@ -207,10 +290,6 @@
       "data_file": "数据文件",
       "keep_open_hint": "处理期间请保持此页面打开"
     },
-    "vector": {
-      "title": "导入轨迹文件",
-      "description_md": "支持以下轨迹文件格式：\n\n1. **GPX** (`.gpx`)\n2. **KML** (`.kml`)\n3. **CSV** (`.csv`)"
-    },
     "mldx_preview": {
       "title": "归档导入",
       "skipped_identical": "已跳过 {} 条完全相同的旅程",
@@ -250,11 +329,13 @@
     "notification_permission_reason": "为了在程序退出时提醒您，我们将请求通知权限。",
     "notification_permission_denied": "您已拒绝获取通知权限，请在设置中打开。",
     "change_affect_next_time": "您的修改将在下一次记录中生效。",
-    "notification_title": "记录意外停止",
-    "notification_message": "记录意外停止，请重新启动应用。"
+    "notification_title": "录制可能中断",
+    "notification_message": "请打开迹忆，确认旅程是否仍在录制。"
   },
   "achievement": {
     "title": "成就",
+    "collapse": "收起卡片",
+    "expand": "展开全部",
     "area_units": {
       "square_meters": "m²",
       "square_kilometers": "km²",
@@ -277,13 +358,19 @@
       "empty": "还没有点亮国家与地区。",
       "error": "无法加载探索国家与地区。"
     },
+    "region_explorer": {
+      "select": "在地图上显示{}",
+      "unavailable": "暂无该地区的边界。",
+      "error": "无法加载该地区的边界。"
+    },
     "region_list": {
       "country_title": "国家与地区",
-      "region_empty": "还没有点亮这个国家的下辖地区。",
+      "region_empty": "还没有点亮下辖地区。",
+      "region_unsupported": "暂不支持该地区的下辖地区统计。",
       "error": "无法加载地区数据。",
       "retry": "重试",
       "view_all": "查看全部",
-      "sort_area": "面积",
+      "sort_area": "探索面积",
       "sort_coverage": "解锁率"
     },
     "coming_soon_card": {
@@ -312,13 +399,41 @@
       "style_name": {
         "maplibre": "MapLibre 演示瓦片",
         "openfreemap": "OpenFreeMap"
+      },
+      "basemaps": {
+        "title": "地图样式",
+        "built_in": "内置样式",
+        "my_maps": "自定义样式",
+        "empty": "还没有自定义样式，添加你喜欢的地图链接。",
+        "add": "添加样式",
+        "edit": "编辑样式",
+        "attribution": "地图数据来源",
+        "type_style": "地图样式",
+        "type_raster_tiles": "栅格瓦片",
+        "name": "样式名称",
+        "style_url": "样式链接",
+        "tile_url": "瓦片地址",
+        "style_url_help": "填写完整的地图样式链接，所需参数请直接拼在链接中。",
+        "tile_url_help": "地址须包含 {z}、{x}、{y}，加载时会替换为瓦片层级和坐标。",
+        "tile_options": "瓦片设置",
+        "tile_size": "瓦片大小",
+        "scheme": "坐标方案",
+        "required": "请填写此项",
+        "invalid_https_url": "请填写完整的 HTTPS 地址",
+        "invalid_tiles": "瓦片地址须包含 {z}、{x}、{y}",
+        "write_failed": "保存失败，请重试",
+        "save_and_use": "保存并使用",
+        "delete": "删除样式",
+        "delete_title": "删除样式？",
+        "delete_message": "确定删除「{name}」吗？",
+        "delete_selected_message": "删除「{name}」后，将切换回默认样式。"
       }
     },
     "advanced_settings": {
       "title": "高级设置",
       "export_logs": "导出日志",
       "raw_data_mode": "原始数据模式",
-      "raw_data_mode_description": "开启时，会完整保留录制时收到的 GPS 原始数据，包括位置、时间、精度、海拔和速度，便于导出和分析。关闭时，仅保留处理后的旅程轨迹。",
+      "raw_data_mode_description": "此功能默认关闭。\n关闭时记录的旅程，仅保留处理后的轨迹。\n开启后，会额外保存录制时收到的完整 GPS 原始数据，包括位置、时间戳、精度、海拔和速度。保存原始数据会占用更多存储空间。",
       "raw_data_files": "原始数据列表（弃用）",
       "no_raw_data_files": "暂无原始数据文件",
       "raw_data_export_csv": "导出为 CSV",
@@ -326,7 +441,39 @@
       "rebuild_cache": "重建缓存",
       "reset_local_prefs": "重置偏好设置",
       "reset_local_prefs_message": "该操作会重置所有偏好设置并立即关闭应用。不会删除旅程数据。",
-      "render_diagnostics": "渲染诊断"
+      "render_diagnostics": "渲染诊断",
+      "debug": {
+        "title": "调试",
+        "menu_enabled": "调试菜单已开启",
+        "show_menu": "显示调试菜单",
+        "motion": {
+          "title": "运动检测调试",
+          "motion_state": "Tracelet 运动状态",
+          "moving": "移动",
+          "stationary": "静止",
+          "idle": "未录制",
+          "idle_hint": "使用 Tracelet 开始录制旅途后，即可查看运动状态。",
+          "latest_callback_details": "第 {count} 次定位回调\n来源（Tracelet 判定）：{source}\n定位时间 {fixTime} · 定位点间隔 {fixInterval}\n收到时间 {receivedTime} · 回调间隔 {callbackInterval}\n点龄 {age} · 速度 {speed} · 水平精度 {accuracy}",
+          "source_gps": "卫星定位（GPS）",
+          "source_wifi": "Wi-Fi",
+          "source_cell": "蜂窝网络",
+          "source_network": "网络定位",
+          "source_unknown": "未知",
+          "ios_source_estimate": "iOS 的来源分类由 Tracelet 根据水平精度推断。",
+          "mock_fix": "模拟定位",
+          "reduced_accuracy_fix": "模糊定位",
+          "start_capture": "开始采集",
+          "stop_capture": "停止采集",
+          "capturing": "正在采集，测试时可以离开此页面。",
+          "capture_hint": "测试前开始采集，测试后停止采集即可导出日志。日志不包含经纬度。",
+          "recent_events": "最近事件",
+          "saved_logs": "已保存日志",
+          "no_logs": "暂无已保存日志。",
+          "logs_unavailable": "无法读取已保存的日志。",
+          "action_failed": "无法完成调试操作。",
+          "write_failed": "日志写入失败。停止采集后可导出已保存的记录。"
+        }
+      }
     },
     "appearance": {
       "title": "外观",
@@ -364,6 +511,7 @@
       "export_journey_title": "导出旅途",
       "error": {
         "no_journeys_to_export": "暂无可导出的旅途",
+        "no_raw_data_to_export": "暂无可导出的原始定位数据",
         "no_track_data_for_selected_format": "暂无可导出为所选格式的轨迹数据",
         "unexpected": "导出时遇到意外错误"
       },
@@ -371,6 +519,7 @@
       "format_section_title": "导出格式",
       "journey_data_group": "旅途数据",
       "raw_data_group": "原始定位数据",
+      "raw_data_group_desc": "仅导出旅途中已保存的原始数据，不含原始数据的旅途会自动跳过。",
       "include_raw_data": "保留原始定位数据",
       "include_raw_data_desc": "关闭后仅导出旅途数据，原始数据将被丢弃",
       "format_mldx": "迹忆标准格式（*.mldx）",
@@ -381,7 +530,8 @@
       "format_kml_desc": "用于地图软件和轨迹工具。",
       "format_gpx": "GPX 轨迹 (*.gpx)",
       "format_gpx_desc": "用于运动、导航和轨迹工具。",
-      "lossy_format_warning": "此格式会丢失部分旅途数据。完整备份请使用迹忆标准格式（*.mldx）"
+      "lossy_format_warning": "此格式会丢失部分旅途数据。完整备份请使用迹忆标准格式（*.mldx）",
+      "vector_format_warning": "GPX/KML 不包含从世界迷雾导入的旅途，且会丢失部分数据。完整备份请使用 *.mldx。"
     }
   },
   "settings": {
@@ -391,7 +541,8 @@
     "title": "设置",
     "categories": {
       "journey_recording": {
-        "title": "旅途与录制"
+        "title": "旅途与录制",
+        "smart_power_saving": "智能省电"
       },
       "map": {
         "title": "地图设置"
@@ -410,7 +561,7 @@
       }
     },
     "groups": {
-      "recording_data": "录制数据",
+      "recording_settings": "录制设置",
       "recording_protection": "录制保护",
       "usage_settings": "使用设置",
       "data_system": "数据与系统",
@@ -425,14 +576,15 @@
     },
     "language": {
       "title": "语言",
-      "system": "跟随系统",
-      "chinese": "简体中文",
-      "english": "English"
-    }
+      "system": "跟随系统"
+    },
+    "data_attribution": "地图边界数据 © OpenStreetMap 贡献者（经 Overture Maps，ODbL 许可）。"
   },
-  "beta_testing_notice": {
-    "title": "欢迎体验「迹忆」公测版",
-    "content_md": "感谢您成为我们的体验官！当前版本是用于测试的非正式版本。\n\n请您知悉：\n* App 可能存在卡顿、闪退或显示异常等问题。\n* 部分功能尚在开发优化中，不代表最终品质。\n* 建议定期进行数据备份（导航栏最右侧「设置」按钮 >「数据管理」>「导出所有数据」）。\n\n为帮助我们改进，如果您遇到任何问题，请保留问题截图以便向开发人员反馈，您的每一个反馈都至关重要！如您有任何宝贵建议，也可联系开发团队（「设置」按钮 >「关于迹忆」>「联系我们」）。\n\n如果喜欢这款 App，可以推荐给身边的人，这将鼓励我们继续开发更多更完善的功能。🫶🏻\n\n祝大家旅途愉快，一起探索世界吧～🚀"
+  "update": {
+    "available_title": "发现新版本",
+    "view": "查看",
+    "now": "立即更新",
+    "not_now": "暂不更新"
   },
   "privacy": {
     "url": "https://app.memolanes.com/zh/privacy/",
@@ -444,8 +596,7 @@
     "region_united_states": "美国",
     "agreement_title": "阅读并同意隐私协议",
     "view_policy": "查看隐私协议",
-    "name": "隐私协议",
-    "exit": "退出"
+    "name": "隐私协议"
   },
   "contact_us": {
     "title": "联系我们",

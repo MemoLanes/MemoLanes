@@ -1,25 +1,31 @@
 //! Sectioned on-disk geo data format.
 //!
-//! Layout: `Header(68 B) | Meta | TileIndex | BorderOffsets | BorderBlobs`.
+//! Layout: `Header(76 B) | Meta | TileIndex | BorderOffsets | BorderBlobs | Display`.
 //! All integers little-endian. Border tiles are stored already
 //! `PackedTile`-compressed. [`GeoData::open`] keeps the tile index (sparse)
 //! and the compressed meta section in memory; border offsets and blobs stay
-//! on disk and are read per lookup, entities are decoded per request.
+//! on disk. The display index is read on the first index or geometry lookup,
+//! and only the requested frame is decoded. A zero-length display span is raster-only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::OnceLock;
 
+use anyhow::Context;
+use bitmap_geometry::BitmapPlane;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    tile_xy, GeoEntity, GeoEntityId, PackedTile, TileMembership, MAGIC, PROVENANCE_HASH_END,
-    TILE_COUNT,
+    display::{write_display_section, DisplayIndex},
+    file_io::read_exact_at,
+    DisplayGeometry, DisplayRecord, GeoEntity, GeoEntityId, GeoEntityKind, PackedTile,
+    TileMembership, ALL_PLANE_TILE_COUNT, MAGIC, PROVENANCE_HASH_END,
 };
 
-/// magic(4) + provenance_hash(32) + 4 sections × (u32 offset, u32 len).
-pub const HEADER_LEN: usize = PROVENANCE_HASH_END + 4 * 8; // PROVENANCE_HASH_END=36, sections table=32
+/// magic(4) + provenance_hash(32) + 5 sections × (u32 offset, u32 len).
+pub const HEADER_LEN: usize = PROVENANCE_HASH_END + 5 * 8;
 const META_ZSTD_LEVEL: i32 = 19;
 const TILE_INDEX_ZSTD_LEVEL: i32 = 19;
 
@@ -62,7 +68,7 @@ pub struct TileIndex {
 
 impl TileIndex {
     fn from_raw(tile_raw: &[u8]) -> anyhow::Result<Self> {
-        let words = TILE_COUNT / TILES_PER_WORD;
+        let words = ALL_PLANE_TILE_COUNT / TILES_PER_WORD;
         let mut present = vec![0u64; words];
         let mut rank = vec![0u32; words];
         let mut entries = Vec::new();
@@ -161,25 +167,6 @@ impl BorderBlobs {
     }
 }
 
-#[cfg(unix)]
-fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
-    std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
-}
-
-#[cfg(windows)]
-fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
-    while !buf.is_empty() {
-        match std::os::windows::fs::FileExt::seek_read(file, buf, offset)? {
-            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
-            n => {
-                buf = &mut buf[n..];
-                offset += n as u64;
-            }
-        }
-    }
-    Ok(())
-}
-
 #[derive(Debug)]
 pub struct GeoData {
     /// The worldview id this asset represents (see [`MetaSection::worldview_id`]).
@@ -188,11 +175,99 @@ pub struct GeoData {
     pub border_blobs: BorderBlobs,
     pub provenance_hash: [u8; 32],
     meta_compressed: Box<[u8]>,
+    display: anyhow::Result<Section>,
+    display_index: OnceLock<anyhow::Result<DisplayIndex>>,
+    display_parity: OnceLock<anyhow::Result<()>>,
+}
+
+/// Check that every non-continent raster entity has exactly one display record.
+pub fn verify_display_ids(
+    entities: &[GeoEntity],
+    ids: impl IntoIterator<Item = GeoEntityId>,
+) -> anyhow::Result<()> {
+    let mut expected = BTreeSet::new();
+    for entity in entities
+        .iter()
+        .filter(|e| e.kind != GeoEntityKind::Continent)
+    {
+        anyhow::ensure!(
+            expected.insert(entity.id),
+            "duplicate raster entity ID {}",
+            entity.id.0
+        );
+    }
+    let mut actual = BTreeSet::new();
+    for id in ids {
+        anyhow::ensure!(actual.insert(id), "duplicate display ID {}", id.0);
+    }
+    if expected != actual {
+        let missing: Vec<_> = expected.difference(&actual).map(|id| id.0).collect();
+        let extra: Vec<_> = actual.difference(&expected).map(|id| id.0).collect();
+        anyhow::bail!(
+            "display IDs do not match raster entities: missing {missing:?}, extra {extra:?}"
+        );
+    }
+    Ok(())
 }
 
 impl GeoData {
+    /// Verify the installed display index on first use, without decoding any region frames.
+    pub fn validate_display_parity(&self) -> anyhow::Result<()> {
+        self.display_parity
+            .get_or_init(|| verify_display_ids(&self.entities()?, self.display_ids()?))
+            .as_ref()
+            .map(|_| ())
+            .map_err(|err| anyhow::anyhow!("{err:#}"))
+    }
+
     pub fn entities(&self) -> anyhow::Result<Vec<GeoEntity>> {
         Ok(decode_meta(&self.meta_compressed)?.entities)
+    }
+
+    fn display_section(&self) -> anyhow::Result<Section> {
+        self.display
+            .as_ref()
+            .copied()
+            .map_err(|err| anyhow::anyhow!("{err:#}"))
+    }
+
+    /// Decode and validate each indexed outline for build-cache reuse.
+    pub fn validate_display(
+        &self,
+        validate: impl FnMut(GeoEntityId, DisplayGeometry) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let index = self
+            .load_display_index()?
+            .context("geo_data: no display section")?;
+        index.validate_frames(&self.border_blobs.file, validate)
+    }
+
+    fn load_display_index(&self) -> anyhow::Result<Option<&DisplayIndex>> {
+        let section = self.display_section()?;
+        if section.len == 0 {
+            return Ok(None);
+        }
+        self.display_index
+            .get_or_init(|| DisplayIndex::read(&self.border_blobs.file, section))
+            .as_ref()
+            .map(Some)
+            .map_err(|err| anyhow::anyhow!("{err:#}"))
+    }
+
+    /// List sorted display IDs without reading any geometry frames. Raster-only files have no IDs.
+    pub fn display_ids(&self) -> anyhow::Result<Vec<GeoEntityId>> {
+        Ok(self
+            .load_display_index()?
+            .map_or_else(Vec::new, DisplayIndex::ids))
+    }
+
+    /// Read this entity's display geometry from the same open file as the border blobs.
+    /// Missing geometry (including raster-only files) is not an error.
+    pub fn display_geometry(&self, id: GeoEntityId) -> anyhow::Result<Option<DisplayGeometry>> {
+        match self.load_display_index()? {
+            Some(index) => index.get(&self.border_blobs.file, id),
+            None => Ok(None),
+        }
     }
 }
 
@@ -216,41 +291,105 @@ pub fn write_geo_data(
     block_lookup: &BTreeMap<(u16, u16), Vec<u32>>,
     provenance_hash: [u8; 32],
 ) -> anyhow::Result<Vec<u8>> {
-    anyhow::ensure!(
-        tile_lookup.len() == TILE_COUNT,
-        "tile_lookup must have {TILE_COUNT} entries, got {}",
-        tile_lookup.len()
-    );
+    write_geo_data_planes(
+        entities,
+        worldview_id,
+        &[PlaneRaster {
+            plane: BitmapPlane::Mercator,
+            tiles: tile_lookup,
+            blocks: block_lookup,
+        }],
+        provenance_hash,
+    )
+}
 
-    let mut tile_index_raw = Vec::with_capacity(TILE_COUNT * 5);
+pub struct PlaneRaster<'a> {
+    pub plane: BitmapPlane,
+    pub tiles: &'a [TileMembership],
+    pub blocks: &'a BTreeMap<(u16, u16), Vec<u32>>,
+}
+
+/// Write raster coverage without a display section.
+pub fn write_geo_data_planes(
+    entities: &[GeoEntity],
+    worldview_id: &str,
+    rasters: &[PlaneRaster<'_>],
+    provenance_hash: [u8; 32],
+) -> anyhow::Result<Vec<u8>> {
+    write_sections(entities, worldview_id, rasters, provenance_hash, &[])
+}
+
+/// Write raster coverage and display geometry in a single worldview asset.
+/// An empty record list still writes a display section.
+pub fn write_geo_data_planes_with_display(
+    entities: &[GeoEntity],
+    worldview_id: &str,
+    rasters: &[PlaneRaster<'_>],
+    provenance_hash: [u8; 32],
+    records: &[DisplayRecord],
+) -> anyhow::Result<Vec<u8>> {
+    let display = write_display_section(worldview_id, records)?;
+    write_sections(entities, worldview_id, rasters, provenance_hash, &display)
+}
+
+fn write_sections(
+    entities: &[GeoEntity],
+    worldview_id: &str,
+    rasters: &[PlaneRaster<'_>],
+    provenance_hash: [u8; 32],
+    display: &[u8],
+) -> anyhow::Result<Vec<u8>> {
+    for (i, raster) in rasters.iter().enumerate() {
+        let width = raster.plane.grid_width() as usize;
+        anyhow::ensure!(
+            raster.tiles.len() == width * width,
+            "wrong tile count for {:?}",
+            raster.plane
+        );
+        anyhow::ensure!(
+            !rasters[..i].iter().any(|r| r.plane == raster.plane),
+            "duplicate plane {:?}",
+            raster.plane
+        );
+    }
+    let mut tile_index_raw = Vec::with_capacity(ALL_PLANE_TILE_COUNT * 5);
     let mut blobs: Vec<Vec<u8>> = Vec::new();
-    for (idx, m) in tile_lookup.iter().enumerate() {
-        let (tag, payload): (u8, u32) = match m {
-            TileMembership::None => (0, 0),
-            TileMembership::Single(id) => {
-                check_tile_payload("entity id", id.0)?;
-                (1, id.0)
-            }
-            TileMembership::Border => {
-                let (tx, ty) = tile_xy(idx);
-                let cells = block_lookup.get(&(tx, ty)).ok_or_else(|| {
-                    anyhow::anyhow!("border tile ({tx},{ty}) missing block_lookup entry")
-                })?;
-                let cells: Vec<Option<GeoEntityId>> = cells
-                    .iter()
-                    .map(|&v| (v != crate::NO_ENTITY).then_some(GeoEntityId(v)))
-                    .collect();
-                let blob = PackedTile::try_from_dense(&cells)
-                    .map_err(|e| e.context(format!("border tile ({tx},{ty})")))?
-                    .to_compressed_bytes();
-                let blob_idx = blobs.len() as u32;
-                check_tile_payload("border blob index", blob_idx)?;
-                blobs.push(blob);
-                (3, blob_idx)
-            }
-        };
-        tile_index_raw.push(tag);
-        tile_index_raw.extend_from_slice(&payload.to_le_bytes());
+    for plane in BitmapPlane::ALL {
+        let width = plane.grid_width() as usize;
+        let raster = rasters.iter().find(|r| r.plane == plane);
+        for idx in 0..width * width {
+            let m = raster.map_or(&TileMembership::None, |r| &r.tiles[idx]);
+            let (tag, payload): (u8, u32) = match m {
+                TileMembership::None => (0, 0),
+                TileMembership::Single(id) => {
+                    check_tile_payload("entity id", id.0)?;
+                    (1, id.0)
+                }
+                TileMembership::Border => {
+                    let (tx, ty) = ((idx / width) as u16, (idx % width) as u16);
+                    let cells = raster
+                        .and_then(|r| r.blocks.get(&(tx, ty)))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "border tile {plane:?} ({tx},{ty}) missing block_lookup entry"
+                            )
+                        })?;
+                    let cells: Vec<Option<GeoEntityId>> = cells
+                        .iter()
+                        .map(|&v| (v != crate::NO_ENTITY).then_some(GeoEntityId(v)))
+                        .collect();
+                    let blob = PackedTile::try_from_dense(&cells)
+                        .map_err(|e| e.context(format!("border tile ({tx},{ty})")))?
+                        .to_compressed_bytes();
+                    let blob_idx = blobs.len() as u32;
+                    check_tile_payload("border blob index", blob_idx)?;
+                    blobs.push(blob);
+                    (3, blob_idx)
+                }
+            };
+            tile_index_raw.push(tag);
+            tile_index_raw.extend_from_slice(&payload.to_le_bytes());
+        }
     }
 
     let meta = MetaSection {
@@ -263,57 +402,37 @@ pub fn write_geo_data(
     let mut border_offsets = Vec::with_capacity(blobs.len() * 8);
     let mut border_blobs = Vec::new();
     for blob in &blobs {
-        let off = border_blobs.len() as u32;
-        let len = blob.len() as u32;
+        let off = u32::try_from(border_blobs.len())?;
+        let len = u32::try_from(blob.len())?;
         border_offsets.extend_from_slice(&off.to_le_bytes());
         border_offsets.extend_from_slice(&len.to_le_bytes());
         border_blobs.extend_from_slice(blob);
     }
 
-    let meta_off = HEADER_LEN as u32;
-    let tile_off = meta_off + meta_bytes.len() as u32;
-    let boff_off = tile_off + tile_index_bytes.len() as u32;
-    let blob_off = boff_off + border_offsets.len() as u32;
-
-    let mut out = Vec::with_capacity(blob_off as usize + border_blobs.len());
+    let sections = [
+        &meta_bytes,
+        &tile_index_bytes,
+        &border_offsets,
+        &border_blobs,
+        display,
+    ];
+    let mut offset = HEADER_LEN as u32;
+    let mut out = Vec::with_capacity(HEADER_LEN);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&provenance_hash);
-    for (off, len) in [
-        (meta_off, meta_bytes.len() as u32),
-        (tile_off, tile_index_bytes.len() as u32),
-        (boff_off, border_offsets.len() as u32),
-        (blob_off, border_blobs.len() as u32),
-    ] {
-        out.extend_from_slice(&off.to_le_bytes());
+    for section in sections {
+        let len = u32::try_from(section.len())?;
+        out.extend_from_slice(&offset.to_le_bytes());
         out.extend_from_slice(&len.to_le_bytes());
+        offset = offset
+            .checked_add(len)
+            .ok_or_else(|| anyhow::anyhow!("geo_data: file too large"))?;
     }
-    out.extend_from_slice(&meta_bytes);
-    out.extend_from_slice(&tile_index_bytes);
-    out.extend_from_slice(&border_offsets);
-    out.extend_from_slice(&border_blobs);
+    out.reserve(offset as usize - HEADER_LEN);
+    for section in sections {
+        out.extend_from_slice(section);
+    }
     Ok(out)
-}
-
-/// Total byte length a complete file must have, derived from its header
-/// alone: the maximum of every section's `offset + len`. Returns `None` if
-/// `header` is shorter than [`HEADER_LEN`] or the magic doesn't match.
-///
-/// The smart-skip cache uses this to detect a torn/truncated `geo_data.bin`
-/// (actual file size != expected) and rebuild instead of trusting the
-/// provenance hash, which sits at the front of the header and would survive
-/// a write that left the body truncated.
-pub fn expected_total_len(header: &[u8]) -> Option<usize> {
-    if header.len() < HEADER_LEN || &header[0..crate::PROVENANCE_HASH_OFFSET] != MAGIC {
-        return None;
-    }
-    let mut total = HEADER_LEN;
-    for i in 0..4 {
-        let base = crate::PROVENANCE_HASH_END + i * 8;
-        let off = read_u32(header, base) as usize;
-        let len = read_u32(header, base + 4) as usize;
-        total = total.max(off + len);
-    }
-    Some(total)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -323,9 +442,21 @@ pub struct Header {
     pub tile_index: Section,
     pub border_offsets: Section,
     pub border_blobs: Section,
+    pub display: Section,
 }
 
-fn parse_header(header: &[u8]) -> anyhow::Result<Header> {
+fn section_end(name: &str, section: Section, start: u32) -> anyhow::Result<u32> {
+    anyhow::ensure!(
+        section.off == start as usize,
+        "geo_data: invalid {name} offset {} (expected {start})",
+        section.off
+    );
+    start
+        .checked_add(section.len as u32)
+        .ok_or_else(|| anyhow::anyhow!("geo_data: {name} span overflows"))
+}
+
+fn parse_raster_header(header: &[u8]) -> anyhow::Result<(Header, u32)> {
     anyhow::ensure!(
         header.len() >= HEADER_LEN,
         "geo_data: too short ({} bytes)",
@@ -345,29 +476,69 @@ fn parse_header(header: &[u8]) -> anyhow::Result<Header> {
             len: read_u32(header, base + 4) as usize,
         }
     };
-    Ok(Header {
+    let parsed = Header {
         provenance_hash,
         meta: sec(0),
         tile_index: sec(1),
         border_offsets: sec(2),
         border_blobs: sec(3),
-    })
+        display: sec(4),
+    };
+    // The first section must start at the end of this header. Older MGEO
+    // headers had four spans and placed it earlier, so they cannot pass.
+    let mut end = HEADER_LEN as u32;
+    for (name, section) in [
+        ("meta", parsed.meta),
+        ("tile index", parsed.tile_index),
+        ("border offsets", parsed.border_offsets),
+        ("border blobs", parsed.border_blobs),
+    ] {
+        end = section_end(name, section, end)?;
+    }
+    Ok((parsed, end))
+}
+
+fn validate_display_span(
+    section: Section,
+    raster_end: u32,
+    file_len: u64,
+) -> anyhow::Result<Section> {
+    let expected_end = section_end("display", section, raster_end)?;
+    anyhow::ensure!(
+        file_len == u64::from(expected_end),
+        "geo_data: file is {file_len} bytes, display span ends at {expected_end}"
+    );
+    Ok(section)
 }
 
 impl GeoData {
     pub fn open(path: &Path) -> anyhow::Result<GeoData> {
+        Self::open_inner(path, false)
+    }
+
+    /// Open installed coverage even when the display span is malformed or truncated.
+    pub fn open_for_coverage(path: &Path) -> anyhow::Result<GeoData> {
+        Self::open_inner(path, true)
+    }
+
+    fn open_inner(path: &Path, allow_invalid_display: bool) -> anyhow::Result<GeoData> {
         let file = File::open(path)
             .map_err(|e| anyhow::anyhow!("geo_data: opening {}: {e}", path.display()))?;
         let mut header_bytes = [0u8; HEADER_LEN];
         read_exact_at(&file, &mut header_bytes, 0)
             .map_err(|e| anyhow::anyhow!("geo_data: reading header: {e}"))?;
-        let header = parse_header(&header_bytes)?;
-        let expected = expected_total_len(&header_bytes).expect("header already validated") as u64;
-        let actual = file.metadata()?.len();
+        let (header, raster_end) = parse_raster_header(&header_bytes)?;
+        let file_len = file.metadata()?.len();
         anyhow::ensure!(
-            actual == expected,
-            "geo_data: file is {actual} bytes, header says {expected}"
+            file_len >= u64::from(raster_end),
+            "geo_data: file is {file_len} bytes, raster ends at {raster_end}"
         );
+        let display = validate_display_span(header.display, raster_end, file_len);
+        let display = if allow_invalid_display {
+            display
+        } else {
+            Ok(display?)
+        };
         let read = |s: Section| -> anyhow::Result<Vec<u8>> {
             let mut buf = vec![0u8; s.len];
             read_exact_at(&file, &mut buf, s.off as u64)
@@ -380,10 +551,10 @@ impl GeoData {
 
         let tile_raw = zstd::decode_all(read(header.tile_index)?.as_slice())?;
         anyhow::ensure!(
-            tile_raw.len() == TILE_COUNT * 5,
+            tile_raw.len() == ALL_PLANE_TILE_COUNT * 5,
             "geo_data: tile index size {} != {}",
             tile_raw.len(),
-            TILE_COUNT * 5
+            ALL_PLANE_TILE_COUNT * 5
         );
         let tile_index = TileIndex::from_raw(&tile_raw)?;
 
@@ -410,14 +581,18 @@ impl GeoData {
             border_blobs,
             provenance_hash: header.provenance_hash,
             meta_compressed,
+            display,
+            display_index: OnceLock::new(),
+            display_parity: OnceLock::new(),
         })
     }
 }
 
+/// Read the header only when its section layout and the file length agree.
 pub fn read_header(bin_path: &Path) -> anyhow::Result<Option<Header>> {
     let f = match File::open(bin_path) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => anyhow::bail!("geo_data: opening {}: {e}", bin_path.display()),
     };
     let file_len = f
@@ -425,22 +600,15 @@ pub fn read_header(bin_path: &Path) -> anyhow::Result<Option<Header>> {
         .map_err(|e| anyhow::anyhow!("geo_data: stat {}: {e}", bin_path.display()))?
         .len();
     let mut buf = [0u8; HEADER_LEN];
-    let mut reader = BufReader::new(f);
-    let mut total = 0;
-    while total < HEADER_LEN {
-        let n = reader.read(&mut buf[total..])?;
-        if n == 0 {
-            return Ok(None);
-        }
-        total += n;
+    match read_exact_at(&f, &mut buf, 0) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e.into()),
     }
-    match expected_total_len(&buf) {
-        Some(expected) if expected as u64 == file_len => {}
-        _ => return Ok(None),
-    }
-    parse_header(&buf).map(Some)
-}
-
-pub fn read_provenance_hash(bin_path: &Path) -> anyhow::Result<Option<[u8; 32]>> {
-    Ok(read_header(bin_path)?.map(|header| header.provenance_hash))
+    Ok(parse_raster_header(&buf)
+        .ok()
+        .and_then(|(header, raster_end)| {
+            validate_display_span(header.display, raster_end, file_len).ok()?;
+            Some(header)
+        }))
 }

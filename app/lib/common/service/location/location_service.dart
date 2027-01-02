@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class LocationData {
   final double latitude;
@@ -29,17 +29,32 @@ class LocationData {
 }
 
 enum LocationBackend {
-  native;
+  native,
+  tracelet(supportsSmartPowerSaving: true);
+
+  const LocationBackend({this.supportsSmartPowerSaving = false});
+
+  final bool supportsSmartPowerSaving;
 
   String displayName(BuildContext context) {
     switch (this) {
       case LocationBackend.native:
         return context.tr("location_service.location_backend.native");
+      case LocationBackend.tracelet:
+        return 'Tracelet';
     }
   }
 }
 
 abstract class ILocationService {
+  bool get isRecording;
+
+  Future<void> initialize() async {}
+
+  /// Waits for recording fixes already buffered by this source.
+  /// Set [initializeIfNeeded] to drain an unused backend before changing journeys.
+  Future<void> flushRecording({bool initializeIfNeeded = false});
+
   Future<void> startLocationUpdates(bool enableBackground);
 
   Future<void> stopLocationUpdates();

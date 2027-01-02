@@ -2,18 +2,21 @@ import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter_sharing_intent/flutter_sharing_intent_platform_interface.dart';
+import 'package:flutter_sharing_intent/model/sharing_file.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/settings/import_data_page.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/common_dialog.dart';
+import 'package:memolanes/common/component/app_modal_region.dart';
 import 'package:memolanes/common/utils.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:memolanes/utils/nav_helper.dart';
 import 'package:path/path.dart' as p;
 import 'package:pointer_interceptor/pointer_interceptor.dart';
-import 'package:zikzak_share_handler/zikzak_share_handler.dart';
 
 enum _ShareState { idle, confirming, importing }
 
@@ -31,13 +34,14 @@ class ShareHandlerUtil {
   ShareHandlerUtil({
     required this.navigatorKey,
     required this.uiReady,
-    ShareHandlerPlatform? handler,
-  }) : _handler = handler ?? ShareHandlerPlatform.instance;
+    FlutterSharingIntentPlatform? handler,
+  }) : _handler = handler ?? FlutterSharingIntentPlatform.instance;
 
   final GlobalKey<NavigatorState> navigatorKey;
   final Future<void> uiReady;
-  final ShareHandlerPlatform _handler;
-  StreamSubscription<SharedMedia>? _subscription;
+  final FlutterSharingIntentPlatform _handler;
+  StreamSubscription<List<SharedFile>>? _subscription;
+  Future<void>? _initialShareRead;
   final _pendingPaths = ValueNotifier<List<String>>([]);
   _ShareState _state = _ShareState.idle;
   OverlayEntry? _busyNotice;
@@ -48,36 +52,55 @@ class ShareHandlerUtil {
     if (_disposed || _subscription != null) return;
     // Subscribe before reading the initial share, so events arriving during
     // that asynchronous read are also retained.
-    _subscription = _handler.sharedMediaStream.listen(
+    _subscription = _handler.getMediaStream().listen(
       _receive,
-      onError: (err) {
-        log.error('Error in sharedMediaStream: $err');
-      },
+      onError: (Object error, StackTrace stack) => _receiveError(error, stack),
     );
-    unawaited(_readInitialShare());
+    _initialShareRead = _readInitialShare();
+  }
+
+  /// Runs optional startup UI and lets it listen for shares queued while open.
+  Future<void> runBeforeStartupShare(
+    Future<void> Function(Listenable shareArrivals) action,
+  ) async {
+    await _initialShareRead;
+    if (_disposed || _state != _ShareState.idle) return;
+    await action(_pendingPaths);
   }
 
   Future<void> _readInitialShare() async {
     try {
-      final media = await _handler.getInitialSharedMedia();
-      if (media != null && !_disposed) {
-        _receive(media, isInitial: true);
-        await _handler.resetInitialSharedMedia();
-      }
+      // The plugin consumes the initial share on read. A separate reset could
+      // discard a newer share waiting for the stream listener.
+      final files = await _handler.getInitialSharing();
+      _receive(files, isInitial: true);
     } catch (e, s) {
-      log.error('Failed to get initial shared media: $e', s);
+      _receiveError(e, s, isInitial: true);
     }
   }
 
-  void _receive(SharedMedia media, {bool isInitial = false}) {
-    if (_disposed || (isInitial && _receivedStreamShare)) return;
-    final paths = (media.attachments ?? const <SharedAttachment>[])
-        .map((e) => e.path)
-        // Check for blank input without trimming actual file names.
-        .where((path) => path.trim().isNotEmpty)
-        .toList();
+  void _receiveError(Object error, StackTrace stack, {bool isInitial = false}) {
+    log.error('Error receiving shared files: $error', stack);
+    if (error is PlatformException && error.code == 'UNREADABLE_SHARE') {
+      // No readable paths. Show the error in the same pending dialog.
+      _queueShare(const [], isInitial: isInitial);
+    }
+  }
 
-    if (paths.isEmpty) return;
+  void _receive(List<SharedFile> files, {bool isInitial = false}) {
+    final paths = <String>[];
+    for (final file in files) {
+      final path = file.value;
+      if (!file.isFile || path == null || path.trim().isEmpty) continue;
+
+      // Decode file URLs only. Plain paths may contain literal % escapes.
+      paths.add(path.startsWith('file://') ? p.fromUri(path) : path);
+    }
+    if (paths.isNotEmpty) _queueShare(paths, isInitial: isInitial);
+  }
+
+  void _queueShare(List<String> paths, {required bool isInitial}) {
+    if (_disposed || (isInitial && _receivedStreamShare)) return;
     if (!isInitial) _receivedStreamShare = true;
 
     if (_state == _ShareState.importing) {
@@ -108,28 +131,18 @@ class ShareHandlerUtil {
               alpha: lerpDouble(0.22, 0.58, context.appColors.darkProgress)!,
             ),
           ),
-          Dialog(
-            elevation: 0,
-            backgroundColor: Colors.transparent,
-            insetPadding: const EdgeInsets.symmetric(
-              horizontal: 24,
-              vertical: 24,
-            ),
+          AppModalRegion.dialog(
             child: PointerInterceptor(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: CommonDialog(
-                    title: context.tr('import.shared_file.busy_title'),
-                    content: context.tr('import.shared_file.busy_message'),
-                    buttons: [
-                      DialogButton(
-                        text: context.tr('common.ok'),
-                        onPressed: _dismissBusyNotice,
-                      ),
-                    ],
-                  ),
+              child: AppDialogSurface(
+                child: CommonDialog(
+                  title: context.tr('import.shared_file.busy_title'),
+                  content: context.tr('import.shared_file.busy_message'),
+                  buttons: [
+                    DialogButton(
+                      text: context.tr('common.ok'),
+                      onPressed: _dismissBusyNotice,
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -182,38 +195,41 @@ class ShareHandlerUtil {
       builder: (dialogContext) => ValueListenableBuilder<List<String>>(
         valueListenable: _pendingPaths,
         builder: (context, paths, _) {
-          final singleFile = paths.length == 1;
+          void close(String? path) {
+            // Ignore taps if a newer share arrived before the next frame.
+            if (_disposed || paths != _pendingPaths.value) return;
+            if (ModalRoute.of(dialogContext)?.isCurrent != true) return;
+            if (path != null) _state = _ShareState.importing;
+            popCurrentRoute(dialogContext, path);
+          }
+
+          final canImport =
+              paths.length == 1 &&
+              (p.extension(paths.single).toLowerCase() == _mldxExtension ||
+                  resolveImportType(paths.single) != null);
           return CommonDialog(
             title: context.tr(
-              singleFile ? 'import.shared_file.confirm_title' : 'common.info',
+              canImport ? 'import.shared_file.confirm_title' : 'common.info',
             ),
-            content: singleFile
-                ? context.tr(
-                    'import.shared_file.confirm_message',
-                    args: [p.basename(paths.single)],
-                  )
-                : context.tr('import.shared_file.multi_message'),
+            content: switch (paths) {
+              [] => context.tr('data.import_data.unreadable_file'),
+              [final path] when canImport => context.tr(
+                'import.shared_file.confirm_message',
+                args: [p.basename(path)],
+              ),
+              [_] => context.tr('data.import_data.unsupported_format'),
+              _ => context.tr('import.shared_file.multi_message'),
+            },
             buttons: [
-              if (singleFile)
+              if (canImport)
                 DialogButton(
                   text: context.tr('common.cancel'),
                   variant: AppButtonVariant.secondary,
-                  onPressed: () => popCurrentRoute(dialogContext),
+                  onPressed: () => close(null),
                 ),
               DialogButton(
                 text: context.tr('common.ok'),
-                onPressed: () {
-                  // Read the current value even if a new share arrived before
-                  // the dialog had a chance to rebuild. Lock before closing.
-                  final latest = _pendingPaths.value;
-                  if (_disposed || latest.length != 1) {
-                    popCurrentRoute(dialogContext);
-                    return;
-                  }
-                  if (ModalRoute.of(dialogContext)?.isCurrent != true) return;
-                  _state = _ShareState.importing;
-                  popCurrentRoute(dialogContext, latest.single);
-                },
+                onPressed: () => close(canImport ? paths.single : null),
               ),
             ],
           );

@@ -1,6 +1,8 @@
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:fluttertoast/fluttertoast.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/settings/advanced_settings_page.dart';
+import 'package:memolanes/body/settings/debug/debug_menu.dart';
 import 'package:memolanes/body/settings/map_settings_page.dart';
 import 'package:memolanes/body/settings/settings_category_pages.dart';
 import 'package:memolanes/body/settings/settings_section.dart';
@@ -26,10 +28,9 @@ class SettingsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SettingsPageLayout(
-      topPadding: topSafeArea + 24,
-      bottomPadding: bottomSafeArea + 16,
-      framePadding: const EdgeInsets.symmetric(horizontal: 8),
+    return SettingsPageLayout.tab(
+      topSafeArea: topSafeArea,
+      bottomSafeArea: bottomSafeArea,
       children: [
         SizedBox(
           width: double.infinity,
@@ -102,9 +103,7 @@ class SettingsBody extends StatelessWidget {
               Icons.info_outline_rounded,
               context.appColors.deepGreen,
               LabelTilePosition.single,
-              hasUpdate: context
-                  .watch<UpdateNotifier>()
-                  .hasUpdateNotification(),
+              hasUpdate: context.select((UpdateNotifier n) => n.update != null),
             ),
           ],
         ),
@@ -159,7 +158,7 @@ class SettingsBody extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
-                const LabelTileContent(showArrow: true),
+                const Flexible(child: LabelTileContent(showArrow: true)),
               ],
             )
           : const LabelTileContent(showArrow: true),
@@ -177,6 +176,22 @@ class _SettingsVersionFooter extends StatefulWidget {
 
 class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
   String _version = '';
+  final _tapInterval = Stopwatch()..start();
+  int _tapCount = 0;
+
+  void _onTap() {
+    if (debugMenuVisible) return;
+
+    if (_tapInterval.elapsed > const Duration(seconds: 1)) _tapCount = 0;
+    _tapInterval.reset();
+    if (++_tapCount < 7) return;
+
+    _tapCount = 0;
+    if (!setDebugMenuVisible(true)) return;
+    Fluttertoast.showToast(
+      msg: context.tr('general.advanced_settings.debug.menu_enabled'),
+    );
+  }
 
   @override
   void initState() {
@@ -192,14 +207,18 @@ class _SettingsVersionFooterState extends State<_SettingsVersionFooter> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Center(
-        child: Text(
-          _version,
-          textAlign: TextAlign.center,
-          style: AppTypography.caption.copyWith(
-            color: context.appColors.mutedInkColor,
+    return Center(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+          child: Text(
+            _version,
+            textAlign: TextAlign.center,
+            style: AppTypography.caption.copyWith(
+              color: context.appColors.mutedInkColor,
+            ),
           ),
         ),
       ),

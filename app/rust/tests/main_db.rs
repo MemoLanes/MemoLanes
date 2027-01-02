@@ -1,8 +1,8 @@
 pub mod test_utils;
 
 use chrono::{DateTime, Datelike, NaiveDate};
-use memolanes_core::main_db::NewJourney;
-use memolanes_core::{
+use memolanes_app::main_db::NewJourney;
+use memolanes_app::{
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor::{self},
     import_data,
@@ -39,6 +39,10 @@ fn rejects_newer_major_schema_version_without_migrating() {
     ));
 
     let conn = Connection::open(db_path).unwrap();
+    let mode: String = conn
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
     let major: String = conn
         .query_row(
             "SELECT value FROM db_metadata WHERE key = 'version'",
@@ -47,6 +51,46 @@ fn rejects_newer_major_schema_version_without_migrating() {
         )
         .unwrap();
     assert_eq!(major, newer_version.major.to_string());
+}
+
+#[test]
+fn bitmap_journey_presence_tracks_insertions_and_deletions() {
+    let temp_dir = TempDir::new("main_db-bitmap_journey_presence").unwrap();
+    let mut db = MainDb::open(temp_dir.path().to_str().unwrap()).unwrap();
+    assert!(!db.with_txn(|txn| txn.has_bitmap_journey()).unwrap());
+
+    let date = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    db.with_txn(|txn| {
+        txn.create_and_insert_journey(NewJourney {
+            journey_date: date,
+            start: None,
+            end: None,
+            created_at: None,
+            journey_kind: JourneyKind::DefaultKind,
+            note: None,
+            journey_data: JourneyData::Vector(JourneyVector {
+                track_segments: vec![],
+            }),
+            raw_data: None,
+        })
+    })
+    .unwrap();
+    assert!(!db.with_txn(|txn| txn.has_bitmap_journey()).unwrap());
+
+    let bitmap_id = db
+        .with_txn(|txn| {
+            Ok(test_utils::insert_bitmap_journey(
+                txn,
+                date,
+                JourneyKind::DefaultKind,
+                test_utils::make_bitmap_with_line(test_utils::draw_line1),
+            ))
+        })
+        .unwrap();
+    assert!(db.with_txn(|txn| txn.has_bitmap_journey()).unwrap());
+    db.with_txn(|txn| txn.delete_journey(&bitmap_id)).unwrap();
+    assert!(!db.with_txn(|txn| txn.has_bitmap_journey()).unwrap());
+    assert!(db.with_txn(|txn| txn.has_journeys()).unwrap());
 }
 
 #[test]
@@ -259,6 +303,7 @@ fn journey_for_raw_data_insertion() -> (JourneyHeader, JourneyData) {
             note: Some("Preserve metadata".to_owned()),
             postprocessor_algo: None,
             has_raw_data: false,
+            transport_details: None,
         },
         JourneyData::Vector(JourneyVector {
             track_segments: vec![],

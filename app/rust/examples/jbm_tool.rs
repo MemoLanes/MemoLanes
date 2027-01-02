@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use memolanes_core::api::import::ImportPreprocessor;
-use memolanes_core::archive::MldxReader;
-use memolanes_core::gps_processor::SegmentGapRule;
-use memolanes_core::import_data;
-use memolanes_core::journey_bitmap::JourneyBitmap;
-use memolanes_core::journey_data;
-use memolanes_core::renderer::MapRenderer;
+use memolanes_app::archive::MldxReader;
+use memolanes_app::gps_processor::SegmentGapRule;
+use memolanes_app::import_data;
+use memolanes_app::import_data::ImportPreprocessor;
+use memolanes_app::journey_bitmap::JourneyBitmap;
+use memolanes_app::journey_data;
+use memolanes_app::renderer::MapRenderer;
 
 mod shared;
 use shared::MapServer;
@@ -58,10 +58,10 @@ fn process_gpx_or_kml(file_path: &str) -> Result<JourneyBitmap> {
         ImportPreprocessor::Generic => Some(SegmentGapRule::Default),
         ImportPreprocessor::Spare => Some(SegmentGapRule::Spare),
         ImportPreprocessor::FlightTrack => {
-            let jv = memolanes_core::flight_track_processor::process(&raw_data);
+            let jv = memolanes_app::flight_track_processor::process(&raw_data);
             let mut bm = JourneyBitmap::new();
             if let Some(v) = jv {
-                bm.merge_vector(&v);
+                bm.edit().merge_vector(&v);
             }
             return Ok(bm);
         }
@@ -72,7 +72,7 @@ fn process_gpx_or_kml(file_path: &str) -> Result<JourneyBitmap> {
     );
     let mut bm = JourneyBitmap::new();
     if let Some(v) = jv {
-        bm.merge_vector(&v);
+        bm.edit().merge_vector(&v);
     }
     Ok(bm)
 }
@@ -91,7 +91,7 @@ fn process_mldx(file_path: &str) -> Result<JourneyBitmap> {
     let mut bitmap = JourneyBitmap::new();
     for id in &journey_ids {
         if let Some((_header, data)) = reader.load_single_journey(id)? {
-            data.merge_into(&mut bitmap);
+            data.merge_into(&mut bitmap.edit());
         }
     }
     Ok(bitmap)
@@ -105,7 +105,7 @@ fn process_jbm(file_path: &str) -> Result<JourneyBitmap> {
 }
 
 fn process_data_dir(dir: &str) -> Result<JourneyBitmap> {
-    use memolanes_core::api::api::{for_testing::get_main_map_state, init, init_main_map};
+    use memolanes_app::api::api::{for_testing::get_main_map_state, init, init_main_map};
 
     init(
         dir.to_string(),
@@ -141,7 +141,7 @@ pub fn main() -> Result<()> {
     if let Some(dir) = &cli.data_dir {
         println!("Loading app data from: {dir}");
         let dir_bitmap = process_data_dir(dir)?;
-        bitmap.merge(dir_bitmap);
+        bitmap.edit().merge(dir_bitmap);
         println!("  done.");
     }
 
@@ -158,7 +158,7 @@ pub fn main() -> Result<()> {
             Some("jbm") => process_jbm(file_path)?,
             other => bail!("Unsupported file type: {other:?} (file: {file_path})"),
         };
-        bitmap.merge(file_bitmap);
+        bitmap.edit().merge(file_bitmap);
         println!("  done.");
     }
 

@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:async/async.dart';
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
+import 'package:memolanes/common/service/location/recording_notification_text.dart';
 
 /// `PokeGeolocatorTask` is a hacky workaround.
 /// The behavior we observe is that the position stream from geolocator will
@@ -43,13 +43,23 @@ class _PokeGeolocatorTask {
   }
 }
 
-class GeoLocatorService implements ILocationService {
+class GeoLocatorService extends ILocationService {
+  GeoLocatorService(this._recordLocation);
+
+  final Future<void> Function(LocationData, {DateTime? receivedAt})
+  _recordLocation;
+  Future<void> _writes = Future.value();
+  @override
+  bool isRecording = false;
+
   StreamSubscription<Position>? _positionStreamSub;
   _PokeGeolocatorTask? _pokeTask;
   Timer? _tooOldTimer;
   RestartableTimer? _bufferFlushTimer;
 
-  final _locationUpdateController = StreamController<LocationData>.broadcast();
+  final _locationUpdateController = StreamController<LocationData>.broadcast(
+    sync: true,
+  );
 
   LocationData? _latestLocation;
   final List<LocationData> _buffer = [];
@@ -60,7 +70,7 @@ class GeoLocatorService implements ILocationService {
 
   @override
   Future<void> startLocationUpdates(bool enableBackground) async {
-    final settings = _buildLocationSettings(enableBackground);
+    final settings = await _buildLocationSettings(enableBackground);
 
     _positionStreamSub =
         Geolocator.getPositionStream(locationSettings: settings).listen(
@@ -70,6 +80,7 @@ class GeoLocatorService implements ILocationService {
           },
         );
 
+    isRecording = enableBackground;
     _pokeTask = _PokeGeolocatorTask.start(settings);
 
     _tooOldTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -95,8 +106,8 @@ class GeoLocatorService implements ILocationService {
     _bufferFlushTimer?.cancel();
     _bufferFlushTimer = null;
 
-    _buffer.clear();
-    _firstBufferReceiveTime = null;
+    await flushRecording();
+    isRecording = false;
   }
 
   void _onPositionReceived(Position pos) {
@@ -118,20 +129,32 @@ class GeoLocatorService implements ILocationService {
     if (_bufferFlushTimer == null) {
       _bufferFlushTimer = RestartableTimer(
         const Duration(milliseconds: 100),
-        _flushBuffer,
+        _deliverBatch,
       );
     } else {
       _bufferFlushTimer?.reset();
     }
   }
 
-  void _flushBuffer() {
+  @override
+  Future<void> flushRecording({bool initializeIfNeeded = false}) {
+    _deliverBatch();
+    return _writes;
+  }
+
+  void _deliverBatch() {
     if (_buffer.isEmpty) return;
 
     final sorted = List<LocationData>.from(_buffer)
       ..sort((a, b) => a.timestampMs.compareTo(b.timestampMs));
 
     for (final loc in sorted) {
+      if (isRecording) {
+        final receivedAt = DateTime.now();
+        _writes = _writes.then(
+          (_) => _recordLocation(loc, receivedAt: receivedAt),
+        );
+      }
       _locationUpdateController.add(loc);
     }
 
@@ -146,32 +169,30 @@ class GeoLocatorService implements ILocationService {
     return _locationUpdateController.stream.listen(callback);
   }
 
-  LocationSettings? _buildLocationSettings(bool enableBackground) {
+  Future<LocationSettings?> _buildLocationSettings(
+    bool enableBackground,
+  ) async {
     const accuracy = LocationAccuracy.best;
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        var foregroundNotificationConfig = ForegroundNotificationConfig(
-          notificationChannelName: tr(
-            "location_service.android_foreground_notification_channel_name",
-          ),
-          notificationTitle: tr(
-            "location_service.android_foreground_notification_title",
-          ),
-          notificationText: tr(
-            "location_service.android_foreground_notification_text",
-          ),
-          setOngoing: true,
-          enableWakeLock: true,
-        );
+        final notification = enableBackground
+            ? await loadRecordingNotificationText()
+            : null;
         return AndroidSettings(
           accuracy: accuracy,
           distanceFilter: 0, // On Android, `0` means no distance filter.
           forceLocationManager: false,
           // 1 sec feels like a reasonable interval
           intervalDuration: const Duration(seconds: 1),
-          foregroundNotificationConfig: (enableBackground)
-              ? foregroundNotificationConfig
-              : null,
+          foregroundNotificationConfig: notification == null
+              ? null
+              : ForegroundNotificationConfig(
+                  notificationChannelName: notification.channelName,
+                  notificationTitle: notification.title,
+                  notificationText: notification.text,
+                  setOngoing: true,
+                  enableWakeLock: true,
+                ),
         );
       case TargetPlatform.iOS || TargetPlatform.macOS:
         return AppleSettings(
@@ -192,8 +213,8 @@ class GeoLocatorService implements ILocationService {
     }
   }
 
-  void dispose() {
-    stopLocationUpdates();
-    _locationUpdateController.close();
+  Future<void> dispose() async {
+    await stopLocationUpdates();
+    await _locationUpdateController.close();
   }
 }

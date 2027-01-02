@@ -1,12 +1,11 @@
-import 'dart:io';
-
 import 'package:memolanes/theme/app_colors.dart';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_checkbox.dart';
-import 'package:memolanes/common/component/setup_bottom_sheet.dart';
+import 'package:memolanes/common/component/app_dialog.dart';
+import 'package:memolanes/common/component/setup_tile.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/region_preference.dart';
 import 'package:memolanes/common/utils.dart';
@@ -27,28 +26,18 @@ Future<void> _showPrivacyAndRegionSheet(
   BuildContext context, {
   required bool privacyAlreadyAccepted,
 }) async {
-  if (!privacyAlreadyAccepted) {
-    // NOTE: we also use the same mechanism to show public beta testing notice.
-    await showCommonDialog(
+  _FirstLaunchAccepted? accepted;
+  // Reopen if the route is dismissed without explicit confirmation.
+  while (accepted == null) {
+    if (!context.mounted) return;
+    accepted = await showAppDialog<_FirstLaunchAccepted>(
       context,
-      context.tr("beta_testing_notice.content_md"),
-      title: context.tr("beta_testing_notice.title"),
-      markdown: true,
+      barrierDismissible: false,
+      builder: (_) => FirstLaunchSetupSheet(
+        initialPrivacyAccepted: privacyAlreadyAccepted,
+        initialWorldview: WorldviewManager.instance.currentWorldview,
+      ),
     );
-  }
-
-  // A little weird, but shouldn't happen.
-  if (!context.mounted) return;
-
-  final accepted = await showSetupCard<_FirstLaunchAccepted>(
-    context,
-    barrierDismissible: false,
-    builder: (_) =>
-        FirstLaunchSetupSheet(initialPrivacyAccepted: privacyAlreadyAccepted),
-  );
-
-  if (accepted == null) {
-    exit(0);
   }
   MMKVUtil.putInt(
     MMKVKey.privacyAgreementAccepted,
@@ -63,7 +52,7 @@ Future<void> _showPrivacyAndRegionSheet(
   );
 }
 
-/// Shows the privacy / welcome UI when needed.
+/// Shows the privacy and region settings when either needs confirmation.
 Future<void> showFirstLaunchSetupIfNeeded(BuildContext context) async {
   var acceptedVersion = MMKVUtil.getInt(
     MMKVKey.privacyAgreementAccepted,
@@ -89,9 +78,11 @@ class FirstLaunchSetupSheet extends StatefulWidget {
   const FirstLaunchSetupSheet({
     super.key,
     required this.initialPrivacyAccepted,
+    required this.initialWorldview,
   });
 
   final bool initialPrivacyAccepted;
+  final Worldview initialWorldview;
 
   @override
   State<FirstLaunchSetupSheet> createState() => _FirstLaunchSetupSheetState();
@@ -105,7 +96,7 @@ class _FirstLaunchSetupSheetState extends State<FirstLaunchSetupSheet> {
   void initState() {
     super.initState();
     _privacyAccepted = widget.initialPrivacyAccepted;
-    _selectedWorldview = WorldviewManager.instance.currentWorldview;
+    _selectedWorldview = widget.initialWorldview;
   }
 
   Future<void> _openPrivacyPolicy() async {
@@ -130,60 +121,53 @@ class _FirstLaunchSetupSheetState extends State<FirstLaunchSetupSheet> {
     Navigator.of(context).pop(_FirstLaunchAccepted(_selectedWorldview));
   }
 
-  void _onExit() {
-    Navigator.of(context).pop();
-  }
-
   @override
   Widget build(BuildContext context) {
-    return SetupDialogCard(
-      title: context.tr("privacy.setup_title"),
-      maxHeightFactor: 0.75,
-      actions: [
-        AppButton(
-          label: context.tr("privacy.exit"),
-          onPressed: _onExit,
-          variant: AppButtonVariant.secondary,
-        ),
-        AppButton(
+    return PopScope(
+      canPop: false,
+      child: AppDialogContent(
+        title: context.tr("privacy.setup_title"),
+        actions: AppButton(
           label: context.tr("common.continue"),
           labelMaxLines: 2,
           onPressed: _privacyAccepted ? _onContinue : null,
+          expand: true,
         ),
-      ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(
-              context.tr("privacy.setup_desc"),
-              style: AppTypography.supporting.copyWith(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                context.tr("privacy.setup_desc"),
+                style: AppTypography.supporting.copyWith(
+                  color: context.appColors.mutedInkColor,
+                ),
+              ),
+            ),
+            _SectionTitle(text: context.tr("privacy.region_title")),
+            SetupTile(
+              icon: Icons.public,
+              title: regionPreferenceTitle(context, _selectedWorldview),
+              onTap: _showRegionPicker,
+              minHeight: _setupTileMinHeight,
+              trailing: Icon(
+                Icons.keyboard_arrow_right,
                 color: context.appColors.mutedInkColor,
               ),
             ),
-          ),
-          _SectionTitle(text: context.tr("privacy.region_title")),
-          SetupTile(
-            icon: Icons.public,
-            title: regionPreferenceTitle(context, _selectedWorldview),
-            onTap: _showRegionPicker,
-            minHeight: _setupTileMinHeight,
-            trailing: Icon(
-              Icons.keyboard_arrow_right,
-              color: context.appColors.mutedInkColor,
+            const SizedBox(height: 2),
+            _SectionTitle(text: context.tr("privacy.name")),
+            _PrivacyAgreementTile(
+              accepted: _privacyAccepted,
+              onChanged: (value) {
+                setState(() => _privacyAccepted = value);
+              },
+              onOpenPrivacyPolicy: _openPrivacyPolicy,
             ),
-          ),
-          const SizedBox(height: 2),
-          _SectionTitle(text: context.tr("privacy.name")),
-          _PrivacyAgreementTile(
-            accepted: _privacyAccepted,
-            onChanged: (value) {
-              setState(() => _privacyAccepted = value);
-            },
-            onOpenPrivacyPolicy: _openPrivacyPolicy,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

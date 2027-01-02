@@ -1,10 +1,10 @@
 use clap::Parser;
-use memolanes_core::api::api::for_testing::get_main_map_state;
-use memolanes_core::api::api::{init, init_main_map};
-use memolanes_core::journey_data::serialize_journey_bitmap;
+use memolanes_app::api::api::for_testing::get_main_map_state;
+use memolanes_app::api::api::{init, init_main_map};
+use memolanes_app::journey_data::serialize_journey_bitmap;
 mod shared;
-use memolanes_core::api::import::OpaqueMldxReader;
-use memolanes_core::renderer::MapRenderer;
+use memolanes_app::api::import::OpaqueMldxReader;
+use memolanes_app::renderer::MapRenderer;
 use shared::MapServer;
 use std::fs::File;
 use std::sync::{Arc, Mutex};

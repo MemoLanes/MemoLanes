@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use memolanes_core::{
+use memolanes_app::{
     api::api::{self, InitError},
     utils::db::{run_migrations, set_version_in_metadata, SchemaVersion},
 };

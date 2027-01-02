@@ -1,18 +1,18 @@
 import 'dart:async';
-import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/time_machine/time_range_picker.dart';
 import 'package:memolanes/common/async_load_token.dart';
+import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/log.dart';
+import 'package:memolanes/common/main_map_layers.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
-import 'package:memolanes/constants/style_constants.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/journey_header.dart';
+import 'package:provider/provider.dart';
 
 /// Initial layer selection for time machine: ensure at least default kind (from main map filter).
-Set<JourneyKind> _initialJourneyKindsFromMainMap() {
-  final f = api.getCurrentMainMapLayerFilter();
+Set<JourneyKind> _initialJourneyKindsFromMainMap(api.LayerFilter f) {
   final defaultOn = f.defaultKind;
   final flightOn = f.flightKind;
   if (!defaultOn && !flightOn) return {JourneyKind.defaultKind};
@@ -26,7 +26,8 @@ Set<JourneyKind> _initialJourneyKindsFromMainMap() {
 class TimeMachineOverlay extends StatefulWidget {
   const TimeMachineOverlay({super.key, required this.onJourneyRangeLoaded});
 
-  final void Function(api.MapRendererProxy? proxy) onJourneyRangeLoaded;
+  final void Function(api.MapRendererProxy proxy, DateTimeRange range)
+  onJourneyRangeLoaded;
 
   @override
   State<TimeMachineOverlay> createState() => _TimeMachineOverlayState();
@@ -49,7 +50,9 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
   @override
   void initState() {
     super.initState();
-    _selectedJourneyKinds = _initialJourneyKindsFromMainMap();
+    _selectedJourneyKinds = _initialJourneyKindsFromMainMap(
+      context.read<MainMapLayers>().selection,
+    );
     unawaited(_loadEarliestJourneyDate());
   }
 
@@ -82,24 +85,30 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
     setState(() => _loading = true);
     try {
       final proxy = await api.getMapRendererProxyForJourneyDateRange(
-        fromDateInclusive: from.toFrbNaiveDate(),
-        toDateInclusive: to.toFrbNaiveDate(),
+        range: (from.toFrbNaiveDate(), to.toFrbNaiveDate()),
         journeyKinds: journeyKinds,
       );
       if (mounted && _loadGuard.isActive(loadToken)) {
-        widget.onJourneyRangeLoaded(proxy);
+        widget.onJourneyRangeLoaded(
+          proxy,
+          DateTimeRange(
+            start: from.toLocalDateTime(),
+            end: to.toLocalDateTime(),
+          ),
+        );
       }
     } catch (error, stackTrace) {
       log.error('$_loadErrorMessage: $error', stackTrace);
     } finally {
-      if (mounted && _loadGuard.isActive(loadToken)) {
+      if (mounted && _loadGuard.finish(loadToken)) {
         setState(() => _loading = false);
-        _loadGuard.clear();
       }
     }
   }
 
   void _scheduleJourneyRangeLoad(SimpleDate from, SimpleDate to) {
+    // Invalidate immediately: an older request may finish during the debounce.
+    _loadGuard.invalidate();
     _requestedFrom = from;
     _requestedTo = to;
     _rangeLoadDebounceTimer?.cancel();
@@ -122,7 +131,7 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
   @override
   void dispose() {
     _rangeLoadDebounceTimer?.cancel();
-    _loadGuard.clear();
+    _loadGuard.invalidate();
     super.dispose();
   }
 
@@ -133,17 +142,9 @@ class _TimeMachineOverlayState extends State<TimeMachineOverlay> {
       return const SizedBox.shrink();
     }
 
-    final padding = MediaQuery.viewPaddingOf(context);
-    final horizontalSafeArea = math.max(padding.left, padding.right);
-
     return Stack(
       children: [
-        Positioned(
-          left: horizontalSafeArea + 24,
-          right: horizontalSafeArea + 24,
-          bottom: StyleConstants.mapPrimaryControlBottomInsetForContext(
-            context,
-          ),
+        MapOverlayPanel.controls(
           child: TimeRangePicker(
             earliestDate: earliest,
             loading: _loading,

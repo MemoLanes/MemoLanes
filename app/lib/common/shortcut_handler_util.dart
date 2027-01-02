@@ -59,7 +59,11 @@ class ShortcutHandlerUtil {
       return AppIntentResult.failed(error: err);
     }
     try {
-      await gps.changeRecordingState(spec.status);
+      if (!await gps.changeRecordingState(spec.status)) {
+        return AppIntentResult.failed(
+          error: 'Location permission is required to record',
+        );
+      }
       return AppIntentResult.successful(value: spec.okValue);
     } catch (e, s) {
       log.error('${spec.id} failed: $e', s);

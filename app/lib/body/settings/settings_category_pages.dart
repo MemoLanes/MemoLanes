@@ -1,10 +1,12 @@
 import 'package:memolanes/body/settings/appearance_picker.dart';
+import 'package:memolanes/body/onboarding/onboarding_page.dart' show onboarding;
 import 'package:memolanes/common/app_theme_controller.dart';
+import 'package:memolanes/common/app_translation_loader.dart';
 import 'package:badges/badges.dart' as badges;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:memolanes/body/settings/contact_us_section.dart';
@@ -13,15 +15,18 @@ import 'package:memolanes/body/settings/raw_data_page.dart';
 import 'package:memolanes/common/app_haptics.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_option_tile.dart';
-import 'package:memolanes/common/component/basic_dialog_card.dart';
+import 'package:memolanes/common/component/app_dialog.dart';
 import 'package:memolanes/common/component/capsule_style_app_bar.dart';
 import 'package:memolanes/common/component/common_export.dart';
+import 'package:memolanes/common/component/permission_request_sheet.dart';
 import 'package:memolanes/common/component/tiles/label_tile.dart';
 import 'package:memolanes/common/component/tiles/label_tile_content.dart';
+import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/recording_health_service.dart';
+import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/share_handler_util.dart';
 import 'package:memolanes/common/update_notifier.dart';
 import 'package:memolanes/common/utils.dart';
@@ -34,7 +39,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 class JourneyRecordingSettingsPage extends StatefulWidget {
@@ -47,25 +51,25 @@ class JourneyRecordingSettingsPage extends StatefulWidget {
 
 class _JourneyRecordingSettingsPageState
     extends State<JourneyRecordingSettingsPage> {
-  late bool _notificationEnabled;
-  late bool _dropCoveredSmallJourneyEnabled;
+  bool _notificationEnabled = _readNotificationPreference();
+  bool _dropCoveredSmallJourneyEnabled =
+      _readDropCoveredSmallJourneyPreference();
 
-  @override
-  void initState() {
-    super.initState();
-    _notificationEnabled = MMKVUtil.getBool(
-      MMKVKey.isUnexpectedExitNotificationEnabled,
-      defaultValue: true,
-    );
-    _dropCoveredSmallJourneyEnabled = MMKVUtil.getBool(
-      MMKVKey.dropCoveredSmallJourneyEnabled,
-      defaultValue: true,
-    );
-  }
+  static bool _readNotificationPreference() => MMKVUtil.getBool(
+    MMKVKey.isUnexpectedExitNotificationEnabled,
+    defaultValue: true,
+  );
+
+  static bool _readDropCoveredSmallJourneyPreference() => MMKVUtil.getBool(
+    MMKVKey.dropCoveredSmallJourneyEnabled,
+    defaultValue: true,
+  );
 
   @override
   Widget build(BuildContext context) {
     final gpsManager = context.watch<GpsManager>();
+    final canChangeSmartPowerSaving =
+        gpsManager.recordingStatus == GpsRecordingStatus.none;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.journey_recording.title'),
@@ -74,11 +78,41 @@ class _JourneyRecordingSettingsPageState
         children: [
           SettingsSection(
             titleColor: context.appColors.deepGreen,
-            title: context.tr('settings.groups.recording_data'),
+            title: context.tr('settings.groups.recording_settings'),
             children: [
               SettingsTile(
-                label: context.tr('general.advanced_settings.raw_data_mode'),
+                label: context.tr('permission_sheet.setting_title'),
                 position: LabelTilePosition.top,
+                bottom: false,
+                trailing: const LabelTileContent(showArrow: true),
+                onTap: _openPermissions,
+              ),
+              if (gpsManager.locationBackend.supportsSmartPowerSaving)
+                SettingsTile(
+                  label: context.tr(
+                    'settings.categories.journey_recording.smart_power_saving',
+                  ),
+                  position: LabelTilePosition.middle,
+                  bottom: false,
+                  onTap: canChangeSmartPowerSaving
+                      ? null
+                      : () => showCommonDialog(
+                          context,
+                          context.tr('journey.stop_ongoing_journey'),
+                        ),
+                  trailing: Switch(
+                    value: MMKVUtil.getBool(
+                      MMKVKey.smartPowerSavingEnabled,
+                      defaultValue: true,
+                    ),
+                    onChanged: canChangeSmartPowerSaving
+                        ? (value) => _setSmartPowerSaving(value, gpsManager)
+                        : null,
+                  ),
+                ),
+              SettingsTile(
+                label: context.tr('general.advanced_settings.raw_data_mode'),
+                position: LabelTilePosition.middle,
                 bottom: false,
                 labelTrailing: IconButton(
                   tooltip: context.tr(
@@ -180,6 +214,32 @@ class _JourneyRecordingSettingsPageState
     );
   }
 
+  Future<void> _setSmartPowerSaving(bool enabled, GpsManager gpsManager) async {
+    final motionPermission = PermissionService().motionPermission;
+    if (enabled && !await motionPermission.isGranted) {
+      if (!mounted) return;
+      await showPermissionRequestSheet(context);
+      if (!await motionPermission.isGranted) return;
+    }
+    if (!mounted || gpsManager.recordingStatus != GpsRecordingStatus.none) {
+      return;
+    }
+    if (!MMKVUtil.putBool(MMKVKey.smartPowerSavingEnabled, enabled)) {
+      log.error(
+        '[Settings] Failed to save smart power saving (enabled=$enabled)',
+        StackTrace.current,
+      );
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _openPermissions() async {
+    await showPermissionRequestSheet(context, autoClose: false);
+    if (!mounted) return;
+    setState(() => _notificationEnabled = _readNotificationPreference());
+  }
+
   Future<void> _setNotification(
     BuildContext context,
     bool value,
@@ -220,47 +280,42 @@ class AppearanceSettingsPage extends StatefulWidget {
 }
 
 class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
+  // Keep each language recognizable regardless of the current UI language.
+  static const _simplifiedChineseLabel = '简体中文';
+  static const _englishLabel = 'English';
+
   String _languageLabel(BuildContext context) {
     final localePreference = MMKVUtil.getStringOpt(MMKVKey.localePreference);
     if (localePreference == null) return context.tr('settings.language.system');
     return localePreference.startsWith('zh')
-        ? context.tr('settings.language.chinese')
-        : context.tr('settings.language.english');
+        ? _simplifiedChineseLabel
+        : _englishLabel;
   }
 
   Future<void> _selectLanguage() async {
-    final selected = await showBasicCard<String>(
+    final selected = await showAppDialog<String>(
       context,
-      title: context.tr('settings.language.title'),
-      builder: (dialogContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _languageOption(
-            dialogContext,
-            'system',
-            context.tr('settings.language.system'),
-          ),
-          const SizedBox(height: 8),
-          _languageOption(
-            dialogContext,
-            'zh-CN',
-            context.tr('settings.language.chinese'),
-          ),
-          const SizedBox(height: 8),
-          _languageOption(
-            dialogContext,
-            'en-US',
-            context.tr('settings.language.english'),
-          ),
-        ],
+      builder: (dialogContext) => AppDialogContent(
+        title: context.tr('settings.language.title'),
+        contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _languageOption(
+              dialogContext,
+              'system',
+              context.tr('settings.language.system'),
+            ),
+            const SizedBox(height: 8),
+            _languageOption(dialogContext, 'zh-CN', _simplifiedChineseLabel),
+            const SizedBox(height: 8),
+            _languageOption(dialogContext, 'en-US', _englishLabel),
+          ],
+        ),
       ),
     );
     if (!mounted || selected == null) return;
-    final locale = switch (selected) {
-      'zh-CN' => const Locale('zh', 'CN'),
-      'en-US' => const Locale('en', 'US'),
-      _ => _systemLocale(),
-    };
+    final locale = resolveAppLocale(selected);
     if (selected == 'system') {
       MMKVUtil.removeAppKey(MMKVKey.localePreference);
     } else {
@@ -268,13 +323,6 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
     }
     await context.setLocale(locale);
     if (mounted) setState(() {});
-  }
-
-  Locale _systemLocale() {
-    return WidgetsBinding.instance.platformDispatcher.locale.languageCode ==
-            'zh'
-        ? const Locale('zh', 'CN')
-        : const Locale('en', 'US');
   }
 
   Widget _languageOption(BuildContext context, String value, String title) {
@@ -475,6 +523,13 @@ class _DataManagementSettingsPageState
       }
       return;
     }
+    // Check attachment presence here; exports handle records without GPS points.
+    var hasRawData = true;
+    try {
+      hasRawData = await api.hasJourneysRawData();
+    } catch (error, stackTrace) {
+      log.error('Failed to check journey raw data: $error', stackTrace);
+    }
     if (!context.mounted) return;
     await showCommonExportWithFormatPicker(
       context: context,
@@ -482,16 +537,27 @@ class _DataManagementSettingsPageState
       formatGroups: [
         CommonExportFormatGroup(
           label: context.tr('data.export_data.journey_data_group'),
-          formats: const [CommonExportFormat.mldx, CommonExportFormat.fwss],
+          formats: const [
+            CommonExportFormat.mldx,
+            CommonExportFormat.fwss,
+            CommonExportFormat.kml,
+            CommonExportFormat.gpx,
+          ],
         ),
+        if (hasRawData)
+          CommonExportFormatGroup.rawData(
+            context,
+            description: context.tr('data.export_data.raw_data_group_desc'),
+          ),
       ],
       exportFile: (selection) async {
         final format = selection.format;
         final tmpDir = await getTemporaryDirectory();
         final timestamp = DateFormat('yyyy-MM-dd-HH-mm-ss')
             .format(DateTime.now());
+        final prefix = format.isRawData ? 'all-raw-data' : 'all-journeys';
         final filepath =
-            '${tmpDir.path}/all-journeys-$timestamp.${format.extension}';
+            '${tmpDir.path}/$prefix-$timestamp.${format.extension}';
         final result = switch (format) {
           CommonExportFormat.mldx => await api.generateFullArchive(
             targetFilepath: filepath,
@@ -500,7 +566,18 @@ class _DataManagementSettingsPageState
           CommonExportFormat.fwss => await api.exportAllJourneysAsFwss(
             targetFilepath: filepath,
           ),
-          _ => throw UnsupportedError('Unsupported export format: $format'),
+          CommonExportFormat.kml => await api.exportAllJourneysAsKml(
+            targetFilepath: filepath,
+          ),
+          CommonExportFormat.gpx => await api.exportAllJourneysAsGpx(
+            targetFilepath: filepath,
+          ),
+          CommonExportFormat.rawDataCsv ||
+          CommonExportFormat.rawDataGpx ||
+          CommonExportFormat.rawDataKml => await api.exportAllJourneysRawData(
+            targetFilepath: filepath,
+            exportType: format.rawDataExportType,
+          ),
         };
         return CommonExportResult.create(result, filepath);
       },
@@ -566,47 +643,57 @@ class _DataManagementSettingsPageState
   }
 
   Future<void> _showImportDataCard(BuildContext context) async {
-    final shouldSelectFile = await showBasicDialogCard<bool>(
+    final shouldSelectFile = await showAppDialog<bool>(
       context,
-      title: context.tr('data.import_data.title'),
-      contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      actions: Builder(
-        builder: (dialogContext) => AppButton(
-          label: dialogContext.tr('data.import_data.choose_file'),
-          expand: true,
-          onPressed: () => Navigator.of(dialogContext).pop(true),
+      builder: (dialogContext) => AppDialogContent(
+        title: context.tr('data.import_data.title'),
+        contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+        actions: Builder(
+          builder: (dialogContext) => AppButton(
+            label: dialogContext.tr('data.import_data.choose_file'),
+            expand: true,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
         ),
-      ),
-      builder: (dialogContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
-              dialogContext.tr('data.import_data.description'),
-              style: AppTypography.supporting.copyWith(
-                color: dialogContext.appColors.mutedInkColor,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                dialogContext.tr('data.import_data.description'),
+                style: AppTypography.supporting.copyWith(
+                  color: dialogContext.appColors.mutedInkColor,
+                ),
               ),
             ),
-          ),
-          _ImportFormatInfoRow(
-            icon: Icons.archive_outlined,
-            title: dialogContext.tr('data.import_data.mldx_title'),
-            subtitle: dialogContext.tr('data.import_data.mldx_desc'),
-          ),
-          const SizedBox(height: 8),
-          _ImportFormatInfoRow(
-            icon: Icons.route_outlined,
-            title: dialogContext.tr('data.import_data.vector_title'),
-            subtitle: dialogContext.tr('data.import_data.vector_desc'),
-          ),
-          const SizedBox(height: 8),
-          _ImportFormatInfoRow(
-            icon: Icons.public_outlined,
-            title: dialogContext.tr('data.import_data.fog_of_world_title'),
-            subtitle: dialogContext.tr('data.import_data.fog_of_world_desc'),
-          ),
-        ],
+            AppOptionTile(
+              trailing: AppOptionTileTrailing.none,
+              icon: Icons.archive_outlined,
+              title: dialogContext.tr('data.import_data.mldx_title'),
+              subtitle: dialogContext.tr('data.import_data.mldx_desc'),
+            ),
+            const SizedBox(height: 8),
+            AppOptionTile(
+              trailing: AppOptionTileTrailing.none,
+              icon: Icons.route_outlined,
+              title: dialogContext.tr('data.import_data.vector_title'),
+              subtitle: dialogContext.tr('data.import_data.vector_desc'),
+            ),
+            const SizedBox(height: 8),
+            AppOptionTile(
+              icon: Icons.public_outlined,
+              title: dialogContext.tr('data.import_data.fog_of_world_title'),
+              subtitle: dialogContext.tr('data.import_data.fog_of_world_desc'),
+              onTap: () => showCommonDialog(
+                dialogContext,
+                dialogContext.tr('import.import_fow_data.description_md'),
+                title: dialogContext.tr('data.import_data.fog_of_world_title'),
+                markdown: true,
+              ),
+            ),
+          ],
+        ),
       ),
     );
 
@@ -637,99 +724,20 @@ class _DataManagementSettingsPageState
 
     final selectedType = importType!;
 
-    if (selectedType == ImportType.vector) {
-      await showCommonDialog(
-        context,
-        context.tr('import.vector.description_md'),
-        markdown: true,
-      );
-    } else {
-      await showCommonDialog(
-        context,
-        context.tr('import.import_fow_data.description_md'),
-        markdown: true,
-      );
+    if (selectedType == ImportType.fow && await api.containsBitmapJourney()) {
       if (!context.mounted) return;
-      if (await api.containsBitmapJourney()) {
-        if (!context.mounted) return;
-        await showCommonDialog(
-          context,
-          context.tr(
-            'import.import_fow_data.warning_for_import_multiple_data_md',
-          ),
-          markdown: true,
-        );
-      }
+      await showCommonDialog(
+        context,
+        context.tr(
+          'import.import_fow_data.warning_for_import_multiple_data_md',
+        ),
+        markdown: true,
+      );
     }
     if (!context.mounted) return;
     navigatorPush(
       context,
       page: ImportDataPage(path: path, importType: selectedType),
-    );
-  }
-}
-
-class _ImportFormatInfoRow extends StatelessWidget {
-  const _ImportFormatInfoRow({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 58),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: context.appColors.surfaceColor.withValues(alpha: 0.76),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.appColors.lineColor),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: context.appColors.softGreen,
-              borderRadius: BorderRadius.circular(11),
-            ),
-            child: Icon(icon, color: context.appColors.deepGreen, size: 20),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.itemTitle.copyWith(
-                    color: context.appColors.inkColor,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.caption.copyWith(
-                    color: context.appColors.mutedInkColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -759,8 +767,7 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final updateNotifier = context.watch<UpdateNotifier>();
-    final updateUrl = updateNotifier.updateUrl;
+    final update = context.watch<UpdateNotifier>().update;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.about.title'),
@@ -777,7 +784,7 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (updateNotifier.hasUpdateNotification()) ...[
+                    if (update != null) ...[
                       badges.Badge(
                         badgeStyle: badges.BadgeStyle(
                           shape: badges.BadgeShape.square,
@@ -794,25 +801,21 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
                       ),
                       const SizedBox(width: 8),
                     ],
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () =>
-                          setState(() => _showCommitHash = !_showCommitHash),
-                      child: LabelTileContent(
-                        content: _showCommitHash ? _commitHash : _version,
+                    Flexible(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () =>
+                            setState(() => _showCommitHash = !_showCommitHash),
+                        child: LabelTileContent(
+                          content: _showCommitHash ? _commitHash : _version,
+                        ),
                       ),
                     ),
                   ],
                 ),
                 onTap: () async {
-                  if (updateUrl != null) {
-                    final url = Uri.parse(updateUrl);
-                    if (await canLaunchUrl(url)) {
-                      await launchUrl(
-                        url,
-                        mode: LaunchMode.externalApplication,
-                      );
-                    }
+                  if (update != null) {
+                    await showUpdateDialog(context, update);
                   } else if (context.mounted) {
                     Fluttertoast.showToast(
                       msg: context.tr(
@@ -821,6 +824,13 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
                     );
                   }
                 },
+              ),
+              SettingsTile(
+                label: context.tr('onboarding.title'),
+                position: LabelTilePosition.middle,
+                bottom: false,
+                trailing: const LabelTileContent(showArrow: true),
+                onTap: () => onboarding.showGettingStarted(context),
               ),
               SettingsTile(
                 label: context.tr('privacy.name'),
@@ -835,6 +845,15 @@ class _AboutSettingsPageState extends State<AboutSettingsPage> {
             ],
           ),
           const ContactUsSection(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+            child: Text(
+              context.tr('settings.data_attribution'),
+              style: AppTypography.caption.copyWith(
+                color: context.appColors.mutedInkColor,
+              ),
+            ),
+          ),
         ],
       ),
     );

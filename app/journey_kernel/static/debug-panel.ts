@@ -114,7 +114,7 @@ export class DebugPanel {
           <div style="margin-bottom: 10px;">
             <label for="rendering-mode" title="Controls how map data is rendered on screen">Rendering Mode:</label>
             <select id="rendering-mode">
-              ${renderingOptions || '<option value="canvas">Canvas</option>'}
+              ${renderingOptions}
             </select>
           </div>
           

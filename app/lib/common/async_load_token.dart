@@ -1,10 +1,8 @@
-/// Tracks which asynchronous load is currently allowed to publish results.
-///
-/// Starting or invalidating a load changes the active token. Older async
-/// operations can still finish, but [isActive] lets callers ignore their
-/// results safely.
+/// Only the most recent load may publish its result.
 class AsyncLoadToken {
   Object? _activeToken;
+
+  bool get hasActiveLoad => _activeToken != null;
 
   Object begin() {
     final token = Object();
@@ -18,7 +16,10 @@ class AsyncLoadToken {
 
   bool isActive(Object token) => identical(token, _activeToken);
 
-  void clear() {
-    _activeToken = null;
+  /// A stale completion must leave any newer load active.
+  bool finish(Object token) {
+    if (!isActive(token)) return false;
+    invalidate();
+    return true;
   }
 }

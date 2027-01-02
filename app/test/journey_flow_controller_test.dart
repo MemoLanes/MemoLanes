@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memolanes/body/map/journey_flow_controller.dart';
-import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/frb_generated.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
+import 'package:memolanes/src/rust/utils.dart' show MapBounds;
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 void main() {
@@ -22,15 +22,6 @@ void main() {
   });
 
   late JourneyFlowController flow;
-  setUp(() {
-    backend.requests.clear();
-    backend.header = null;
-    backend.pendingRawDataDelete = null;
-    backend.rawDataDeleteCalls = 0;
-    flow = JourneyFlowController();
-  });
-  tearDown(() => flow.dispose());
-
   final journey = JourneyHeader(
     id: 'journey',
     revision: 'initial',
@@ -40,36 +31,32 @@ void main() {
     journeyKind: JourneyKind.defaultKind,
     hasRawData: false,
   );
-  const view = (lng: 113.0, lat: 22.0, zoom: 10.0);
-
-  Future<void> startLoad() async {
-    // Let the camera read finish so the backend request has started.
-    await Future<void>.delayed(Duration.zero);
-  }
-
-  test('leaving during the camera read prevents a journey request', () async {
-    final camera = Completer<MapView?>();
-    final opening = flow.open(journey, readMapView: () => camera.future);
-    expect(flow.phase, JourneyPhase.opening);
-    expect(flow.appChromeVisible, isTrue);
-    expect(flow.leave(), isTrue);
-    camera.complete(view);
-    await opening;
-    expect(backend.requests, isEmpty);
-    expect(flow.session, isNull);
-    expect(flow.phase, JourneyPhase.picker);
+  setUp(() {
+    backend.requests.clear();
+    backend.header = journey;
+    backend.headerReads = 0;
+    backend.pendingRawDataDelete = null;
+    backend.rawDataDeleteCalls = 0;
+    flow = JourneyFlowController();
   });
+  tearDown(() => flow.dispose());
+
+  Future<_MapRenderer> openDetail() async {
+    final opening = flow.open(journey);
+    final map = _MapRenderer();
+    backend.requests.last.complete((map, null));
+    await opening;
+    return map;
+  }
 
   for (final fail in [false, true]) {
     test(
       'a superseded load ${fail ? 'failure' : 'success'} cannot replace a newer detail',
       () async {
-        final old = flow.open(journey, readMapView: () async => view);
-        await startLoad();
+        final old = flow.open(journey);
         final oldRequest = backend.requests.single;
         flow.leave();
-        final current = flow.open(journey, readMapView: () async => view);
-        await startLoad();
+        final current = flow.open(journey);
         final currentMap = _MapRenderer();
         backend.requests.last.complete((currentMap, null));
         await current;
@@ -89,9 +76,8 @@ void main() {
   }
 
   test('an active load failure returns to a usable picker', () async {
-    final opening = flow.open(journey, readMapView: () async => view);
+    final opening = flow.open(journey);
     final failure = expectLater(opening, throwsStateError);
-    await startLoad();
     backend.requests.single.completeError(StateError('Storage unavailable'));
     await failure;
     expect(flow.phase, JourneyPhase.picker);
@@ -102,8 +88,7 @@ void main() {
   test(
     'back cancels a load without allowing its late completion to open details',
     () async {
-      final opening = flow.open(journey, readMapView: () async => view);
-      await startLoad();
+      final opening = flow.open(journey);
       expect(flow.requestBack(), JourneyBackResult.handled);
       backend.requests.single.complete((_MapRenderer(), null));
       await opening;
@@ -113,37 +98,30 @@ void main() {
     },
   );
 
-  test('closing consumes one session and restores its original view', () async {
-    final opening = flow.open(journey, readMapView: () async => view);
-    await startLoad();
-    backend.requests.single.complete((_MapRenderer(), null));
-    await opening;
+  test('back cancels editing before refreshing the picker once', () async {
+    await openDetail();
     flow.editInformation();
     expect(flow.requestBack(), JourneyBackResult.handled);
     expect(flow.phase, JourneyPhase.viewing);
     expect(flow.appChromeVisible, isFalse);
     expect(flow.pickerRevision, 0);
     expect(flow.requestBack(), JourneyBackResult.handled);
-    expect(flow.returnToView, view);
     expect(flow.pickerRevision, 1);
     expect(flow.appChromeVisible, isTrue);
     expect(flow.requestBack(), JourneyBackResult.unhandled);
     expect(flow.pickerRevision, 1);
-    flow.leave();
-    expect(flow.returnToView, isNull);
   });
 
   test('disposing a flow invalidates outstanding loads', () async {
     final disposedFlow = JourneyFlowController();
-    final opening = disposedFlow.open(journey, readMapView: () async => view);
-    await startLoad();
+    final opening = disposedFlow.open(journey);
     disposedFlow.dispose();
     backend.requests.single.complete((_MapRenderer(), null));
     await opening;
     expect(disposedFlow.session, isNull);
   });
 
-  test('raw-data deletion blocks duplicate actions, permits retry and retains the track and camera', () async {
+  test('raw-data deletion blocks duplicate actions, permits retry and retains the track', () async {
     JourneyHeader header(bool hasRawData) => JourneyHeader(
       id: journey.id,
       revision: hasRawData ? journey.revision : '${journey.revision}*',
@@ -153,18 +131,19 @@ void main() {
       journeyKind: journey.journeyKind,
       hasRawData: hasRawData,
     );
-    final opening = flow.open(header(true), readMapView: () async => view);
-    await startLoad();
-    backend.requests.single.complete((_MapRenderer(), null));
-    await opening;
+    final attached = header(true);
+    backend.header = attached;
+    // The list's stale header must be replaced by the detail snapshot.
+    await openDetail();
     final session = flow.session!;
+    expect(session.journey, same(attached));
     backend.header = header(false);
     final pending = Completer<void>();
     backend.pendingRawDataDelete = pending;
 
     final deletion = flow.deleteRawData();
     final failure = expectLater(deletion, throwsStateError);
-    await startLoad();
+    await Future<void>.delayed(Duration.zero);
     expect(flow.requestBack(), JourneyBackResult.blocked);
     expect(flow.leave(), isFalse);
     expect(GlobalLoadingManager.instance.isNavigationBlocked, isTrue);
@@ -184,18 +163,14 @@ void main() {
     expect(flow.session!.journey, same(backend.header));
     expect(flow.session!.journey.hasRawData, isFalse);
     expect(flow.session!.mapData, same(session.mapData));
-    expect(flow.session!.returnView, view);
     expect(flow.pickerRevision, 0);
     expect(backend.requests, hasLength(1));
+    expect(backend.headerReads, 1);
     expect(GlobalLoadingManager.instance.isNavigationBlocked, isFalse);
   });
 
-  test('track refresh publishes header and map together and retains the return camera', () async {
-    final opening = flow.open(journey, readMapView: () async => view);
-    await startLoad();
-    final oldMap = _MapRenderer();
-    backend.requests.single.complete((oldMap, null));
-    await opening;
+  test('track refresh publishes header and map together', () async {
+    final oldMap = await openDetail();
     final updated = JourneyHeader(
       id: journey.id,
       revision: 'updated',
@@ -208,42 +183,50 @@ void main() {
     );
     backend.header = updated;
     final refreshing = flow.refreshTrack();
-    await startLoad();
     flow.editInformation();
     await flow.deleteJourney();
     expect(flow.phase, JourneyPhase.refreshing);
     expect(flow.session!.journey, same(journey));
     expect(flow.session!.mapData.$1, same(oldMap));
     final updatedMap = _MapRenderer();
+    // A later header must not replace the one belonging to this map request.
+    backend.header = journey;
     backend.requests.last.complete((updatedMap, null));
     await refreshing;
     expect(flow.session!.journey, same(updated));
     expect(flow.session!.mapData.$1, same(updatedMap));
     expect(flow.phase, JourneyPhase.viewing);
-    flow.requestBack();
-    expect(flow.returnToView, view);
+    expect(backend.headerReads, 0);
+  });
+
+  test('missing journeys return to the picker on open and refresh', () async {
+    for (final refreshing in [false, true]) {
+      if (refreshing) {
+        backend.header = journey;
+        await openDetail();
+      }
+      backend.header = null;
+      final loading = refreshing ? flow.refreshTrack() : flow.open(journey);
+      backend.requests.last.complete((_MapRenderer(), null));
+      await loading;
+      expect(flow.session, isNull);
+      expect(flow.phase, JourneyPhase.picker);
+      expect(flow.appChromeVisible, isTrue);
+    }
   });
 
   for (final fail in [false, true]) {
     test(
       'a dismissed track refresh cannot finish a newer refresh (${fail ? 'error' : 'success'})',
       () async {
-        final opening = flow.open(journey, readMapView: () async => view);
-        await startLoad();
-        backend.requests.single.complete((_MapRenderer(), null));
-        await opening;
+        await openDetail();
         backend.header = journey;
         final oldRefresh = flow.refreshTrack();
-        await startLoad();
         final oldRequest = backend.requests.last;
         expect(flow.requestBack(), JourneyBackResult.handled);
 
-        final reopening = flow.open(journey, readMapView: () async => view);
-        await startLoad();
-        backend.requests.last.complete((_MapRenderer(), null));
-        await reopening;
+        await openDetail();
         final newRefresh = flow.refreshTrack();
-        await startLoad();
         if (fail) {
           oldRequest.completeError(StateError('Old track load failed'));
         } else {
@@ -264,6 +247,7 @@ void main() {
 class _JourneyApi extends Fake implements RustLibApi {
   final requests = <Completer<(api.MapRendererProxy, MapBounds?)>>[];
   JourneyHeader? header;
+  int headerReads = 0;
   Completer<void>? pendingRawDataDelete;
   int rawDataDeleteCalls = 0;
 
@@ -279,14 +263,19 @@ class _JourneyApi extends Fake implements RustLibApi {
   @override
   Future<JourneyHeader?> crateApiApiGetJourneyHeader({
     required String journeyId,
-  }) async => header;
+  }) async {
+    headerReads++;
+    return header;
+  }
 
   @override
-  Future<(api.MapRendererProxy, MapBounds?)>
-  crateApiApiGetMapRendererProxyForJourney({required String journeyId}) {
+  Future<(JourneyHeader, api.MapRendererProxy, MapBounds?)?>
+  crateApiApiGetJourneyDetail({required String journeyId}) async {
+    final snapshotHeader = header;
     final request = Completer<(api.MapRendererProxy, MapBounds?)>();
     requests.add(request);
-    return request.future;
+    final map = await request.future;
+    return snapshotHeader == null ? null : (snapshotHeader, map.$1, map.$2);
   }
 }
 

@@ -1,14 +1,12 @@
 use std::fs;
-use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use geo_data_format::{Locale, Worldview};
 use indicatif::{ProgressBar, ProgressStyle};
-use sha2::{Digest, Sha256};
 
-use crate::atomic_write::write_atomically_with;
+use crate::{atomic_write::write_atomically_with, cache::sha256};
 
 pub fn ensure_geojson(path: &Path, worldview: Worldview) -> Result<()> {
     ensure_pinned(
@@ -89,30 +87,12 @@ fn ensure_pinned(path: &Path, url: &str, expected: &str) -> Result<()> {
 }
 
 fn sha256_of(path: &Path) -> Result<Option<String>> {
-    let mut f = match fs::File::open(path) {
+    let f = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("opening {}", path.display())),
     };
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(Some(hex_lower(&hasher.finalize())))
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
-    }
-    s
+    Ok(Some(sha256(f)?))
 }
 
 fn download_to(path: &Path, url: &str) -> Result<()> {

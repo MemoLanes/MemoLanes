@@ -16,7 +16,8 @@ This library is used to render journey bitmaps in the app. It supports both nati
 |-----|-------------|------------|--------------|
 | `window.updateLocationMarker(lng, lat, show, flyto)` | Updates the current location marker | `lng`: longitude (number)<br>`lat`: latitude (number)<br>`show`: visibility (boolean, default: true)<br>`flyto`: animate to location (boolean, default: false) | void |
 | `window.getCurrentMapView()` | Gets current map position | none | `{lng: number, lat: number, zoom: number}` (JSON string) |
-| `window.refreshMapData()` | Manually triggers data refresh | none | `Promise<boolean \| null>` |
+| `window.checkMapData()` | Checks for changed tile versions after an edit | none | void |
+| `window.refreshMapData(camera?)` | Refreshes the map source and optionally moves the camera | `CameraCommand` or `null` | `Promise<boolean \| null>` |
 
 ### Initialization Parameters
 
@@ -39,7 +40,7 @@ Flutter injects parameters via JavaScript after page load, then calls `trySetup(
 ```javascript
 window.EXTERNAL_PARAMS = {
   cgi_endpoint: "flutter://TileProviderChannel",
-  render: "canvas",
+  disable_auto_refresh: true,
   // ... other params
 };
 trySetup();
@@ -54,16 +55,35 @@ All parameters are optional except `cgi_endpoint` which is required.
 | Parameter | Description | Type | Default |
 |-----------|-------------|------|---------|
 | `cgi_endpoint` | CGI endpoint URL | string | Required |
-| `access_key` | Mapbox access token (required for Mapbox styles) | string | - |
+| `access_key` | Token used to resolve `mapbox://` resource URLs when provided | string | - |
 | `lng` | Initial longitude | number | 0 |
 | `lat` | Initial latitude | number | 0 |
 | `zoom` | Initial zoom level | number | 2 |
+| `disable_auto_refresh` | Disable periodic version checks when the host sends change notifications | boolean | `false` |
 | `render` | Render method | `'canvas'` | `'canvas'` |
-| `map_style` | Map style URL | string | OpenFreeMap Liberty |
+| `map_style` | MapLibre style URL or inline style | string or object | OpenFreeMap Liberty |
+| `custom_basemap` | Whether Flutter selected a custom basemap | boolean | `false` |
 | `fog_style` | Fog palette ID (`dark` or `light`) | string | `dark` |
 | `fog_density` | Fog density (0-1) | number | Style default (0.5 dark, 0.6 light) |
 | `projection` | Map projection | `'mercator'` \| `'globe'` | `'globe'` |
 | `debug` | Show debug panel | `'true'` \| `'false'` | `'false'` |
+
+Flutter stores the selection in MMKV's `mapStyle`: a built-in ID or
+`custom:<id>`. Custom configurations are stored separately in
+`Settings.custom_basemaps` as a `styles` array inside a JSON object; their IDs
+have no `custom:` prefix. When the map opens,
+MapLibre loads either the selected style URL or the inline raster style Flutter
+builds from a raster tile template. Custom styles should use absolute resource
+URLs.
+Flutter supplies its built-in token only for non-custom `mapbox://` styles.
+Standalone browser callers can pass `access_key` explicitly; without it,
+Mapbox resource URLs are left unchanged.
+MapLibre's attribution control collects visible source attribution from the
+style or TileJSON. The Flutter home map shows its Data Source button when
+attribution is available and reads the credits, including links, on demand.
+Built-in styles retry every eight seconds while the placeholder is active.
+If a custom style fails, the saved selection is kept and the user can reopen
+the map or choose another style.
 
 ## Web Development
 
@@ -149,22 +169,50 @@ This command will:
 
 ## Tile data and renderer backends
 
-`JourneyTileProvider` owns viewport demand, version negotiation, response
-commit order and decoded-source lifetime. `layer-config.ts` registers renderer
-implementations and their request policies. Canvas keeps its 256-pixel tiles
-and source zoom up to 14.
+`layer-config.ts` registers the renderer and its tile decoder. The renderer
+selects the viewport range and creates a new layer when the style changes.
+Canvas uses 512-pixel tiles up to source zoom 13.
 
-The default `MainThreadTileBufferBackend` decodes the shared WASM `TileBuffer`
-and exposes it to Canvas callbacks. Additional renderers may register a
-`createTileBufferBackend` factory without adding renderer-specific queries to
-the provider. A backend returns an independently releasable source; superseded
-responses and decodes finishing after disposal are released without publishing
-them. The invalidation callback queues fresh data if a backend loses its source.
+`JourneyTileProvider` checks versions and releases obsolete responses.
+A failed forced refresh clears stale images while the map keeps its fog.
+
+Flutter calls `checkMapData()` after edits and layer changes. Switching the
+map source requires `refreshMapData()` because different sources can share a
+version number.
 
 ## Tests
 
 Run `just journey-kernel-test` from `app` to build the WASM bindings and run
 both Rust (including the WASM-facing pixel queries) and frontend tests. After
 `yarn wasm:dev` or `yarn build`, `yarn test` runs the frontend suite alone.
-The provider integration tests use the generated OSS WASM package and deferred
+The provider integration tests use the generated WASM package and deferred
 backends to exercise stale responses, disposal and version negotiation.
+
+
+### Polar maps
+
+The tile API accepts `plane=mercator`, `plane=north`, or `plane=south`; omitted
+`plane` means Mercator. Each plane has an independent cache version, and polar
+requests stay within their finite square chart instead of wrapping longitude.
+The Rust GPX example can serve these endpoints with `--gpx` (see
+[the examples](../rust/examples/README.md)).
+
+Globe navigation preserves polar destinations and fits polar journey bounds
+without Mercator clipping. The shared source sampling policy also retains
+visible lower-latitude detail while the camera moves toward a pole.
+Canvas draws Mercator and polar track pixels through the same rasterizer. On a
+globe, a continuous image mesh joins all three charts at the Mercator limits;
+CPU projection keeps positions precise near the poles, and a WebGL shader places
+the Canvas images on the globe. Flat maps retain the MapLibre Canvas source.
+
+Each cap downloads independently, retains its previous image while loading,
+and rejects stale responses after a camera change, forced refresh or disposal.
+Polar image dimensions are bounded to 2048 pixels per side.
+Mercator requests are clipped to their latitude band and bounded to the tile
+endpoint's 20-by-20 limit; polar-only views skip them. The first display waits
+for image coverage of every visible plane, while hidden caps can keep loading.
+Explicit refreshes wait for both the Mercator and polar update pipelines.
+
+After building WASM, run `yarn test:browser` for navigation, Canvas pixel and
+asynchronous update regressions. See [browser tests](tests/browser/README.md) and
+[the performance benchmark](benchmark/README.md) for their separate purposes.

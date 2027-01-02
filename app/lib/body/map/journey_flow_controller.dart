@@ -1,10 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:memolanes/common/async_load_token.dart';
-import 'package:memolanes/common/component/base_map_webview.dart';
 import 'package:memolanes/common/loading_manager.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
-import 'package:memolanes/src/rust/api/import.dart' show JourneyInfo;
 import 'package:memolanes/src/rust/journey_header.dart';
+import 'package:memolanes/src/rust/utils.dart' show MapBounds;
 
 enum JourneyPhase {
   picker,
@@ -18,17 +17,11 @@ enum JourneyPhase {
 
 enum JourneyBackResult { handled, blocked, unhandled }
 
-/// One visit to a journey, including the camera to restore when it closes.
 class JourneyDetailSession {
-  const JourneyDetailSession({
-    required this.journey,
-    required this.mapData,
-    required this.returnView,
-  });
+  const JourneyDetailSession({required this.journey, required this.mapData});
 
   final JourneyHeader journey;
   final (api.MapRendererProxy, MapBounds?) mapData;
-  final MapView? returnView;
 }
 
 /// Owned by the home page so map content, app chrome and back navigation all
@@ -36,14 +29,12 @@ class JourneyDetailSession {
 class JourneyFlowController extends ChangeNotifier {
   JourneyPhase _phase = JourneyPhase.picker;
   JourneyDetailSession? _session;
-  MapView? _returnToView;
   int _pickerRevision = 0;
   final _loadToken = AsyncLoadToken();
   bool _disposed = false;
 
   JourneyPhase get phase => _phase;
   JourneyDetailSession? get session => _session;
-  MapView? get returnToView => _returnToView;
   int get pickerRevision => _pickerRevision;
   bool get appChromeVisible => _session == null;
   bool get isEditing =>
@@ -51,27 +42,23 @@ class JourneyFlowController extends ChangeNotifier {
   bool get _isMutating =>
       _phase == JourneyPhase.saving || _phase == JourneyPhase.deleting;
 
-  Future<void> open(
-    JourneyHeader journey, {
-    required Future<MapView?> Function() readMapView,
-  }) async {
+  Future<void> open(JourneyHeader journey) async {
     if (_disposed || _phase != JourneyPhase.picker) return;
     final token = _loadToken.begin();
     _phase = JourneyPhase.opening;
     notifyListeners();
     try {
-      final returnView = await readMapView();
+      final detail = await api.getJourneyDetail(journeyId: journey.id);
       if (!_loadToken.isActive(token)) return;
-      final mapData = await api.getMapRendererProxyForJourney(
-        journeyId: journey.id,
-      );
-      if (!_loadToken.isActive(token)) return;
+      if (detail == null) {
+        _pickerRevision++;
+        _phase = JourneyPhase.picker;
+        return;
+      }
       _session = JourneyDetailSession(
-        journey: journey,
-        mapData: mapData,
-        returnView: returnView,
+        journey: detail.$1,
+        mapData: (detail.$2, detail.$3),
       );
-      _returnToView = null;
       _phase = JourneyPhase.viewing;
     } catch (_) {
       // Leaving the picker invalidates both late successes and late errors.
@@ -79,8 +66,7 @@ class JourneyFlowController extends ChangeNotifier {
       _phase = JourneyPhase.picker;
       rethrow;
     } finally {
-      if (_loadToken.isActive(token)) {
-        _loadToken.clear();
+      if (_loadToken.finish(token)) {
         notifyListeners();
       }
     }
@@ -121,7 +107,6 @@ class JourneyFlowController extends ChangeNotifier {
     _loadToken.invalidate();
     if (_session != null) _pickerRevision++;
     _session = null;
-    _returnToView = null;
     _phase = JourneyPhase.picker;
     notifyListeners();
     return true;
@@ -206,8 +191,7 @@ class JourneyFlowController extends ChangeNotifier {
     } catch (_) {
       if (_loadToken.isActive(token)) rethrow;
     } finally {
-      if (_loadToken.isActive(token)) {
-        _loadToken.clear();
+      if (_loadToken.finish(token)) {
         _phase = JourneyPhase.viewing;
         notifyListeners();
       }
@@ -217,27 +201,26 @@ class JourneyFlowController extends ChangeNotifier {
   Future<void> _refreshJourney({required bool refreshMap}) async {
     final session = _session;
     if (_disposed || session == null) return;
-    final latest = await api.getJourneyHeader(journeyId: session.journey.id);
+    JourneyHeader? latest;
+    var mapData = session.mapData;
+    if (refreshMap) {
+      final detail = await api.getJourneyDetail(journeyId: session.journey.id);
+      latest = detail?.$1;
+      if (detail != null) mapData = (detail.$2, detail.$3);
+    } else {
+      latest = await api.getJourneyHeader(journeyId: session.journey.id);
+    }
     if (_disposed || !identical(_session, session)) return;
     if (latest == null) {
       _closeDetail();
       return;
     }
-    final mapData = refreshMap
-        ? await api.getMapRendererProxyForJourney(journeyId: latest.id)
-        : session.mapData;
-    if (_disposed || !identical(_session, session)) return;
-    _session = JourneyDetailSession(
-      journey: latest,
-      mapData: mapData,
-      returnView: session.returnView,
-    );
+    _session = JourneyDetailSession(journey: latest, mapData: mapData);
     notifyListeners();
   }
 
   void _closeDetail() {
     _loadToken.invalidate();
-    _returnToView = _session!.returnView;
     _session = null;
     _phase = JourneyPhase.picker;
     _pickerRevision++;

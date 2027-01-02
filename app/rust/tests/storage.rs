@@ -1,13 +1,12 @@
 pub mod test_utils;
 use crate::test_utils::{draw_line1, draw_line2, draw_line3};
 use chrono::NaiveDate;
-use memolanes_core::main_db::{FinalizeJourneyResult, NewJourney};
-use memolanes_core::{
+use memolanes_app::main_db::{FinalizeJourneyResult, NewJourney};
+use memolanes_app::{
     cache_db::LayerKind,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
     gps_processor::ProcessResult,
-    import_data, journey_area_utils,
-    journey_bitmap::JourneyBitmap,
+    journey_bitmap::{area, JourneyBitmap},
     journey_data::JourneyData,
     journey_header::JourneyKind,
     storage::Storage,
@@ -17,54 +16,93 @@ use tempdir::TempDir;
 
 #[test]
 fn storage_for_main_map_renderer() {
-    let temp_dir = TempDir::new("storage_for_main_map_renderer-basic").unwrap();
-    println!("temp dir: {:?}", temp_dir.path());
-
-    let sub_folder = |sub| {
-        let path = temp_dir.path().join(sub);
-        fs::create_dir(&path).unwrap();
-        path.into_os_string().into_string().unwrap()
-    };
-
-    let storage = Storage::init(
-        sub_folder("temp/"),
-        sub_folder("doc/"),
-        sub_folder("support/"),
-        sub_folder("cache/"),
-    )
-    .unwrap();
-
-    let (raw_data_groups, _preprocessor) =
-        import_data::gpx::load_gpx("./tests/data/raw_gps_shanghai.gpx").unwrap();
-    for (i, raw_data) in raw_data_groups.iter().flatten().enumerate() {
-        storage.record_gps_data(
-            &ExtendedRawGPSPoint {
-                raw_gps_point: raw_data.clone(),
-                received_timestamp_ms: raw_data.timestamp_ms.unwrap(),
-            },
-            ProcessResult::Append,
-        );
-        if i == 1000 {
-            let _: JourneyBitmap = storage
-                .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), true)
+    setup_storage_for_test(|storage| {
+        let record = |index: i64, latitude, longitude| {
+            let timestamp_ms = 1_700_000_000_000 + index * 1_000;
+            storage
+                .record_gps_data(
+                    &ExtendedRawGPSPoint {
+                        raw_gps_point: RawGPSPoint {
+                            point: Point {
+                                latitude,
+                                longitude,
+                            },
+                            timestamp_ms: Some(timestamp_ms),
+                            accuracy: None,
+                            altitude: None,
+                            speed: None,
+                        },
+                        received_timestamp_ms: timestamp_ms,
+                    },
+                    ProcessResult::Append,
+                )
                 .unwrap();
-        } else if i == 1005 {
-            // TODO: reimplement the assert under new api
-            // assert!(!storage.main_map_renderer_need_to_reload());
-        } else if i == 1010 {
+        };
+        let assert_map = |include_ongoing, expected: &JourneyBitmap| {
             assert_eq!(
-                storage.finalize_ongoing_journey(true).unwrap(),
-                FinalizeJourneyResult::Saved
+                &storage
+                    .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), include_ongoing)
+                    .unwrap(),
+                expected,
+                "include_ongoing={include_ongoing}"
             );
-        } else if i == 1020 {
-            // assert!(storage.main_map_renderer_need_to_reload());
-            let _: JourneyBitmap = storage
-                .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), true)
-                .unwrap();
-        } else if i == 1025 {
-            // assert!(!storage.main_map_renderer_need_to_reload());
-        }
-    }
+        };
+        let empty = JourneyBitmap::new();
+        assert_map(false, &empty);
+        assert_map(true, &empty);
+
+        record(0, 31.230, 121.473);
+        let mut first = JourneyBitmap::new();
+        first.edit().add_line(121.473, 31.230, 121.473, 31.230);
+        assert_map(true, &first);
+        assert_map(false, &empty);
+
+        record(1, 31.231, 121.474);
+        first = JourneyBitmap::new();
+        first.edit().add_line(121.473, 31.230, 121.474, 31.231);
+        assert_map(true, &first);
+        assert_map(false, &empty);
+
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Saved
+        );
+        assert_map(false, &first);
+        assert_map(true, &first);
+
+        // A new ongoing journey overlays the cached finalized coverage without
+        // connecting its first point to the previous journey's last point.
+        record(2, 31.250, 121.490);
+        record(3, 31.251, 121.491);
+        let mut second = JourneyBitmap::new();
+        second.edit().add_line(121.490, 31.250, 121.491, 31.251);
+        let mut combined = first.clone();
+        combined.edit().merge(second.clone());
+        assert_map(false, &first);
+        assert_map(true, &combined);
+        assert_eq!(
+            storage
+                .get_latest_bitmap_for_main_map_renderer(&None, true)
+                .unwrap(),
+            second
+        );
+
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Saved
+        );
+        assert_map(false, &combined);
+        assert_map(true, &combined);
+        assert!(storage
+            .get_latest_bitmap_for_main_map_renderer(&None, true)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Noop
+        );
+        assert_map(true, &combined);
+    });
 }
 
 fn setup_storage_for_test<F>(f: F)
@@ -89,93 +127,94 @@ where
 
 #[test]
 fn raw_data_mode_controls_capture_and_finalization() {
-    for auto_finalize in [false, true] {
-        for retain_raw_data in [false, true] {
-            setup_storage_for_test(|mut storage| {
-                use std::sync::{
-                    atomic::{AtomicUsize, Ordering},
-                    Arc,
-                };
-                let notifications = Arc::new(AtomicUsize::new(0));
-                let callback_notifications = notifications.clone();
-                storage.set_finalized_journey_changed_callback(Box::new(move |storage| {
-                    // Re-entering Storage verifies callbacks run after releasing
-                    // the database lock and can observe the committed journey.
-                    assert_eq!(
-                        storage
-                            .with_db_txn(|txn| txn.query_journeys(None, None, None))
-                            .unwrap()
-                            .len(),
-                        1
-                    );
-                    callback_notifications.fetch_add(1, Ordering::Relaxed);
-                }));
-                assert!(!storage.get_raw_data_mode());
-                storage.toggle_raw_data_mode(true);
-                let point = ExtendedRawGPSPoint {
-                    raw_gps_point: RawGPSPoint {
-                        point: Point {
-                            latitude: 31.2304,
-                            longitude: 121.4737,
-                        },
-                        timestamp_ms: Some(1_700_000_000_000),
-                        accuracy: None,
-                        altitude: None,
-                        speed: None,
+    for retain_raw_data in [false, true] {
+        setup_storage_for_test(|mut storage| {
+            use std::sync::{
+                atomic::{AtomicUsize, Ordering},
+                Arc,
+            };
+            let notifications = Arc::new(AtomicUsize::new(0));
+            let callback_notifications = notifications.clone();
+            storage.set_finalized_journey_changed_callback(Box::new(move |storage| {
+                // Re-entering Storage verifies callbacks run after releasing
+                // the database lock and can observe the committed journey.
+                assert_eq!(
+                    storage
+                        .with_db_txn(|txn| txn.query_journeys(None, None, None))
+                        .unwrap()
+                        .len(),
+                    1
+                );
+                callback_notifications.fetch_add(1, Ordering::Relaxed);
+            }));
+            assert!(!storage.get_raw_data_mode());
+            storage.toggle_raw_data_mode(true);
+            let point = ExtendedRawGPSPoint {
+                raw_gps_point: RawGPSPoint {
+                    point: Point {
+                        latitude: 31.2304,
+                        longitude: 121.4737,
                     },
-                    received_timestamp_ms: 1_700_000_000_010,
-                };
-                storage.record_gps_data(&point, ProcessResult::Append);
-                storage.toggle_raw_data_mode(retain_raw_data);
-                assert_eq!(storage.get_raw_data_mode(), retain_raw_data);
-                let mut next_point = point.clone();
-                next_point.raw_gps_point.point.latitude += 0.001;
-                next_point.raw_gps_point.timestamp_ms = Some(1_700_000_001_000);
-                next_point.received_timestamp_ms += 1_000;
-                storage.record_gps_data(&next_point, ProcessResult::Append);
+                    timestamp_ms: Some(1_700_000_000_000),
+                    accuracy: None,
+                    altitude: None,
+                    speed: None,
+                },
+                received_timestamp_ms: 1_700_000_000_010,
+            };
+            storage
+                .record_gps_data(&point, ProcessResult::Append)
+                .unwrap();
+            storage.toggle_raw_data_mode(retain_raw_data);
+            assert_eq!(storage.get_raw_data_mode(), retain_raw_data);
+            let mut next_point = point.clone();
+            next_point.raw_gps_point.point.latitude += 0.001;
+            next_point.raw_gps_point.timestamp_ms = Some(1_700_000_001_000);
+            next_point.received_timestamp_ms += 1_000;
+            storage
+                .record_gps_data(&next_point, ProcessResult::Append)
+                .unwrap();
 
-                let expected_points = if retain_raw_data {
-                    vec![point, next_point]
-                } else {
-                    vec![point]
-                };
-                storage
-                    .with_db_txn(|txn| {
-                        let pending = txn.get_ongoing_journey_raw_data()?;
-                        assert_eq!(pending.points, expected_points);
-                        Ok(())
-                    })
-                    .unwrap();
-                let finalize = || {
-                    if auto_finalize {
-                        storage.try_auto_finalize_journey(true)
-                    } else {
-                        storage.finalize_ongoing_journey(true)
+            let expected_points = if retain_raw_data {
+                vec![point, next_point]
+            } else {
+                vec![point]
+            };
+            storage
+                .with_db_txn(|txn| {
+                    let pending = txn.get_ongoing_journey_raw_data()?;
+                    assert_eq!(pending.points, expected_points);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(
+                storage.finalize_ongoing_journey(true).unwrap(),
+                FinalizeJourneyResult::Saved
+            );
+            assert_eq!(notifications.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                storage.finalize_ongoing_journey(true).unwrap(),
+                FinalizeJourneyResult::Noop
+            );
+            assert_eq!(notifications.load(Ordering::Relaxed), 1);
+            storage
+                .with_db_txn(|txn| {
+                    let headers = txn.query_journeys(None, None, None)?;
+                    assert_eq!(headers.len(), 1);
+                    let header = &headers[0];
+                    assert_eq!(header.has_raw_data, retain_raw_data);
+                    assert!(!txn.get_journey_data(&header.id)?.is_empty());
+                    let raw_data = txn.get_journey_raw_data(&header.id)?;
+                    assert_eq!(raw_data.is_some(), retain_raw_data);
+                    if let Some(raw_data) = raw_data {
+                        assert_eq!(raw_data.deserialize()?.points, expected_points);
                     }
-                };
-                assert_eq!(finalize().unwrap(), FinalizeJourneyResult::Saved);
-                assert_eq!(notifications.load(Ordering::Relaxed), 1);
-                assert_eq!(finalize().unwrap(), FinalizeJourneyResult::Noop);
-                assert_eq!(notifications.load(Ordering::Relaxed), 1);
-                storage
-                    .with_db_txn(|txn| {
-                        let headers = txn.query_journeys(None, None, None)?;
-                        assert_eq!(headers.len(), 1);
-                        let header = &headers[0];
-                        assert_eq!(header.has_raw_data, retain_raw_data);
-                        assert!(!txn.get_journey_data(&header.id)?.is_empty());
-                        let raw_data = txn.get_journey_raw_data(&header.id)?;
-                        assert_eq!(raw_data.is_some(), retain_raw_data);
-                        if let Some(raw_data) = raw_data {
-                            assert_eq!(raw_data.deserialize()?.points, expected_points);
-                        }
-                        assert!(txn.get_ongoing_journey_raw_data()?.is_empty());
-                        assert!(txn.get_ongoing_journey(None)?.is_none());
-                        Ok(())
-                    })
-                    .unwrap();
-            });
-        }
+                    assert!(txn.get_ongoing_journey_raw_data()?.is_empty());
+                    assert!(txn.get_ongoing_journey(None)?.is_none());
+                    Ok(())
+                })
+                .unwrap();
+        });
     }
 }
 
@@ -205,28 +244,32 @@ fn raw_data_mode_persists_across_restarts() {
 
 fn bitmap_with_point(longitude: f64, latitude: f64) -> JourneyBitmap {
     let mut bitmap = JourneyBitmap::new();
-    bitmap.add_line(longitude, latitude, longitude, latitude);
+    bitmap
+        .edit()
+        .add_line(longitude, latitude, longitude, latitude);
     bitmap
 }
 
 fn record_point(storage: &Storage, longitude: f64, latitude: f64) {
     let timestamp_ms = 1_697_349_115_000;
-    storage.record_gps_data(
-        &ExtendedRawGPSPoint {
-            received_timestamp_ms: timestamp_ms,
-            raw_gps_point: RawGPSPoint {
-                point: Point {
-                    latitude,
-                    longitude,
+    storage
+        .record_gps_data(
+            &ExtendedRawGPSPoint {
+                received_timestamp_ms: timestamp_ms,
+                raw_gps_point: RawGPSPoint {
+                    point: Point {
+                        latitude,
+                        longitude,
+                    },
+                    timestamp_ms: Some(timestamp_ms),
+                    accuracy: None,
+                    altitude: None,
+                    speed: None,
                 },
-                timestamp_ms: Some(timestamp_ms),
-                accuracy: None,
-                altitude: None,
-                speed: None,
             },
-        },
-        ProcessResult::Append,
-    );
+            ProcessResult::Append,
+        )
+        .unwrap();
 }
 
 fn insert_bitmap_history(storage: &Storage, kind: JourneyKind, bitmap: JourneyBitmap) {
@@ -253,66 +296,63 @@ fn discarded_journey_clears_raw_points_and_notifies_after_commit() {
         Arc,
     };
     let (longitude, latitude) = (121.4737, 31.2304);
-    for auto_finalize in [false, true] {
-        setup_storage_for_test(|mut storage| {
-            let history = bitmap_with_point(longitude, latitude);
-            assert!(journey_area_utils::journey_bitmap_area_cm2(&history, None) <= 100 * 10_000);
-            insert_bitmap_history(&storage, JourneyKind::DefaultKind, history.clone());
-            storage.toggle_raw_data_mode(true);
-            record_point(&storage, longitude, latitude);
-            assert!(!storage
-                .with_db_txn(|txn| txn.get_ongoing_journey_raw_data())
-                .unwrap()
-                .is_empty());
-            let notifications = Arc::new(AtomicUsize::new(0));
-            let callback_notifications = notifications.clone();
-            storage.set_finalized_journey_changed_callback(Box::new(move |storage| {
-                // Re-entering Storage verifies the callback runs after the
-                // committed cleanup and outside the database lock.
-                storage
-                    .with_db_txn(|txn| {
-                        assert!(txn.get_ongoing_journey(None)?.is_none());
-                        assert!(txn.get_ongoing_journey_raw_data()?.is_empty());
-                        assert_eq!(txn.query_journeys(None, None, None)?.len(), 1);
-                        Ok(())
-                    })
-                    .unwrap();
-                callback_notifications.fetch_add(1, Ordering::Relaxed);
-            }));
-            let finalize = || {
-                if auto_finalize {
-                    storage.try_auto_finalize_journey(true)
-                } else {
-                    storage.finalize_ongoing_journey(true)
-                }
-            };
-            assert_eq!(finalize().unwrap(), FinalizeJourneyResult::Discarded);
-            assert_eq!(notifications.load(Ordering::Relaxed), 1);
-            assert_eq!(
-                storage
-                    .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), true)
-                    .unwrap(),
-                history
-            );
-            assert_eq!(finalize().unwrap(), FinalizeJourneyResult::Noop);
-            assert_eq!(notifications.load(Ordering::Relaxed), 1);
-        });
-    }
+    setup_storage_for_test(|mut storage| {
+        let history = bitmap_with_point(longitude, latitude);
+        assert!(area::journey_bitmap_area_cm2(&history, None) <= 100 * 10_000);
+        insert_bitmap_history(&storage, JourneyKind::DefaultKind, history.clone());
+        storage.toggle_raw_data_mode(true);
+        record_point(&storage, longitude, latitude);
+        assert!(!storage
+            .with_db_txn(|txn| txn.get_ongoing_journey_raw_data())
+            .unwrap()
+            .is_empty());
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let callback_notifications = notifications.clone();
+        storage.set_finalized_journey_changed_callback(Box::new(move |storage| {
+            // Re-entering Storage verifies the callback runs after the
+            // committed cleanup and outside the database lock.
+            storage
+                .with_db_txn(|txn| {
+                    assert!(txn.get_ongoing_journey(None)?.is_none());
+                    assert!(txn.get_ongoing_journey_raw_data()?.is_empty());
+                    assert_eq!(txn.query_journeys(None, None, None)?.len(), 1);
+                    Ok(())
+                })
+                .unwrap();
+            callback_notifications.fetch_add(1, Ordering::Relaxed);
+        }));
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Discarded
+        );
+        assert_eq!(notifications.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            storage
+                .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), true)
+                .unwrap(),
+            history
+        );
+        assert_eq!(
+            storage.finalize_ongoing_journey(true).unwrap(),
+            FinalizeJourneyResult::Noop
+        );
+        assert_eq!(notifications.load(Ordering::Relaxed), 1);
+    });
 }
 
 #[test]
 fn finalize_keeps_journeys_outside_the_duplicate_policy() {
     let small_history = bitmap_with_point(0.0, 85.0);
     let partial_candidate = bitmap_with_point(0.0002, 85.0);
-    assert!(journey_area_utils::journey_bitmap_area_cm2(&small_history, None) <= 100 * 10_000);
-    assert!(journey_area_utils::journey_bitmap_area_cm2(&partial_candidate, None) <= 100 * 10_000);
+    assert!(area::journey_bitmap_area_cm2(&small_history, None) <= 100 * 10_000);
+    assert!(area::journey_bitmap_area_cm2(&partial_candidate, None) <= 100 * 10_000);
     assert!(!partial_candidate.is_subset_of(&small_history));
     let mut overlap = partial_candidate.clone();
-    overlap.intersection(&small_history);
+    overlap.edit().intersection(&small_history);
     assert!(!overlap.is_empty());
     let mut large_history = JourneyBitmap::new();
-    large_history.add_line(0.0, 0.0, 0.01, 0.0);
-    assert!(journey_area_utils::journey_bitmap_area_cm2(&large_history, None) > 100 * 10_000);
+    large_history.edit().add_line(0.0, 0.0, 0.01, 0.0);
+    assert!(area::journey_bitmap_area_cm2(&large_history, None) > 100 * 10_000);
 
     for (name, points, history, drop_enabled) in [
         ("new coverage", vec![(0.0002, 85.0)], None, true),
@@ -388,7 +428,7 @@ fn assert_cache(storage: &Storage, default: &JourneyBitmap, flight: &JourneyBitm
         flight
     );
     let mut all = default.clone();
-    all.merge(flight.clone());
+    all.edit().merge(flight.clone());
     assert_eq!(
         storage
             .get_latest_bitmap_for_main_map_renderer(&Some(LayerKind::All), true)
@@ -408,8 +448,8 @@ fn increment_journey_and_verify_cache_same_kind() {
         draw_line2(&mut journey_bitmap2);
 
         let mut total_bitmap = JourneyBitmap::new();
-        total_bitmap.merge(journey_bitmap1.clone());
-        total_bitmap.merge(journey_bitmap2.clone());
+        total_bitmap.edit().merge(journey_bitmap1.clone());
+        total_bitmap.edit().merge(journey_bitmap2.clone());
 
         assert_cache(&storage, &empty_bitmap, &empty_bitmap);
 
@@ -623,9 +663,11 @@ fn update_metadata_cross_month_invalidates_both() {
         // Verify bitmap shows in May
         let result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 5, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 5, 31).unwrap(),
-                Some(&JourneyKind::DefaultKind),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 5, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 5, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap);
@@ -633,9 +675,11 @@ fn update_metadata_cross_month_invalidates_both() {
         // Verify bitmap NOT in Mar
         let result_mar = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 3, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
-                Some(&JourneyKind::DefaultKind),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 3, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result_mar, JourneyBitmap::new());
@@ -763,22 +807,26 @@ fn get_range_bitmap_works() {
         // Range Jan-Mar for DefaultKind
         let result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
-                Some(&JourneyKind::DefaultKind),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 3, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
 
         let mut expected = bitmap_jan.clone();
-        expected.merge(bitmap_mar.clone());
+        expected.edit().merge(bitmap_mar.clone());
         assert_eq!(result, expected);
 
         // Range Jan only for Flight
         let flight_result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
-                Some(&JourneyKind::Flight),
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
+                )),
+                LayerKind::JourneyKind(JourneyKind::Flight),
             )
             .unwrap();
         assert_eq!(flight_result, bitmap_flight);
@@ -786,13 +834,15 @@ fn get_range_bitmap_works() {
         // All kinds
         let all_result = storage
             .get_range_bitmap(
-                NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
-                NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
-                None,
+                Some((
+                    NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
+                )),
+                LayerKind::All,
             )
             .unwrap();
         let mut expected_all = bitmap_jan;
-        expected_all.merge(bitmap_flight);
+        expected_all.edit().merge(bitmap_flight);
         assert_eq!(all_result, expected_all);
     });
 }
@@ -842,9 +892,8 @@ fn insert_cache_delete_requery_range() {
         // Populate cache via range query
         let _ = storage
             .get_range_bitmap(
-                date("2024-01-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-01-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
 
@@ -856,9 +905,8 @@ fn insert_cache_delete_requery_range() {
         // Re-query Jan-Mar: should only have Mar
         let result = storage
             .get_range_bitmap(
-                date("2024-01-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-01-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap_mar);
@@ -866,9 +914,8 @@ fn insert_cache_delete_requery_range() {
         // Re-query just Jan: should be empty
         let jan_result = storage
             .get_range_bitmap(
-                date("2024-01-01"),
-                date("2024-01-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-01-01"), date("2024-01-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(jan_result, JourneyBitmap::new());
@@ -919,9 +966,8 @@ fn update_journey_data_invalidates_and_requery_correct() {
         // Re-query: should return line2, not stale line1
         let result = storage
             .get_range_bitmap(
-                date("2024-03-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-03-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap_line2);
@@ -986,7 +1032,7 @@ fn multiple_inserts_in_sequence_final_state_correct() {
             )
             .unwrap();
         let mut expected2 = bitmap1.clone();
-        expected2.merge(bitmap2.clone());
+        expected2.edit().merge(bitmap2.clone());
         assert_eq!(result2, expected2);
 
         storage
@@ -1012,8 +1058,8 @@ fn multiple_inserts_in_sequence_final_state_correct() {
             )
             .unwrap();
         let mut expected3 = bitmap1.clone();
-        expected3.merge(bitmap2.clone());
-        expected3.merge(bitmap3.clone());
+        expected3.edit().merge(bitmap2.clone());
+        expected3.edit().merge(bitmap3.clone());
         assert_eq!(result3, expected3);
 
         // Delete middle one
@@ -1027,7 +1073,7 @@ fn multiple_inserts_in_sequence_final_state_correct() {
             )
             .unwrap();
         let mut expected_final = bitmap1;
-        expected_final.merge(bitmap3);
+        expected_final.edit().merge(bitmap3);
         assert_eq!(final_result, expected_final);
     });
 }
@@ -1088,7 +1134,10 @@ fn delete_all_clears_cache_and_requery_empty() {
 
         // get_range should return empty
         let range_result = storage
-            .get_range_bitmap(date("2024-01-01"), date("2024-12-31"), None)
+            .get_range_bitmap(
+                Some((date("2024-01-01"), date("2024-12-31"))),
+                LayerKind::All,
+            )
             .unwrap();
         assert_eq!(range_result, JourneyBitmap::new());
     });
@@ -1140,9 +1189,8 @@ fn update_metadata_same_month_cache_still_correct() {
         // get_range for Mar should still return the bitmap
         let result = storage
             .get_range_bitmap(
-                date("2024-03-01"),
-                date("2024-03-31"),
-                Some(&JourneyKind::DefaultKind),
+                Some((date("2024-03-01"), date("2024-03-31"))),
+                LayerKind::JourneyKind(JourneyKind::DefaultKind),
             )
             .unwrap();
         assert_eq!(result, bitmap);
@@ -1233,7 +1281,7 @@ fn explored_area_per_layer_is_consistent() {
                 .with_journey_snapshot(|snapshot| {
                     let bitmap = snapshot.finalized_bitmap(&layer_kind, None)?;
                     Ok(
-                        memolanes_core::journey_area_utils::journey_bitmap_area_m2_rounded(
+                        memolanes_app::journey_bitmap::area::journey_bitmap_area_m2_rounded(
                             &bitmap, None,
                         ),
                     )

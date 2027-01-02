@@ -1,9 +1,11 @@
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/material.dart';
-import 'package:memolanes/body/settings/render_diagnostics.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:memolanes/body/settings/debug/debug_menu.dart';
+import 'package:memolanes/body/settings/debug/debug_settings_page.dart';
 import 'package:memolanes/body/settings/settings_section.dart';
+import 'package:memolanes/body/settings/location_service_settings.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/capsule_style_app_bar.dart';
 import 'package:memolanes/common/component/common_export.dart';
@@ -18,12 +20,18 @@ import 'package:memolanes/utils/nav_helper.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
-class AdvancedSettingsPage extends StatelessWidget {
+class AdvancedSettingsPage extends StatefulWidget {
   const AdvancedSettingsPage({super.key});
 
   @override
+  State<AdvancedSettingsPage> createState() => _AdvancedSettingsPageState();
+}
+
+class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
+  @override
   Widget build(BuildContext context) {
     final gpsManager = context.watch<GpsManager>();
+    final showDebug = debugMenuVisible;
     return Scaffold(
       appBar: CapsuleStyleAppBar(
         title: context.tr('settings.categories.advanced.title'),
@@ -48,23 +56,26 @@ class AdvancedSettingsPage extends StatelessWidget {
                   }
                 },
               ),
-              SettingsTile(
-                label: context.tr('location_service.location_backend.title'),
-                position: LabelTilePosition.middle,
-                trailing: LabelTileContent(
-                  content: gpsManager.locationBackend.displayName(context),
-                ),
+              locationBackendSettingsTile(
+                context,
+                gpsManager,
+                editable: false,
+                isLast: !showDebug,
               ),
-              SettingsTile(
-                label: context.tr(
-                  'general.advanced_settings.render_diagnostics',
+              if (showDebug)
+                SettingsTile(
+                  label: context.tr('general.advanced_settings.debug.title'),
+                  position: LabelTilePosition.bottom,
+                  bottom: false,
+                  trailing: const LabelTileContent(showArrow: true),
+                  onTap: () async {
+                    await navigatorPush(
+                      context,
+                      page: const DebugSettingsPage(),
+                    );
+                    if (mounted) setState(() {});
+                  },
                 ),
-                position: LabelTilePosition.bottom,
-                bottom: false,
-                trailing: const LabelTileContent(showArrow: true),
-                onTap: () =>
-                    navigatorPush(context, page: const RenderDiagnosticsPage()),
-              ),
             ],
           ),
           SettingsSection(
