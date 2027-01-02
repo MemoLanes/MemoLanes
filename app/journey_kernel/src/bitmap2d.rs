@@ -38,6 +38,39 @@ pub fn bitvec_from_bytes_lsb(bytes: &[u8], bit_count: usize) -> BitVec {
     bits
 }
 
+/// OR-reduce each adjacent pair of bits in `v` into the low 32 bits.
+#[inline]
+pub fn pack_or_pairs_u64(v: u64) -> u32 {
+    let mut x = (v | (v >> 1)) & 0x5555_5555_5555_5555;
+    x = (x | (x >> 1)) & 0x3333_3333_3333_3333;
+    x = (x | (x >> 2)) & 0x0F0F_0F0F_0F0F_0F0F;
+    x = (x | (x >> 4)) & 0x00FF_00FF_00FF_00FF;
+    x = (x | (x >> 8)) & 0x0000_FFFF_0000_FFFF;
+    (x | (x >> 16)) as u32
+}
+
+#[cfg(any(test, target_pointer_width = "32"))]
+#[inline]
+fn pack_or_pairs_u32(v: u32) -> u16 {
+    let mut x = (v | (v >> 1)) & 0x5555_5555;
+    x = (x | (x >> 1)) & 0x3333_3333;
+    x = (x | (x >> 2)) & 0x0F0F_0F0F;
+    x = (x | (x >> 4)) & 0x00FF_00FF;
+    (x | (x >> 8)) as u16
+}
+
+#[inline]
+fn pack_or_pairs_usize(v: usize) -> usize {
+    #[cfg(target_pointer_width = "64")]
+    {
+        pack_or_pairs_u64(v as u64) as usize
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        pack_or_pairs_u32(v as u32) as usize
+    }
+}
+
 /// A power-of-two square binary grid with optional LOD acceleration levels.
 ///
 /// The grid is always `2^width_exp × 2^width_exp` pixels. LOD levels can be
@@ -99,6 +132,56 @@ impl BitMap2D {
         self.bits.set(y * side + x, val);
     }
 
+    /// Bitwise-OR 64 LSB-first horizontal pixels starting at a 64-aligned `x`.
+    #[inline]
+    pub fn or_row_u64(&mut self, x: usize, y: usize, bits_lsb: u64) {
+        if bits_lsb == 0 {
+            return;
+        }
+        let side = self.side();
+        debug_assert!(side >= 64 && (x & 63) == 0 && x + 64 <= side && y < side);
+        let bit_idx = y * side + x;
+        let raw = self.bits.as_raw_mut_slice();
+        #[cfg(target_pointer_width = "64")]
+        {
+            raw[bit_idx / 64] |= bits_lsb as usize;
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            let word_idx = bit_idx / 32;
+            raw[word_idx] |= bits_lsb as u32 as usize;
+            raw[word_idx + 1] |= (bits_lsb >> 32) as u32 as usize;
+        }
+    }
+
+    /// Bitwise-OR 32 LSB-first horizontal pixels starting at a 32-aligned `x`.
+    #[inline]
+    pub fn or_row_u32(&mut self, x: usize, y: usize, bits_lsb: u32) {
+        if bits_lsb == 0 {
+            return;
+        }
+        let side = self.side();
+        debug_assert!(side >= 32 && (x & 31) == 0 && x + 32 <= side && y < side);
+        const WORD_BITS: usize = usize::BITS as usize;
+        let bit_idx = y * side + x;
+        let raw = self.bits.as_raw_mut_slice();
+        raw[bit_idx / WORD_BITS] |= (bits_lsb as usize) << (bit_idx % WORD_BITS);
+    }
+
+    /// Bitwise-OR 16 LSB-first horizontal pixels starting at a 16-aligned `x`.
+    #[inline]
+    pub fn or_row_u16(&mut self, x: usize, y: usize, bits_lsb: u16) {
+        if bits_lsb == 0 {
+            return;
+        }
+        let side = self.side();
+        debug_assert!(side >= 16 && (x & 15) == 0 && x + 16 <= side && y < side);
+        const WORD_BITS: usize = usize::BITS as usize;
+        let bit_idx = y * side + x;
+        let raw = self.bits.as_raw_mut_slice();
+        raw[bit_idx / WORD_BITS] |= (bits_lsb as usize) << (bit_idx % WORD_BITS);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.bits.not_any()
     }
@@ -148,6 +231,9 @@ impl BitMap2D {
             return;
         }
 
+        const WORD_BITS: usize = usize::BITS as usize;
+        const HALF_BITS: usize = WORD_BITS / 2;
+
         let mut current_side = self.side();
         let mut prev = &self.bits;
         let mut levels: Vec<BitVec> = Vec::with_capacity(self.width_exp as usize);
@@ -158,14 +244,35 @@ impl BitMap2D {
                 break;
             }
             let mut out = BitVec::repeat(false, new_side * new_side);
-            // Below 1/32 (3.125%) source occupancy, visit only occupied pixels.
-            // Keep a conservative cutoff: clustered pixels repeatedly write the
-            // same output bit, making this slower before coverage looks dense.
-            if prev.count_ones() < prev.len() / 32 {
-                for index in prev.iter_ones() {
-                    let x = (index % current_side) / 2;
-                    let y = (index / current_side) / 2;
-                    out.set(y * new_side + x, true);
+            if new_side >= WORD_BITS {
+                let row_words = current_side / WORD_BITS;
+                let out_row_words = new_side / WORD_BITS;
+                let prev_raw = prev.as_raw_slice();
+                let out_raw = out.as_raw_mut_slice();
+                for y in 0..new_side {
+                    let row0 = &prev_raw[(2 * y) * row_words..(2 * y + 1) * row_words];
+                    let row1 = &prev_raw[(2 * y + 1) * row_words..(2 * y + 2) * row_words];
+                    let out_row = &mut out_raw[y * out_row_words..(y + 1) * out_row_words];
+                    for (ow, out_word) in out_row.iter_mut().enumerate() {
+                        let lo_v = row0[2 * ow] | row1[2 * ow];
+                        let hi_v = row0[2 * ow + 1] | row1[2 * ow + 1];
+                        if (lo_v | hi_v) != 0 {
+                            *out_word = pack_or_pairs_usize(lo_v)
+                                | (pack_or_pairs_usize(hi_v) << HALF_BITS);
+                        }
+                    }
+                }
+            } else if current_side == WORD_BITS {
+                let prev_raw = prev.as_raw_slice();
+                let out_raw = out.as_raw_mut_slice();
+                let (four_row_chunks, _) = prev_raw.as_chunks::<4>();
+                for (out_word, four_rows) in out_raw.iter_mut().zip(four_row_chunks) {
+                    let r0 = four_rows[0] | four_rows[1];
+                    let r1 = four_rows[2] | four_rows[3];
+                    if (r0 | r1) != 0 {
+                        *out_word =
+                            pack_or_pairs_usize(r0) | (pack_or_pairs_usize(r1) << HALF_BITS);
+                    }
                 }
             } else {
                 for y in 0..new_side {
@@ -401,10 +508,133 @@ mod tests {
     }
 
     #[test]
+    fn pack_or_pairs_matches_reference() {
+        let ref_u64 = |v: u64| -> u32 {
+            let mut out = 0u32;
+            for i in 0..32 {
+                if (v >> (2 * i)) & 0b11 != 0 {
+                    out |= 1 << i;
+                }
+            }
+            out
+        };
+        let ref_u32 = |v: u32| -> u16 {
+            let mut out = 0u16;
+            for i in 0..16 {
+                if (v >> (2 * i)) & 0b11 != 0 {
+                    out |= 1 << i;
+                }
+            }
+            out
+        };
+
+        for bit in 0..64 {
+            let v = 1u64 << bit;
+            assert_eq!(pack_or_pairs_u64(v), ref_u64(v));
+        }
+        for pair in 0..63 {
+            let v = 0b11u64 << pair;
+            assert_eq!(pack_or_pairs_u64(v), ref_u64(v));
+        }
+        for v in [
+            0u64,
+            u64::MAX,
+            0x5555_5555_5555_5555,
+            0xAAAA_AAAA_AAAA_AAAA,
+            0x0123_4567_89AB_CDEF,
+            0xF00D_CAFE_BABE_1337,
+        ] {
+            assert_eq!(pack_or_pairs_u64(v), ref_u64(v));
+        }
+
+        for bit in 0..32 {
+            let v = 1u32 << bit;
+            assert_eq!(pack_or_pairs_u32(v), ref_u32(v));
+        }
+        for pair in 0..31 {
+            let v = 0b11u32 << pair;
+            assert_eq!(pack_or_pairs_u32(v), ref_u32(v));
+        }
+        for v in [
+            0u32,
+            u32::MAX,
+            0x5555_5555,
+            0xAAAA_AAAA,
+            0x0123_4567,
+            0x89AB_CDEF,
+        ] {
+            assert_eq!(pack_or_pairs_u32(v), ref_u32(v));
+        }
+    }
+
+    #[test]
+    fn aligned_row_or_helpers_preserve_bits_and_match_set() {
+        for exp in [4u8, 5, 6, 7, 10] {
+            let side = 1usize << exp;
+            if side >= 16 {
+                let mut actual = BitMap2D::new(exp);
+                let mut expected = BitMap2D::new(exp);
+                actual.set(0, 0, true);
+                expected.set(0, 0, true);
+                let pattern = 0xA519u16;
+                for y in [0, 1, side / 2, side - 1] {
+                    for x in (0..side).step_by(16) {
+                        let bits = pattern.rotate_left((x / 16 + y) as u32);
+                        actual.or_row_u16(x, y, bits);
+                        for i in 0..16 {
+                            if (bits >> i) & 1 != 0 {
+                                expected.set(x + i, y, true);
+                            }
+                        }
+                    }
+                }
+                assert_eq!(actual.as_bitvec(), expected.as_bitvec(), "u16 exp={exp}");
+            }
+            if side >= 32 {
+                let mut actual = BitMap2D::new(exp);
+                let mut expected = BitMap2D::new(exp);
+                actual.set(side - 1, 0, true);
+                expected.set(side - 1, 0, true);
+                let pattern = 0x8123_C45Au32;
+                for y in [0, 3, side - 1] {
+                    for x in (0..side).step_by(32) {
+                        let bits = pattern.rotate_left((x / 32 + y) as u32);
+                        actual.or_row_u32(x, y, bits);
+                        for i in 0..32 {
+                            if (bits >> i) & 1 != 0 {
+                                expected.set(x + i, y, true);
+                            }
+                        }
+                    }
+                }
+                assert_eq!(actual.as_bitvec(), expected.as_bitvec(), "u32 exp={exp}");
+            }
+            if side >= 64 {
+                let mut actual = BitMap2D::new(exp);
+                let mut expected = BitMap2D::new(exp);
+                actual.set(3, side - 1, true);
+                expected.set(3, side - 1, true);
+                let pattern = 0x8000_0001_5A3C_96F1u64;
+                for y in [0, 7, side - 1] {
+                    for x in (0..side).step_by(64) {
+                        let bits = pattern.rotate_left((x / 64 + y) as u32);
+                        actual.or_row_u64(x, y, bits);
+                        for i in 0..64 {
+                            if (bits >> i) & 1 != 0 {
+                                expected.set(x + i, y, true);
+                            }
+                        }
+                    }
+                }
+                assert_eq!(actual.as_bitvec(), expected.as_bitvec(), "u64 exp={exp}");
+            }
+        }
+    }
+
+    #[test]
     fn build_lods_matches_reference_across_sparse_and_dense_inputs() {
-        // Small grids, native 64px blocks and frontend 512px tiles. Compare
-        // every LOD, including levels that switch from sparse to dense.
-        for exp in [3, 6, 9] {
+        // Small grids, native 64px blocks, 128px word transition, and 512px/1024px tiles.
+        for exp in [3, 6, 7, 9, 10] {
             let pixel_count = 1usize << (2 * exp);
             let threshold = pixel_count / 32;
             for occupied in [
