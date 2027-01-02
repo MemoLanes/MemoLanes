@@ -7,7 +7,6 @@ import 'support/duo_hardware_test_data.dart';
 
 import 'package:memolanes/body/journey/journey_info_form.dart';
 import 'package:memolanes/body/journey/journey_info_fields.dart';
-import 'package:memolanes/body/journey/compact_journey_info_card.dart';
 import 'package:memolanes/src/rust/import_data.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
 import 'package:memolanes/common/app_translation_loader.dart';
@@ -108,7 +107,7 @@ void main() {
         'Original note',
         onSave: (value) => saved = value,
       );
-      final card = tester.getRect(find.byType(JourneyInfoPanelSurface));
+      final card = tester.getRect(find.byType(MapPanelSurface));
       expect(
         card.bottom,
         lessThanOrEqualTo(scenes.value.size.height - scenes.value.keyboard),
@@ -189,7 +188,7 @@ Future<void> _pumpForm(
                 builder: (_, layout) => Stack(
                   children: [
                     MapOverlayPanel.detail(
-                      child: JourneyInfoPanelSurface(
+                      child: MapPanelSurface(
                         child: SingleChildScrollView(
                           padding: const EdgeInsets.only(top: 10),
                           child: JourneyInfoForm(

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:memolanes/body/journey/compact_journey_info_card.dart';
 import 'package:memolanes/common/app_haptics.dart';
 import 'package:memolanes/common/component/app_button.dart';
+import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/journey_kind_visuals.dart';
 import 'package:memolanes/common/simple_date_utils.dart';
 import 'package:memolanes/src/rust/journey_header.dart';
@@ -104,7 +105,7 @@ class _CollapsibleJourneyDetailState extends State<CollapsibleJourneyDetail> {
         child: SizedBox(
           width: 68,
           height: 32,
-          child: JourneyInfoPanelSurface(
+          child: MapPanelSurface(
             backgroundAlpha: 0.76,
             child: Tooltip(
               message: title,
@@ -130,7 +131,7 @@ class _CollapsibleJourneyDetailState extends State<CollapsibleJourneyDetail> {
             : const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
         transform: Matrix4.translationValues(0, _dragOffset, 0),
-        child: JourneyInfoPanelSurface(
+        child: MapPanelSurface(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

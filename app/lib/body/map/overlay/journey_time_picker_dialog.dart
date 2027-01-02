@@ -1,7 +1,7 @@
 import 'package:memolanes/theme/app_colors.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:memolanes/body/journey/compact_journey_info_card.dart';
+import 'package:memolanes/common/component/map_overlay_panel.dart';
 import 'package:memolanes/common/app_haptics.dart';
 import 'package:memolanes/common/component/app_button.dart';
 import 'package:memolanes/common/component/app_dialog.dart';
@@ -15,7 +15,7 @@ Future<TimeOfDay?> showCompactJourneyTimeDialog(
   barrierColor: context.appColors.shadowColor.withValues(
     alpha: context.appColors.pickerBarrierAlpha,
   ),
-  surfaceBuilder: (child) => JourneyInfoPanelSurface(child: child),
+  surfaceBuilder: (child) => MapPanelSurface(child: child),
   builder: (_) => CompactJourneyTimeDialog(initialTime: initialTime),
 );
 

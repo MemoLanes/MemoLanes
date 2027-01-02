@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:fpdart/fpdart.dart' as f;
 import 'package:memolanes/body/journey/journey_info_form.dart';
 import 'package:memolanes/body/journey/journey_info_fields.dart';
-import 'package:memolanes/body/journey/compact_journey_info_card.dart';
 import 'package:memolanes/body/settings/import_preprocessor_notice.dart';
 import 'package:memolanes/body/settings/vector_multi_import_page.dart';
 import 'package:memolanes/common/component/base_map_webview.dart';
@@ -277,7 +276,7 @@ class _ImportDataPage extends State<ImportDataPage> {
                   MapOverlayPanel.detail(
                     key: _detailPanelKey,
                     child: PointerInterceptor(
-                      child: JourneyInfoPanelSurface(
+                      child: MapPanelSurface(
                         child: SingleChildScrollView(
                           padding: const EdgeInsets.only(top: 10),
                           child: _buildInfoForm(journeyInfo),

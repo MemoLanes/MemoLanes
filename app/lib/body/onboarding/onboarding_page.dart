@@ -115,7 +115,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       if (_guide.step.isJourneyStep) _guide.refreshTarget();
       return false;
     },
-    child: JourneyPickerOverlay(
+    child: JourneyOverlay(
       child: JourneyBody(
         onJourneySelected: null,
         showNotes: true,
