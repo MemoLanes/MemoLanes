@@ -99,6 +99,7 @@ export class MapController {
   private webGLContextLost = false;
   private webGLContextLossCount = 0;
   private webGLContextLostAt: number | null = null;
+  private destroyed = false;
 
   constructor(config: MapControllerConfig) {
     this.params = config.params;
@@ -121,21 +122,6 @@ export class MapController {
       container: config.containerId,
       center: [this.params.lng, this.params.lat],
       zoom: this.params.zoom,
-      bounds:
-        this.params.initialBounds && !this.polarGlobeLocked
-          ? [
-              [this.params.initialBounds.west, this.params.initialBounds.south],
-              [this.params.initialBounds.east, this.params.initialBounds.north],
-            ]
-          : undefined,
-      fitBoundsOptions:
-        this.params.initialBounds && !this.polarGlobeLocked
-          ? {
-              padding: this.params.initialBoundsPadding,
-              maxZoom: MAX_MAP_ZOOM,
-              duration: 0,
-            }
-          : undefined,
       maxZoom: MAX_MAP_ZOOM,
       transformConstrain: this.polarGlobeLocked
         ? createPolarCameraConstrain(0, MAX_MAP_ZOOM)
@@ -194,11 +180,6 @@ export class MapController {
       this.updatePolarProjectionMode();
     });
     this.map.on("idle", () => this.updatePolarProjectionMode());
-    if (this.params.initialBounds && this.polarGlobeLocked) {
-      // The built-in initial-bounds path shares Mercator's polar clipping.
-      // Run our spherical fit before initialize() starts loading journey data.
-      this.map.once("load", () => this.fitInitialBounds());
-    }
     this.setupWebGLContextMonitoring();
   }
 
@@ -314,11 +295,12 @@ export class MapController {
   /** Start loading tiles. Use waitForDisplay() for the first usable frame. */
   async initialize(): Promise<void> {
     await this.map.once("load");
+    if (this.destroyed) return;
 
-    // A starting WebView can report stale or 0x0 surface dimensions before its
-    // first native layout pass. Ensure the canvas matches the container before
-    // fitting initial bounds and requesting journey tiles.
+    // Wait for WebView layout dimensions before fitting initial bounds and
+    // requesting journey tiles.
     await this.ensureCorrectCanvasDimensions();
+    if (this.destroyed) return;
     this.fitInitialBounds();
 
     this.journeyTileProvider = new JourneyTileProvider(this.map, this.params);
@@ -667,15 +649,9 @@ export class MapController {
   }
 
   /**
-   * Workaround for WebView canvas size bug when app starts.
-   * The GL surface may report stale dimensions, resulting in
-   * a wrongly-sized canvas (e.g. 1100x825 instead of 1080x2400).
-   *
-   * Uses a rAF loop to compare actual canvas backing-store dimensions
-   * against expected (container size * devicePixelRatio). Calls resize()
-   * each frame until they match or a max retry count is reached.
-   * The returned promise blocks initialize() so the Flutter overlay stays
-   * visible during correction — no visual glitch.
+   * Wait until the container has a non-zero layout size and the canvas backing
+   * store matches container * DPR, retrying via rAF (up to 60 attempts) so
+   * stale or 0x0 startup dimensions settle before initial bounds and tiles load.
    */
   private ensureCorrectCanvasDimensions(): Promise<void> {
     return new Promise((resolve) => {
@@ -683,6 +659,10 @@ export class MapController {
       let attempts = 0;
 
       const check = () => {
+        if (this.destroyed) {
+          resolve();
+          return;
+        }
         const container = this.map.getContainer();
         const canvas = this.map.getCanvas();
         const dpr = window.devicePixelRatio || 1;
@@ -696,7 +676,9 @@ export class MapController {
 
         if (!hasSize || !wOk || !hOk) {
           attempts++;
-          this.map.resize();
+          if (hasSize) {
+            this.map.resize();
+          }
 
           if (attempts < MAX_ATTEMPTS) {
             requestAnimationFrame(check);
@@ -708,7 +690,7 @@ export class MapController {
           );
         } else if (attempts > 0) {
           console.log(
-            `[MapController] Canvas dimensions corrected after ${attempts} resize(s)`,
+            `[MapController] Canvas dimensions corrected after ${attempts} attempt(s)`,
           );
         } else {
           console.log("[MapController] Canvas dimensions are correct");
@@ -716,7 +698,7 @@ export class MapController {
         resolve();
       };
 
-      requestAnimationFrame(check);
+      check();
     });
   }
 
@@ -724,6 +706,7 @@ export class MapController {
    * Clean up resources when the controller is destroyed
    */
   destroy(): void {
+    this.destroyed = true;
     this.map.off("webglcontextlost", this.handleWebGLContextLost);
     this.map.off("webglcontextrestored", this.handleWebGLContextRestored);
     this.styleLoadRetry?.dispose();
