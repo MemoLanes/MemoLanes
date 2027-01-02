@@ -357,7 +357,8 @@ fn finalize_keeps_journeys_outside_the_duplicate_policy() {
         area::journey_bitmap_area_cm2(&small_history, None) <= DROP_COVERED_JOURNEY_MAX_AREA_CM2
     );
     assert!(
-        area::journey_bitmap_area_cm2(&partial_candidate, None) <= DROP_COVERED_JOURNEY_MAX_AREA_CM2
+        area::journey_bitmap_area_cm2(&partial_candidate, None)
+            <= DROP_COVERED_JOURNEY_MAX_AREA_CM2
     );
     assert!(!partial_candidate.is_subset_of(&small_history));
     let mut overlap = partial_candidate.clone();

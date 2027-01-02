@@ -49,15 +49,24 @@ fn recording_boundaries_follow_sample_time() {
     };
 
     assert!(api::has_ongoing_journey().unwrap());
-    assert_eq!(previous_finalization(sample(-5, true)), FinalizeJourneyResult::Noop);
-    assert_eq!(previous_finalization(sample(-1, true)), FinalizeJourneyResult::Noop);
+    assert_eq!(
+        previous_finalization(sample(-5, true)),
+        FinalizeJourneyResult::Noop
+    );
+    assert_eq!(
+        previous_finalization(sample(-1, true)),
+        FinalizeJourneyResult::Noop
+    );
     let (_, restored_tail) = MainDb::open(folder)
         .unwrap()
         .with_txn(|txn| txn.get_ongoing_journey_timestamp_range())
         .unwrap()
         .unwrap();
     assert_eq!(restored_tail, start - Duration::minutes(1));
-    assert_eq!(previous_finalization(sample(0, false)), FinalizeJourneyResult::Noop);
+    assert_eq!(
+        previous_finalization(sample(0, false)),
+        FinalizeJourneyResult::Noop
+    );
     let track = MainDb::open(folder)
         .unwrap()
         .with_txn(|txn| txn.get_ongoing_journey(None))
@@ -69,7 +78,10 @@ fn recording_boundaries_follow_sample_time() {
         .map(|s| s.track_points.len())
         .collect();
     assert_eq!(lengths, [2, 1]);
-    assert_eq!(previous_finalization(sample(2, false)), FinalizeJourneyResult::Saved);
+    assert_eq!(
+        previous_finalization(sample(2, false)),
+        FinalizeJourneyResult::Saved
+    );
     assert_eq!(
         api::try_auto_finalize_journey(true).unwrap(),
         FinalizeJourneyResult::Saved
@@ -79,7 +91,10 @@ fn recording_boundaries_follow_sample_time() {
 
     // Same samples in a running process, delivered live or together two days later.
     for delayed in [false, true] {
-        assert_eq!(previous_finalization(sample(0, delayed)), FinalizeJourneyResult::Noop);
+        assert_eq!(
+            previous_finalization(sample(0, delayed)),
+            FinalizeJourneyResult::Noop
+        );
         for minutes in [5, 15] {
             assert_eq!(
                 previous_finalization(sample(minutes, delayed)),
@@ -89,10 +104,19 @@ fn recording_boundaries_follow_sample_time() {
         let mut ignored = sample(34, delayed);
         ignored.raw_gps_point.accuracy = Some(1000.0);
         assert_eq!(previous_finalization(ignored), FinalizeJourneyResult::Noop);
-        assert_eq!(previous_finalization(sample(35, delayed)), FinalizeJourneyResult::Saved);
+        assert_eq!(
+            previous_finalization(sample(35, delayed)),
+            FinalizeJourneyResult::Saved
+        );
         // An older fix in a later batch must not move the new journey's tail backwards.
-        assert_eq!(previous_finalization(sample(10, delayed)), FinalizeJourneyResult::Noop);
-        assert_eq!(previous_finalization(sample(36, delayed)), FinalizeJourneyResult::Noop);
+        assert_eq!(
+            previous_finalization(sample(10, delayed)),
+            FinalizeJourneyResult::Noop
+        );
+        assert_eq!(
+            previous_finalization(sample(36, delayed)),
+            FinalizeJourneyResult::Noop
+        );
         assert_eq!(
             api::finalize_ongoing_journey(true).unwrap(),
             FinalizeJourneyResult::Saved
@@ -128,14 +152,20 @@ fn recording_boundaries_follow_sample_time() {
     // Covered small journey discarded by auto-finalization clears ongoing state
     // and resets RecordingState.
     let covered = sample(0, false);
-    assert_eq!(previous_finalization(covered.clone()), FinalizeJourneyResult::Noop);
+    assert_eq!(
+        previous_finalization(covered.clone()),
+        FinalizeJourneyResult::Noop
+    );
     assert_eq!(
         api::finalize_ongoing_journey(false).unwrap(),
         FinalizeJourneyResult::Saved
     );
     assert_eq!(api::list_all_journeys().unwrap().len(), 1);
 
-    assert_eq!(previous_finalization(covered.clone()), FinalizeJourneyResult::Noop);
+    assert_eq!(
+        previous_finalization(covered.clone()),
+        FinalizeJourneyResult::Noop
+    );
     assert!(api::has_ongoing_journey().unwrap());
     assert_eq!(
         api::try_auto_finalize_journey(true).unwrap(),
@@ -148,7 +178,10 @@ fn recording_boundaries_follow_sample_time() {
     // and a large gap discards the covered journey.
     assert_eq!(previous_finalization(covered), FinalizeJourneyResult::Noop);
     assert!(api::has_ongoing_journey().unwrap());
-    assert_eq!(previous_finalization(sample(60, false)), FinalizeJourneyResult::Discarded);
+    assert_eq!(
+        previous_finalization(sample(60, false)),
+        FinalizeJourneyResult::Discarded
+    );
     assert!(api::has_ongoing_journey().unwrap());
     assert_eq!(api::list_all_journeys().unwrap().len(), 1);
 }
