@@ -264,29 +264,16 @@ impl Storage {
         cache_db: &mut dyn CacheDb,
         vector: &JourneyVector,
     ) -> Result<bool> {
-        const AREA_CHECK_INTERVAL: usize = 64;
-
         let mut candidate = JourneyBitmap::new();
-        let mut segments = 0usize;
-        let mut area_cm2 = 0;
-        let exceeds_max_area = candidate.edit().merge_vector_until(vector, |candidate| {
-            segments += 1;
-            if !segments.is_multiple_of(AREA_CHECK_INTERVAL) {
-                return false;
-            }
-            area_cm2 = journey_bitmap_area_cm2(candidate, None);
-            area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2
-        });
+        candidate.edit().merge_vector(vector);
 
         if candidate.is_empty() {
             info!("Discarding ongoing journey because its coverage bitmap is empty");
             return Ok(true);
         }
 
-        if !exceeds_max_area {
-            area_cm2 = journey_bitmap_area_cm2(&candidate, None);
-        }
-        if exceeds_max_area || area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2 {
+        let area_cm2 = journey_bitmap_area_cm2(&candidate, None);
+        if area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2 {
             info!(
                 "Keeping ongoing journey after candidate exceeded coverage-check limit: area_cm2={area_cm2}, threshold_cm2={DROP_COVERED_JOURNEY_MAX_AREA_CM2}"
             );

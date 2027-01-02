@@ -861,28 +861,16 @@ impl<'a> BitmapEditor<'a> {
         }
     }
 
-    pub fn merge_vector_until<F>(
-        &mut self,
-        journey_vector: &crate::journey_vector::JourneyVector,
-        mut should_stop: F,
-    ) -> bool
-    where
-        F: FnMut(&JourneyBitmap) -> bool,
-    {
+    pub fn merge_vector(&mut self, journey_vector: &crate::journey_vector::JourneyVector) {
         for track_segment in &journey_vector.track_segments {
             match track_segment.track_points.as_slice() {
                 [] => {}
-                [point] => {
-                    self.add_line(
-                        point.longitude,
-                        point.latitude,
-                        point.longitude,
-                        point.latitude,
-                    );
-                    if should_stop(self.bitmap) {
-                        return true;
-                    }
-                }
+                [point] => self.add_line(
+                    point.longitude,
+                    point.latitude,
+                    point.longitude,
+                    point.latitude,
+                ),
                 points => {
                     for pair in points.windows(2) {
                         self.add_line(
@@ -891,70 +879,19 @@ impl<'a> BitmapEditor<'a> {
                             pair[1].longitude,
                             pair[1].latitude,
                         );
-                        if should_stop(self.bitmap) {
-                            return true;
-                        }
                     }
                 }
             }
         }
-        false
-    }
-
-    pub fn merge_vector(&mut self, journey_vector: &crate::journey_vector::JourneyVector) {
-        let _ = self.merge_vector_until(journey_vector, |_| false);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        journey_bitmap::{BITMAP_WIDTH, TILE_WIDTH},
-        journey_vector::{JourneyVector, TrackPoint, TrackSegment},
-    };
+    use crate::journey_bitmap::{BITMAP_WIDTH, TILE_WIDTH};
     use bitvec::prelude::*;
     use std::collections::BTreeSet;
-
-    #[test]
-    fn merge_vector_until_stops_after_predicate_matches() {
-        let points = [
-            TrackPoint {
-                longitude: 0.0,
-                latitude: 0.0,
-            },
-            TrackPoint {
-                longitude: 0.01,
-                latitude: 0.0,
-            },
-            TrackPoint {
-                longitude: 10.0,
-                latitude: 0.0,
-            },
-        ];
-        let vector = JourneyVector {
-            track_segments: vec![TrackSegment {
-                track_points: points.to_vec(),
-            }],
-        };
-        let mut candidate = JourneyBitmap::new();
-        let mut steps = 0;
-
-        let stopped = candidate.edit().merge_vector_until(&vector, |_| {
-            steps += 1;
-            steps == 1
-        });
-
-        let mut first_line_only = JourneyBitmap::new();
-        first_line_only.edit().add_line(
-            points[0].longitude,
-            points[0].latitude,
-            points[1].longitude,
-            points[1].latitude,
-        );
-        assert!(stopped);
-        assert_eq!(candidate, first_line_only);
-    }
 
     fn mercator_pixels(bitmap: &JourneyBitmap) -> BTreeSet<(i64, i64)> {
         let mut pixels = BTreeSet::new();
