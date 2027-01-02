@@ -910,7 +910,7 @@ impl<'a> BitmapEditor<'a> {
 mod tests {
     use super::*;
     use crate::{
-        journey_bitmap::{area::journey_bitmap_area_cm2, BITMAP_WIDTH, TILE_WIDTH},
+        journey_bitmap::{BITMAP_WIDTH, TILE_WIDTH},
         journey_vector::{JourneyVector, TrackPoint, TrackSegment},
     };
     use bitvec::prelude::*;
@@ -938,9 +938,11 @@ mod tests {
             }],
         };
         let mut candidate = JourneyBitmap::new();
+        let mut steps = 0;
 
-        let stopped = candidate.edit().merge_vector_until(&vector, |candidate| {
-            journey_bitmap_area_cm2(candidate, None) > 100 * 10_000
+        let stopped = candidate.edit().merge_vector_until(&vector, |_| {
+            steps += 1;
+            steps == 1
         });
 
         let mut first_line_only = JourneyBitmap::new();

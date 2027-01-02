@@ -494,7 +494,8 @@ pub fn on_location_update(
         };
     }
     Ok(LocationUpdateResult {
-        previous_journey_finalized: recorded.previous_journey_finalized.journey_saved(),
+        previous_journey_finalized: recorded.previous_journey_finalized
+            == main_db::FinalizeJourneyResult::Saved,
     })
 }
 

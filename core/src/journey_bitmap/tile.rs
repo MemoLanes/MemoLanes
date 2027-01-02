@@ -154,9 +154,10 @@ impl Tile {
 
     pub(super) fn is_subset_of(&self, other: &Tile) -> bool {
         self.iter().all(|(block_key, block)| {
-            other
-                .get(&block_key)
-                .is_some_and(|other_block| block.is_subset_of(other_block))
+            block.is_empty()
+                || other
+                    .get(&block_key)
+                    .is_some_and(|other_block| block.is_subset_of(other_block))
         })
     }
 

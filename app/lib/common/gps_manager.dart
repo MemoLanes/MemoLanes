@@ -6,6 +6,7 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:memolanes/common/journey_idle_timer.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/common/recording/location_recording.dart';
 import 'package:memolanes/common/recording_health_service.dart';
 import 'package:memolanes/common/service/location/last_known_location.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
@@ -157,11 +158,6 @@ class GpsManager extends ChangeNotifier {
     }
   }
 
-  bool get _dropCoveredSmallJourneyEnabled => MMKVUtil.getBool(
-    MMKVKey.dropCoveredSmallJourneyEnabled,
-    defaultValue: true,
-  );
-
   Future<void> _checkIdleJourney(bool Function() isCurrent) async {
     try {
       await _m.protect(() async {
@@ -169,7 +165,7 @@ class GpsManager extends ChangeNotifier {
         await _locationService.flushRecording();
         if (!isCurrent()) return;
         final result = await api.tryAutoFinalizeJourney(
-          dropCoveredSmallJourney: _dropCoveredSmallJourneyEnabled,
+          dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
         );
         if (result != FinalizeJourneyResult.noop) {
           await _handleIdleFinalization(result);
@@ -188,8 +184,6 @@ class GpsManager extends ChangeNotifier {
     }
     if (result == FinalizeJourneyResult.saved) {
       _showJourneySaved();
-    } else {
-      _notifyJourneyFinalized();
     }
   }
 
@@ -420,10 +414,7 @@ class GpsManager extends ChangeNotifier {
 
       if (needToFinalize) {
         final result = await api.finalizeOngoingJourney(
-          dropCoveredSmallJourney: MMKVUtil.getBool(
-            MMKVKey.dropCoveredSmallJourneyEnabled,
-            defaultValue: true,
-          ),
+          dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
         );
         final messageKey = switch (result) {
           FinalizeJourneyResult.saved => "journey.finalize_saved",
@@ -431,7 +422,9 @@ class GpsManager extends ChangeNotifier {
           FinalizeJourneyResult.noop => "journey.finalize_empty",
         };
         Fluttertoast.showToast(msg: tr(messageKey));
-        _notifyJourneyFinalized();
+        if (result == FinalizeJourneyResult.saved) {
+          _notifyJourneyFinalized();
+        }
       }
     });
     return true;
@@ -463,7 +456,7 @@ class GpsManager extends ChangeNotifier {
             if (recordingStatus == GpsRecordingStatus.paused) {
               await _locationService.flushRecording();
               final result = await api.tryAutoFinalizeJourney(
-                dropCoveredSmallJourney: _dropCoveredSmallJourneyEnabled,
+                dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
               );
               if (result != FinalizeJourneyResult.noop) {
                 await _handleIdleFinalization(result);

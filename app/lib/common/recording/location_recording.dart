@@ -4,6 +4,11 @@ import 'package:memolanes/common/service/location/location_service.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/gps.dart';
 
+bool isDropCoveredSmallJourneyEnabled() => MMKVUtil.getBool(
+  MMKVKey.dropCoveredSmallJourneyEnabled,
+  defaultValue: true,
+);
+
 Future<void> recordLocation(
   LocationData data, {
   DateTime? receivedAt,
@@ -25,10 +30,7 @@ Future<void> recordLocation(
         receivedTimestampMs:
             (receivedAt ?? DateTime.now()).millisecondsSinceEpoch,
       ),
-      dropCoveredSmallJourney: MMKVUtil.getBool(
-        MMKVKey.dropCoveredSmallJourneyEnabled,
-        defaultValue: true,
-      ),
+      dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
     );
     if (result.previousJourneyFinalized) onJourneyFinalized?.call();
   } catch (error, stackTrace) {

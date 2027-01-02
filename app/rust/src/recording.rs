@@ -52,9 +52,8 @@ impl RecordingState {
         drop_covered_small_journey: bool,
     ) -> Result<FinalizeJourneyResult> {
         let status = storage.finalize_ongoing_journey(drop_covered_small_journey)?;
-        // A covered journey is not saved, but its ongoing rows were consumed. It
-        // must still start the next recording with fresh preprocessor and boundary state.
-        if status.ongoing_cleared() {
+        // Reset state whenever ongoing rows were cleared, even if discarded.
+        if status != FinalizeJourneyResult::Noop {
             *self = Self::new(None);
         }
         Ok(status)

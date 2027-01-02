@@ -9,7 +9,7 @@ use memolanes_app::{
     journey_bitmap::{area, JourneyBitmap},
     journey_data::JourneyData,
     journey_header::JourneyKind,
-    storage::Storage,
+    storage::{Storage, DROP_COVERED_JOURNEY_MAX_AREA_CM2},
 };
 use std::fs;
 use tempdir::TempDir;
@@ -250,7 +250,7 @@ fn bitmap_with_point(longitude: f64, latitude: f64) -> JourneyBitmap {
     bitmap
 }
 
-fn record_point(storage: &Storage, longitude: f64, latitude: f64) {
+fn record_point(storage: &Storage, longitude: f64, latitude: f64, process_result: ProcessResult) {
     let timestamp_ms = 1_697_349_115_000;
     storage
         .record_gps_data(
@@ -267,7 +267,7 @@ fn record_point(storage: &Storage, longitude: f64, latitude: f64) {
                     speed: None,
                 },
             },
-            ProcessResult::Append,
+            process_result,
         )
         .unwrap();
 }
@@ -275,16 +275,13 @@ fn record_point(storage: &Storage, longitude: f64, latitude: f64) {
 fn insert_bitmap_history(storage: &Storage, kind: JourneyKind, bitmap: JourneyBitmap) {
     storage
         .with_db_txn(|txn| {
-            txn.create_and_insert_journey(NewJourney {
-                journey_date: NaiveDate::from_ymd_opt(2023, 10, 15).unwrap(),
-                start: None,
-                end: None,
-                created_at: None,
-                journey_kind: kind,
-                note: None,
-                journey_data: JourneyData::Bitmap(bitmap),
-                raw_data: None,
-            })
+            test_utils::insert_bitmap_journey(
+                txn,
+                NaiveDate::from_ymd_opt(2023, 10, 15).unwrap(),
+                kind,
+                bitmap,
+            );
+            Ok(())
         })
         .unwrap();
 }
@@ -298,10 +295,10 @@ fn discarded_journey_clears_raw_points_and_notifies_after_commit() {
     let (longitude, latitude) = (121.4737, 31.2304);
     setup_storage_for_test(|mut storage| {
         let history = bitmap_with_point(longitude, latitude);
-        assert!(area::journey_bitmap_area_cm2(&history, None) <= 100 * 10_000);
+        assert!(area::journey_bitmap_area_cm2(&history, None) <= DROP_COVERED_JOURNEY_MAX_AREA_CM2);
         insert_bitmap_history(&storage, JourneyKind::DefaultKind, history.clone());
         storage.toggle_raw_data_mode(true);
-        record_point(&storage, longitude, latitude);
+        record_point(&storage, longitude, latitude, ProcessResult::Append);
         assert!(!storage
             .with_db_txn(|txn| txn.get_ongoing_journey_raw_data())
             .unwrap()
@@ -337,6 +334,18 @@ fn discarded_journey_clears_raw_points_and_notifies_after_commit() {
             FinalizeJourneyResult::Noop
         );
         assert_eq!(notifications.load(Ordering::Relaxed), 1);
+
+        // Ignored raw-only points are cleaned up as Noop without notifying.
+        record_point(&storage, longitude, latitude, ProcessResult::Ignore);
+        assert_eq!(
+            storage.finalize_ongoing_journey(false).unwrap(),
+            FinalizeJourneyResult::Noop
+        );
+        assert!(storage
+            .with_db_txn(|txn| txn.get_ongoing_journey_raw_data())
+            .unwrap()
+            .is_empty());
+        assert_eq!(notifications.load(Ordering::Relaxed), 1);
     });
 }
 
@@ -344,15 +353,21 @@ fn discarded_journey_clears_raw_points_and_notifies_after_commit() {
 fn finalize_keeps_journeys_outside_the_duplicate_policy() {
     let small_history = bitmap_with_point(0.0, 85.0);
     let partial_candidate = bitmap_with_point(0.0002, 85.0);
-    assert!(area::journey_bitmap_area_cm2(&small_history, None) <= 100 * 10_000);
-    assert!(area::journey_bitmap_area_cm2(&partial_candidate, None) <= 100 * 10_000);
+    assert!(
+        area::journey_bitmap_area_cm2(&small_history, None) <= DROP_COVERED_JOURNEY_MAX_AREA_CM2
+    );
+    assert!(
+        area::journey_bitmap_area_cm2(&partial_candidate, None) <= DROP_COVERED_JOURNEY_MAX_AREA_CM2
+    );
     assert!(!partial_candidate.is_subset_of(&small_history));
     let mut overlap = partial_candidate.clone();
     overlap.edit().intersection(&small_history);
     assert!(!overlap.is_empty());
     let mut large_history = JourneyBitmap::new();
     large_history.edit().add_line(0.0, 0.0, 0.01, 0.0);
-    assert!(area::journey_bitmap_area_cm2(&large_history, None) > 100 * 10_000);
+    assert!(
+        area::journey_bitmap_area_cm2(&large_history, None) > DROP_COVERED_JOURNEY_MAX_AREA_CM2
+    );
 
     for (name, points, history, drop_enabled) in [
         ("new coverage", vec![(0.0002, 85.0)], None, true),
@@ -389,7 +404,7 @@ fn finalize_keeps_journeys_outside_the_duplicate_policy() {
                 1
             };
             for (longitude, latitude) in points {
-                record_point(&storage, longitude, latitude);
+                record_point(&storage, longitude, latitude, ProcessResult::Append);
             }
             assert_eq!(
                 storage.finalize_ongoing_journey(drop_enabled).unwrap(),

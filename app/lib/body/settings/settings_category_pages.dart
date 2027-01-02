@@ -25,6 +25,7 @@ import 'package:memolanes/common/component/update_dialog.dart';
 import 'package:memolanes/common/gps_manager.dart';
 import 'package:memolanes/common/log.dart';
 import 'package:memolanes/common/mmkv_util.dart';
+import 'package:memolanes/common/recording/location_recording.dart';
 import 'package:memolanes/common/recording_health_service.dart';
 import 'package:memolanes/common/service/permission_service.dart';
 import 'package:memolanes/common/share_handler_util.dart';
@@ -52,16 +53,9 @@ class JourneyRecordingSettingsPage extends StatefulWidget {
 class _JourneyRecordingSettingsPageState
     extends State<JourneyRecordingSettingsPage> {
   bool _notificationEnabled = _readNotificationPreference();
-  bool _dropCoveredSmallJourneyEnabled =
-      _readDropCoveredSmallJourneyPreference();
 
   static bool _readNotificationPreference() => MMKVUtil.getBool(
     MMKVKey.isUnexpectedExitNotificationEnabled,
-    defaultValue: true,
-  );
-
-  static bool _readDropCoveredSmallJourneyPreference() => MMKVUtil.getBool(
-    MMKVKey.dropCoveredSmallJourneyEnabled,
     defaultValue: true,
   );
 
@@ -155,19 +149,14 @@ class _JourneyRecordingSettingsPageState
                   ),
                 ),
                 trailing: Switch(
-                  value: _dropCoveredSmallJourneyEnabled,
-                  onChanged:
-                      gpsManager.recordingStatus == GpsRecordingStatus.none
-                      ? (value) {
-                          MMKVUtil.putBool(
-                            MMKVKey.dropCoveredSmallJourneyEnabled,
-                            value,
-                          );
-                          setState(
-                            () => _dropCoveredSmallJourneyEnabled = value,
-                          );
-                        }
-                      : null,
+                  value: isDropCoveredSmallJourneyEnabled(),
+                  onChanged: (value) {
+                    MMKVUtil.putBool(
+                      MMKVKey.dropCoveredSmallJourneyEnabled,
+                      value,
+                    );
+                    setState(() {});
+                  },
                 ),
               ),
             ],

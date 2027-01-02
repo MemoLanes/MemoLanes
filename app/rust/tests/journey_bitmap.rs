@@ -428,21 +428,38 @@ fn intersection_and_difference_produce_empty() {
 
 #[test]
 fn bitmap_subset_checks_only_visited_bits() {
-    let empty = JourneyBitmap::new();
-    let mut line1 = JourneyBitmap::new();
-    draw_line1(&mut line1);
-    let mut line2 = JourneyBitmap::new();
-    draw_line2(&mut line2);
+    let tile_key = TileKey::mercator(1, 1);
+    let block_key = BlockKey::from_x_y(0, 0);
 
-    let mut both = line1.clone();
-    both.edit().merge(line2.clone());
+    let mut superset_block = Block::new();
+    superset_block.set_point(1, 1, true);
+    superset_block.set_point(2, 1, true);
+    let mut superset_tile = Tile::new();
+    superset_tile.set(&block_key, superset_block);
+    let mut superset = JourneyBitmap::new();
+    superset.edit().insert_tile(&tile_key, superset_tile);
 
-    assert!(empty.is_subset_of(&line1));
-    assert!(line1.is_subset_of(&line1));
-    assert!(line1.is_subset_of(&both));
-    assert!(line2.is_subset_of(&both));
-    assert!(!both.is_subset_of(&line1));
-    assert!(!line1.is_subset_of(&line2));
+    // Subset sharing one bit plus an empty block absent from `superset`.
+    let mut subset_block = Block::new();
+    subset_block.set_point(1, 1, true);
+    let mut subset_tile = Tile::new();
+    subset_tile.set(&block_key, subset_block);
+    subset_tile.set(&BlockKey::from_x_y(1, 0), Block::new());
+    let mut subset = JourneyBitmap::new();
+    subset.edit().insert_tile(&tile_key, subset_tile);
+
+    assert!(JourneyBitmap::new().is_subset_of(&superset));
+    assert!(subset.is_subset_of(&superset));
+    assert!(!superset.is_subset_of(&subset));
+
+    // One unshared bit in the same byte breaks the subset relation.
+    let mut extra_bit = subset.clone();
+    extra_bit.edit().modify_tile(&tile_key, |tile| {
+        let mut block = tile.get(&block_key).unwrap().clone();
+        block.set_point(3, 1, true);
+        tile.set(&block_key, block);
+    });
+    assert!(!extra_bit.is_subset_of(&superset));
 }
 
 #[test]

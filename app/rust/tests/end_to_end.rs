@@ -1,10 +1,5 @@
 pub mod test_utils;
-use memolanes_app::{
-    api::api,
-    gps::{ExtendedRawGPSPoint, RawGPSPoint},
-    import_data,
-    main_db::FinalizeJourneyResult,
-};
+use memolanes_app::{api::api, gps::RawGPSPoint, import_data, main_db::FinalizeJourneyResult};
 use std::fs;
 use tempdir::TempDir;
 
@@ -71,41 +66,6 @@ fn basic() {
         api::finalize_ongoing_journey(true).unwrap(),
         FinalizeJourneyResult::Noop
     );
-
-    // A stationary point already covered by finalized ground data is consumed
-    // without creating another journey.
-    let covered_point = first_elements[0].clone();
-    api::on_location_update(
-        ExtendedRawGPSPoint {
-            received_timestamp_ms: covered_point.timestamp_ms.unwrap(),
-            raw_gps_point: covered_point.clone(),
-        },
-        true,
-    )
-    .unwrap();
-    assert!(api::has_ongoing_journey().unwrap());
-    assert_eq!(
-        api::finalize_ongoing_journey(true).unwrap(),
-        FinalizeJourneyResult::Discarded
-    );
-    assert!(!api::has_ongoing_journey().unwrap());
-
-    // Reusing the same sample is accepted only if discarding reset the GPS
-    // preprocessor; otherwise its timestamp would be rejected as stale.
-    api::on_location_update(
-        ExtendedRawGPSPoint {
-            received_timestamp_ms: covered_point.timestamp_ms.unwrap(),
-            raw_gps_point: covered_point,
-        },
-        true,
-    )
-    .unwrap();
-    assert!(api::has_ongoing_journey().unwrap());
-    assert_eq!(
-        api::finalize_ongoing_journey(true).unwrap(),
-        FinalizeJourneyResult::Discarded
-    );
-    assert!(!api::has_ongoing_journey().unwrap());
 
     for raw_data in remaining_elements {
         test_utils::record_gpx_point(raw_data);

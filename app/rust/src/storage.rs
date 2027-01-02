@@ -5,12 +5,13 @@ use crate::cache_db::{self, CacheDb, LayerKind};
 use crate::display_geometry;
 use crate::geo::{GeoAssetError, GeoIndex, GeoLookup};
 use crate::gps::ExtendedRawGPSPoint;
-use crate::gps_processor::ProcessResult;
+use crate::gps_processor::{GpsPostprocessor, ProcessResult};
 use crate::journey_bitmap::area::journey_bitmap_area_cm2;
 use crate::journey_bitmap::JourneyBitmap;
-use crate::journey_data::JourneyData;
+use crate::journey_date_picker::JourneyDatePicker;
 use crate::journey_header::JourneyKind;
 use crate::journey_snapshot::JourneySnapshot;
+use crate::journey_vector::JourneyVector;
 use crate::legacy_raw_data::{self, LegacyRawDataFile};
 use crate::main_db::{self, Action, FinalizeJourneyResult, MainDb};
 use anyhow::{Context, Ok, Result};
@@ -25,8 +26,8 @@ use std::sync::{
     Arc, Mutex,
 };
 
-// Only suppress small recordings; larger repeated trips remain useful history.
-const DROP_COVERED_JOURNEY_MAX_AREA_CM2: i64 = 100 * 10_000;
+// 2,000 m²; larger repeated trips remain useful history.
+pub const DROP_COVERED_JOURNEY_MAX_AREA_CM2: i64 = 2_000 * 10_000;
 
 // TODO: error handling in this file is horrifying, we should think about what
 // is the right thing to do here.
@@ -258,33 +259,34 @@ impl Storage {
         main_db.record_with_raw_data(data, process_result, self.get_raw_data_mode())
     }
 
-    fn should_discard_prepared_ongoing_journey(
+    fn should_discard_small_covered_journey(
         txn: &main_db::Txn,
         cache_db: &mut dyn CacheDb,
-        journey_data: &JourneyData,
+        vector: &JourneyVector,
     ) -> Result<bool> {
+        const AREA_CHECK_INTERVAL: usize = 64;
+
         let mut candidate = JourneyBitmap::new();
+        let mut segments = 0usize;
         let mut area_cm2 = 0;
-        let exceeds_max_area = match journey_data {
-            JourneyData::Vector(vector) => {
-                candidate.edit().merge_vector_until(vector, |candidate| {
-                    area_cm2 = journey_bitmap_area_cm2(candidate, None);
-                    area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2
-                })
+        let exceeds_max_area = candidate.edit().merge_vector_until(vector, |candidate| {
+            segments += 1;
+            if !segments.is_multiple_of(AREA_CHECK_INTERVAL) {
+                return false;
             }
-            JourneyData::Bitmap(bitmap) => {
-                candidate.edit().merge_with_partial_clone(bitmap);
-                area_cm2 = journey_bitmap_area_cm2(&candidate, None);
-                area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2
-            }
-        };
+            area_cm2 = journey_bitmap_area_cm2(candidate, None);
+            area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2
+        });
 
         if candidate.is_empty() {
             info!("Discarding ongoing journey because its coverage bitmap is empty");
             return Ok(true);
         }
 
-        if exceeds_max_area {
+        if !exceeds_max_area {
+            area_cm2 = journey_bitmap_area_cm2(&candidate, None);
+        }
+        if exceeds_max_area || area_cm2 > DROP_COVERED_JOURNEY_MAX_AREA_CM2 {
             info!(
                 "Keeping ongoing journey after candidate exceeded coverage-check limit: area_cm2={area_cm2}, threshold_cm2={DROP_COVERED_JOURNEY_MAX_AREA_CM2}"
             );
@@ -305,28 +307,42 @@ impl Storage {
 
     /// Sample the retention setting under the same lock as recording and mode
     /// changes. Finalization also updates caches and notifies listeners.
+    #[auto_context]
     pub fn finalize_ongoing_journey(
         &self,
         drop_covered_small_journey: bool,
     ) -> Result<FinalizeJourneyResult> {
         let status = self.with_db_and_cache_txn(|txn, cache_db| {
-            txn.finalize_ongoing_journey_with(self.get_raw_data_mode(), |txn, journey_data| {
-                if drop_covered_small_journey {
-                    Self::should_discard_prepared_ongoing_journey(txn, cache_db, journey_data)
-                } else {
-                    Ok(false)
+            let retain_raw_data = self.get_raw_data_mode();
+            let mut date_picker = JourneyDatePicker::new();
+            let status = match txn.get_ongoing_journey(Some(&mut date_picker))? {
+                None => FinalizeJourneyResult::Noop,
+                Some(vector) => {
+                    let vector = GpsPostprocessor::process(vector);
+                    if drop_covered_small_journey
+                        && Self::should_discard_small_covered_journey(txn, cache_db, &vector)?
+                    {
+                        FinalizeJourneyResult::Discarded
+                    } else {
+                        txn.save_prepared_ongoing_journey(vector, &date_picker, retain_raw_data)?;
+                        FinalizeJourneyResult::Saved
+                    }
                 }
-            })
+            };
+            txn.clear_ongoing_journey()?;
+            info!("Ongoing journey finalized: status={status:?}");
+            Ok(status)
         })?;
 
-        // A discarded journey does not create a cache action, but its ongoing
-        // overlay disappeared and the renderer still needs to reload.
-        if status.ongoing_cleared() && !status.journey_saved() {
+        // Discarding creates no cache action, but its ongoing overlay
+        // disappeared and the renderer still needs to reload.
+        if status == FinalizeJourneyResult::Discarded {
             (self.finalized_journey_changed_callback)(self);
         }
 
         Ok(status)
     }
+
     pub fn list_all_legacy_raw_data(&self) -> Result<Vec<LegacyRawDataFile>> {
         legacy_raw_data::list_all_legacy_raw_data(&self.support_dir)
     }

@@ -135,9 +135,6 @@ impl JourneyBitmap {
     }
 
     /// Returns whether every visited bit in `self` is also visited in `other`.
-    ///
-    /// Iterating from `self` keeps the check proportional to a small candidate
-    /// journey and avoids scanning the complete historical bitmap.
     pub fn is_subset_of(&self, other: &JourneyBitmap) -> bool {
         self.all_tile_keys().all(|tile_key| {
             self.peek_tile_without_updating_cache(tile_key, |tile| {
