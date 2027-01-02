@@ -44,7 +44,6 @@ class AchievementRegionList extends StatelessWidget {
           key: PageStorageKey((controller.parent, controller.sortMode, inline)),
           child: PageContentLayout(
             topPadding: inline ? 8 : 12,
-            framePadding: const EdgeInsets.only(left: 16),
             children: [
               if (inline)
                 Padding(
@@ -78,7 +77,6 @@ class AchievementRegionList extends StatelessWidget {
     return MlScrollbar(
       key: PageStorageKey(controller.selectedId),
       child: PageContentFrame(
-        padding: const EdgeInsets.only(left: 16),
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(

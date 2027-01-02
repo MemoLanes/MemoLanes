@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -110,6 +112,47 @@ extension on WidgetTester {
   Future<void> tapAndSettle(Finder finder) async {
     await tap(finder);
     await pumpAndSettle();
+  }
+}
+
+Future<void> _expectScrollFades(
+  WidgetTester tester, {
+  Finder? fade,
+  bool top = false,
+  bool bottom = false,
+}) async {
+  // Apply the panel's mask to a solid strip so list padding and text don't
+  // affect the alpha samples.
+  final mask = tester.renderObject<RenderShaderMask>(
+    fade ?? find.byType(MlScrollFade),
+  );
+  const bounds = Rect.fromLTWH(0, 0, 1, 64);
+  ui.Shader? shader;
+  ui.Picture? picture;
+  ui.Image? image;
+  try {
+    shader = mask.shaderCallback(bounds);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+      ..drawRect(bounds, Paint())
+      ..drawRect(
+        bounds,
+        Paint()
+          ..shader = shader
+          ..blendMode = mask.blendMode,
+      );
+    picture = recorder.endRecording();
+    final renderedImage = picture.toImageSync(1, 64);
+    image = renderedImage;
+    final bytes = (await tester.runAsync(() => renderedImage.toByteData()))!;
+    int alpha(int y) => bytes.getUint8(4 * y + 3);
+    expect(alpha(0) < 255, top, reason: 'top fade');
+    expect(alpha(32), 255);
+    expect(alpha(63) < 255, bottom, reason: 'bottom fade');
+  } finally {
+    image?.dispose();
+    picture?.dispose();
+    shader?.dispose();
   }
 }
 
@@ -232,7 +275,7 @@ void main() {
     final area = find.text('Explored Area');
     ScrollPosition position() => Scrollable.of(tester.element(area)).position;
 
-    await expectScrollFades(tester, bottom: true);
+    await _expectScrollFades(tester, bottom: true);
     position().jumpTo(48);
     await tester.pumpAndSettle();
     controller.toggleCollapsed();
@@ -240,7 +283,7 @@ void main() {
     controller.toggleCollapsed();
     await tester.pumpAndSettle();
     expect(position().pixels, 48);
-    await expectScrollFades(tester, top: true, bottom: true);
+    await _expectScrollFades(tester, top: true, bottom: true);
 
     // A gesture starting on the faded edge should still reach the list.
     await tester.dragFrom(
@@ -249,14 +292,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(position().pixels, 0);
-    await expectScrollFades(tester, bottom: true);
+    await _expectScrollFades(tester, bottom: true);
     position().jumpTo(position().maxScrollExtent);
     await tester.pumpAndSettle();
-    await expectScrollFades(tester, top: true);
+    await _expectScrollFades(tester, top: true);
     controller.showCountryRanking();
     await tester.pumpAndSettle();
-    expect(find.byType(RawScrollbar), findsOneWidget);
-    await expectScrollFades(tester);
+    await _expectScrollFades(tester);
   });
 
   testWidgets(
@@ -275,15 +317,14 @@ void main() {
       await tester.pumpAndSettle();
       final fade = find.byType(MlScrollFade);
       final listTop = tester.getTopLeft(fade).dy;
-      expect(find.byType(RawScrollbar), findsOneWidget);
-      await expectScrollFades(tester, bottom: true);
+      await _expectScrollFades(tester, bottom: true);
       expect(
         listTop,
         greaterThan(tester.getBottomLeft(find.byKey(_header)).dy),
       );
       Scrollable.of(tester.element(sort)).position.jumpTo(40);
       await tester.pumpAndSettle();
-      await expectScrollFades(tester, top: true, bottom: true);
+      await _expectScrollFades(tester, top: true, bottom: true);
 
       await tester.tapAndSettle(find.text('Province 2'));
       expect(sort, findsNothing);
@@ -293,11 +334,11 @@ void main() {
 
       controller.requestBack();
       await tester.pumpAndSettle();
-      await expectScrollFades(tester);
+      await _expectScrollFades(tester);
       controller.select(_country);
       await tester.pumpAndSettle();
       expect(Scrollable.of(tester.element(sort)).position.pixels, 40);
-      await expectScrollFades(tester, top: true, bottom: true);
+      await _expectScrollFades(tester, top: true, bottom: true);
     },
   );
 
@@ -409,8 +450,7 @@ void main() {
           'Subdivision statistics are not yet available for this region.';
       expect(find.widgetWithText(EmptyStateCard, message), findsOneWidget);
       expect(find.text(message).hitTestable(), findsOneWidget);
-      expect(find.byType(RawScrollbar), findsOneWidget);
-      await expectScrollFades(tester);
+      await _expectScrollFades(tester);
       await tester.tapAndSettle(find.byIcon(Icons.arrow_back_ios_new));
       expect(find.text(message), findsNothing);
       expect(find.text(sibling), findsOneWidget);

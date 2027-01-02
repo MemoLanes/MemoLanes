@@ -105,10 +105,7 @@ class _MlScrollbarState extends State<MlScrollbar> {
           radius: const Radius.circular(4),
           trackRadius: const Radius.circular(4),
           padding: const EdgeInsets.only(top: 2, right: 6, bottom: 18),
-          child: Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: MlScrollFade(child: widget.child),
-          ),
+          child: MlScrollFade(child: widget.child),
         ),
       ),
     );

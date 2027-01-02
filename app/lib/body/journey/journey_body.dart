@@ -126,14 +126,21 @@ class _JourneyBodyState extends State<JourneyBody> {
     );
   }
 
-  Widget _buildJourneyScrollView({Widget? header, double topPadding = 12}) {
+  Widget _buildJourneyScrollView({
+    Widget? header,
+    double topPadding = 12,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 16),
+  }) {
     return MlScrollbar(
-      child: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(child: SizedBox(height: topPadding)),
-          if (header != null) SliverToBoxAdapter(child: header),
-          _buildJourneySliver(),
-        ],
+      child: Padding(
+        padding: padding,
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(child: SizedBox(height: topPadding)),
+            if (header != null) SliverToBoxAdapter(child: header),
+            _buildJourneySliver(),
+          ],
+        ),
       ),
     );
   }
@@ -220,24 +227,23 @@ class _JourneyBodyState extends State<JourneyBody> {
     }
 
     final firstDate = _controller.firstDate;
-    return Padding(
-      // MlScrollbar reserves the matching 16 px on the right.
-      padding: const EdgeInsets.only(left: 16),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (firstDate == null) return _buildJourneyScrollView();
-          if (constraints.maxWidth - 16 < 560) {
-            // The calendar can scroll away instead of squeezing the list.
-            return _buildJourneyScrollView(
-              header: _stackedHeader(firstDate),
-              topPadding: 6,
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                flex: 11,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (firstDate == null) return _buildJourneyScrollView();
+        if (constraints.maxWidth - 32 < 560) {
+          // The calendar can scroll away instead of squeezing the list.
+          return _buildJourneyScrollView(
+            header: _stackedHeader(firstDate),
+            topPadding: 6,
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              flex: 11,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 16),
                 child: MlScrollFade(
                   child: SingleChildScrollView(
                     primary: false,
@@ -246,12 +252,17 @@ class _JourneyBodyState extends State<JourneyBody> {
                   ),
                 ),
               ),
-              const SizedBox(width: 16),
-              Expanded(flex: 9, child: _buildJourneyScrollView()),
-            ],
-          );
-        },
-      ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 9,
+              child: _buildJourneyScrollView(
+                padding: const EdgeInsets.only(right: 16),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

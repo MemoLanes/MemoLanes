@@ -4,7 +4,6 @@ import 'package:memolanes/body/map/journey_flow_controller.dart';
 import 'package:memolanes/common/app_layout.dart';
 import 'package:memolanes/common/component/collapsible_map_panel.dart';
 
-/// The onboarding preview has no live journey flow and stays at the bottom.
 class JourneyOverlay extends StatelessWidget {
   const JourneyOverlay({
     super.key,
@@ -13,6 +12,7 @@ class JourneyOverlay extends StatelessWidget {
     required this.child,
   });
 
+  /// Omit for static previews such as onboarding, which stay at the bottom.
   final JourneyFlowController? controller;
   final Widget? detail;
   final Widget child;
@@ -28,6 +28,7 @@ class JourneyOverlay extends StatelessWidget {
           offstage: detail != null,
           child: ExcludeFocus(
             excluding: detail != null || opening,
+            // Offstage breaks the direct Stack-Positioned link for MapOverlayPanel.
             child: Stack(
               children: [
                 CollapsibleMapPanel(

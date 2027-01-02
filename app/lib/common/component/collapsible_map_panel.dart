@@ -107,7 +107,7 @@ class _CollapsibleMapPanelState extends State<CollapsibleMapPanel> {
     );
   }
 
-  Widget _toggleGesture(Widget child) {
+  Widget _toggleGesture(Widget child, {bool handleTap = true}) {
     final onToggle = widget.onToggleCollapsed;
     if (onToggle == null) return child;
     final direction = widget.collapsed ? -1 : 1;
@@ -115,7 +115,7 @@ class _CollapsibleMapPanelState extends State<CollapsibleMapPanel> {
       key: const ValueKey('map-panel-header'),
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
-      onTap: onToggle,
+      onTap: handleTap ? onToggle : null,
       onVerticalDragStart: (_) => _drag = 0,
       onVerticalDragUpdate: (details) => _drag += details.delta.dy,
       onVerticalDragEnd: (details) {
@@ -131,6 +131,7 @@ class _CollapsibleMapPanelState extends State<CollapsibleMapPanel> {
   Widget _expandButton() {
     final color = context.appColors.deepGreen;
     return _toggleGesture(
+      handleTap: false,
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: MapPanelSurface(
@@ -246,9 +247,12 @@ class _CollapsibleMapPanelState extends State<CollapsibleMapPanel> {
           if (surfaceOpacity < 1)
             SizedBox.fromSize(
               size: compact,
-              child: Opacity(
-                opacity: 1 - surfaceOpacity,
-                child: _expandButton(),
+              child: IgnorePointer(
+                ignoring: !widget.collapsed,
+                child: Opacity(
+                  opacity: 1 - surfaceOpacity,
+                  child: _expandButton(),
+                ),
               ),
             ),
         ],

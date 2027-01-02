@@ -83,7 +83,6 @@ class _AchievementBodyState extends State<AchievementBody> {
         key: const PageStorageKey('achievement-overview'),
         topPadding: 6,
         bottomPadding: 16,
-        framePadding: const EdgeInsets.only(left: 16),
         consumeChildMargins: true,
         children: [
           if (hasOngoingJourney) ...[
