@@ -89,22 +89,23 @@ fn recording_uses_capture_time_for_replay_and_journey_boundaries() {
     record(point(50, 0.00005));
 
     // Short gaps use capture time, even though the cache is drained much later.
-    assert!(
-        !api::on_location_update(point(60, 0.00006), false)
+    assert_eq!(
+        api::on_location_update(point(60, 0.00006), false)
             .unwrap()
-            .previous_journey_finalized
+            .previous_journey_finalization,
+        FinalizeJourneyResult::Noop
     );
 
     let next_day = point(86_400, 0.0001);
     let mut inaccurate = next_day.clone();
     inaccurate.raw_gps_point.accuracy = Some(100.0);
     let result = api::on_location_update(inaccurate, false).unwrap();
-    assert!(result.previous_journey_finalized);
+    assert_eq!(result.previous_journey_finalization, FinalizeJourneyResult::Saved);
     assert!(!api::has_ongoing_journey().unwrap());
     assert_eq!(counts(), (0, 1));
 
     let result = api::on_location_update(next_day.clone(), false).unwrap();
-    assert!(!result.previous_journey_finalized);
+    assert_eq!(result.previous_journey_finalization, FinalizeJourneyResult::Noop);
     assert_eq!(api::list_all_journeys().unwrap().len(), 2);
     assert_eq!(counts(), (1, 2));
     record(next_day);

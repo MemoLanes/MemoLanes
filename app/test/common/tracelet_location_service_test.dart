@@ -1179,8 +1179,10 @@ class _AppRecordingApi extends Fake implements app_rust.RustLibApi {
     hasOngoingJourney = true;
     recorded.add(data);
     return LocationUpdateResult(
-      previousJourneyFinalized:
-          data.rawGpsPoint.point.longitude == finalizeAtLongitude,
+      previousJourneyFinalization:
+          data.rawGpsPoint.point.longitude == finalizeAtLongitude
+          ? FinalizeJourneyResult.saved
+          : FinalizeJourneyResult.noop,
     );
   }
 }

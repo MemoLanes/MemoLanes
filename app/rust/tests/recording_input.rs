@@ -1,7 +1,7 @@
 use memolanes_app::{
     api::api,
     gps::{ExtendedRawGPSPoint, Point, RawGPSPoint},
-    main_db::MainDb,
+    main_db::{FinalizeJourneyResult, MainDb},
 };
 use tempdir::TempDir;
 
@@ -59,10 +59,11 @@ fn only_valid_fixes_contribute_to_the_track_and_raw_recording() {
     future.received_timestamp_ms = BASE + 2_000;
     invalid.push(future);
     for fix in invalid {
-        assert!(
-            !api::on_location_update(fix, true)
+        assert_eq!(
+            api::on_location_update(fix, true)
                 .unwrap()
-                .previous_journey_finalized
+                .previous_journey_finalization,
+            FinalizeJourneyResult::Noop
         );
     }
 

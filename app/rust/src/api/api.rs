@@ -453,7 +453,7 @@ pub fn get_map_renderer_proxy_for_journey_data(
 }
 
 pub struct LocationUpdateResult {
-    pub previous_journey_finalized: bool,
+    pub previous_journey_finalization: main_db::FinalizeJourneyResult,
 }
 
 pub fn on_location_update(
@@ -494,8 +494,7 @@ pub fn on_location_update(
         };
     }
     Ok(LocationUpdateResult {
-        previous_journey_finalized: recorded.previous_journey_finalized
-            == main_db::FinalizeJourneyResult::Saved,
+        previous_journey_finalization: recorded.previous_journey_finalization,
     })
 }
 

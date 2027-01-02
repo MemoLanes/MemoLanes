@@ -3,6 +3,7 @@ import 'package:memolanes/common/mmkv_util.dart';
 import 'package:memolanes/common/service/location/location_service.dart';
 import 'package:memolanes/src/rust/api/api.dart' as api;
 import 'package:memolanes/src/rust/gps.dart';
+import 'package:memolanes/src/rust/main_db.dart';
 
 bool isDropCoveredSmallJourneyEnabled() => MMKVUtil.getBool(
   MMKVKey.dropCoveredSmallJourneyEnabled,
@@ -32,7 +33,9 @@ Future<void> recordLocation(
       ),
       dropCoveredSmallJourney: isDropCoveredSmallJourneyEnabled(),
     );
-    if (result.previousJourneyFinalized) onJourneyFinalized?.call();
+    if (result.previousJourneyFinalization == FinalizeJourneyResult.saved) {
+      onJourneyFinalized?.call();
+    }
   } catch (error, stackTrace) {
     log.error('[Recording] Processing location failed: $error', stackTrace);
   }
