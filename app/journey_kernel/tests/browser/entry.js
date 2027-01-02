@@ -4,6 +4,7 @@ import wasm from "../../pkg/journey_kernel_bg.wasm";
 import { checkPolarNavigation } from "./polar-navigation";
 import { checkPolarCanvas } from "./polar-canvas";
 import { checkPolarDisplay } from "./polar-display";
+import { checkInitialBoundsLayout } from "./initial-bounds-layout";
 import { checkMapAttribution } from "./map-attribution";
 import { checkAchievementRevealPixels } from "./achievement-region-overlay";
 import {
@@ -24,6 +25,7 @@ async function main() {
     ...(await checkPolarNavigation(check)),
     ...(await checkPolarCanvas(check)),
     ...(await checkPolarDisplay(check)),
+    await checkInitialBoundsLayout(check),
     await checkMapAttribution(check),
     ...(await checkAchievementRevealPixels(check)),
     await checkAchievementRegionCommands(check),

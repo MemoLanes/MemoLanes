@@ -1,9 +1,11 @@
 import { MapController } from "../../static/map-controller";
 import { createReactiveParams } from "../../static/params";
 import {
+  BLANK_STYLE,
   createMapContainer as container,
   waitForIdle as idle,
   waitForRender,
+  withEmptyTileEndpoint,
 } from "./map-fixture";
 import { MAX_MAP_ZOOM } from "../../static/layer-config";
 
@@ -161,36 +163,40 @@ async function checkCamera(sign, check) {
     controller.destroy();
     element.remove();
   }
-  const initialElement = container();
-  const initial = new MapController({
-    containerId: initialElement.id,
-    params: createReactiveParams({
-      cgi_endpoint: ".",
-      projection: "globe",
-      lat: "0",
-      lng: "0",
-      west: -1,
-      east: 1,
-      south: sign * 88.99,
-      north: sign * 89.01,
-      fit_padding_top: 16,
-      fit_padding_bottom: 80,
-      fit_padding_left: 16,
-      fit_padding_right: 16,
-    }),
-    DisableAutoRefresh: true,
+  await withEmptyTileEndpoint("polar-initial-bounds/", async ({ endpoint }) => {
+    const initialElement = container();
+    let initial;
+    try {
+      initial = new MapController({
+        containerId: initialElement.id,
+        params: createReactiveParams({
+          cgi_endpoint: endpoint,
+          map_style: BLANK_STYLE,
+          projection: "globe",
+          lat: "0",
+          lng: "0",
+          west: -1,
+          east: 1,
+          south: sign * 88.99,
+          north: sign * 89.01,
+          fit_padding_top: 16,
+          fit_padding_bottom: 80,
+          fit_padding_left: 16,
+          fit_padding_right: 16,
+        }),
+        DisableAutoRefresh: true,
+      });
+      await initial.initialize();
+      await idle(initial.getMap());
+      check(
+        Math.abs(initial.getMap().getCenter().lat - sign * 89) < 0.01,
+        "initial polar journey bounds use the same spherical fitting path",
+      );
+    } finally {
+      initial?.destroy();
+      initialElement.remove();
+    }
   });
-  try {
-    await new Promise((resolve) => initial.getMap().once("load", resolve));
-    await idle(initial.getMap());
-    check(
-      Math.abs(initial.getMap().getCenter().lat - sign * 89) < 0.01,
-      "initial polar journey bounds use the same spherical fitting path",
-    );
-  } finally {
-    initial.destroy();
-    initialElement.remove();
-  }
 }
 
 export async function checkPolarNavigation(check) {
