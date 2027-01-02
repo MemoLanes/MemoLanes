@@ -9,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:tracelet/tracelet.dart' as tl;
 
 import 'location_service.dart';
+import 'recording_live_activity.dart';
 import 'recording_notification_text.dart';
 
 class TraceletLocationService extends ILocationService {
@@ -20,6 +21,7 @@ class TraceletLocationService extends ILocationService {
   final _recordingQueue = Mutex();
   StreamSubscription<tl.Location>? _locationSubscription;
   int? _watchId;
+  RecordingAccuracyPublisher? _accuracyPublisher;
   bool _ready = false;
   bool _recording = false;
   bool _drainScheduled = false;
@@ -116,6 +118,8 @@ class TraceletLocationService extends ILocationService {
       throw StateError('Tracelet remained enabled after stopping');
     }
     _recording = false;
+    _accuracyPublisher?.dispose();
+    _accuracyPublisher = null;
   }
 
   @override
@@ -324,6 +328,15 @@ class TraceletLocationService extends ILocationService {
       motionAuthorization.isGranted,
     );
     final state = await tl.Tracelet.ready(config);
+    if (enableBackground && defaultTargetPlatform == TargetPlatform.iOS) {
+      final activity = config.ios.liveActivityConfig;
+      if (activity == null) {
+        await clearRecordingLiveActivityConfiguration();
+      } else {
+        _accuracyPublisher = RecordingAccuracyPublisher(activity.startedAt!);
+        if (state.enabled) await restoreRecordingLiveActivity();
+      }
+    }
     // ready() restores the last pace, including a stationary session with GPS off.
     if (enableBackground &&
         state.enabled &&
@@ -358,6 +371,15 @@ class TraceletLocationService extends ILocationService {
     final useSmartPowerSaving =
         enableMotionActivity &&
         MMKVUtil.getBool(MMKVKey.smartPowerSavingEnabled, defaultValue: true);
+    final useLiveActivity =
+        enableBackground &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        MMKVUtil.getBool(
+          MMKVKey.recordingLiveActivityEnabled,
+          defaultValue: true,
+        ) &&
+        // Keep the config so iOS can start the card if access is granted mid-recording.
+        await recordingLiveActivityAuthorization() != null;
     return base.copyWith(
       geo: base.geo.copyWith(
         // Preserve route detail at the moving pace.
@@ -381,6 +403,16 @@ class TraceletLocationService extends ILocationService {
             ? tl.LocationAuthorizationRequest.always
             : tl.LocationAuthorizationRequest.whenInUse,
         disableLocationAuthorizationAlert: true,
+        liveActivityConfig: useLiveActivity
+            ? tl.LiveActivityConfig(
+                title: 'MemoLanes',
+                body: 'recording',
+                startedAt: MMKVUtil.getInt(
+                  MMKVKey.recordingStartedAtMs,
+                  defaultValue: DateTime.now().millisecondsSinceEpoch,
+                ),
+              )
+            : null,
       ),
       android: defaultTargetPlatform == TargetPlatform.android
           ? base.android.copyWith(
@@ -440,7 +472,9 @@ class TraceletLocationService extends ILocationService {
   void _onLocation(tl.Location location) {
     _scheduleRecordingDrain();
     try {
-      _locations.add(_toLocationData(location));
+      final data = _toLocationData(location);
+      _locations.add(data);
+      _accuracyPublisher?.update(data);
     } catch (error, stackTrace) {
       log.error(
         '[Tracelet] Location event could not be converted: $error',

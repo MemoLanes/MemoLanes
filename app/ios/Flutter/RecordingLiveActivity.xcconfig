@@ -1,0 +1,20 @@
+// Widget builds use the app's version without linking Pods-Runner.
+#include "Generated.xcconfig"
+
+APPLICATION_EXTENSION_API_ONLY = YES
+CLANG_ENABLE_OBJC_WEAK = NO
+CODE_SIGN_STYLE = Automatic
+CURRENT_PROJECT_VERSION = $(FLUTTER_BUILD_NUMBER)
+DEVELOPMENT_TEAM = C98DNSYY7Q
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = RecordingLiveActivity/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = MemoLanes
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+MARKETING_VERSION = $(FLUTTER_BUILD_NAME)
+PRODUCT_BUNDLE_IDENTIFIER = com.memolanes.oss.dev.RecordingLiveActivity
+PRODUCT_NAME = $(TARGET_NAME)
+SDKROOT = iphoneos
+SKIP_INSTALL = YES
+SWIFT_VERSION = 5.0
+TARGETED_DEVICE_FAMILY = 1,2

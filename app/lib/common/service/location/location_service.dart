@@ -20,6 +20,9 @@ class LocationData {
     this.speed,
   });
 
+  // The map and Live Activity expire the same fix at the same instant.
+  int get livePositionExpiresAtMs => timestampMs + 12000;
+
   DateTime get timestamp => DateTime.fromMillisecondsSinceEpoch(timestampMs);
 
   @override
@@ -30,11 +33,15 @@ class LocationData {
 
 enum LocationBackend {
   native,
-  tracelet(supportsSmartPowerSaving: true);
+  tracelet(supportsSmartPowerSaving: true, supportsRecordingLiveActivity: true);
 
-  const LocationBackend({this.supportsSmartPowerSaving = false});
+  const LocationBackend({
+    this.supportsSmartPowerSaving = false,
+    this.supportsRecordingLiveActivity = false,
+  });
 
   final bool supportsSmartPowerSaving;
+  final bool supportsRecordingLiveActivity;
 
   String displayName(BuildContext context) {
     switch (this) {

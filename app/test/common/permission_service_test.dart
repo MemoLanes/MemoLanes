@@ -26,6 +26,9 @@ void main() {
     'flutter.baseflow.com/permissions/methods',
   );
   const geolocatorChannel = MethodChannel('flutter.baseflow.com/geolocator');
+  const liveActivityChannel = MethodChannel(
+    'com.memolanes/recording_live_activity',
+  );
   const preferencesChannel = MethodChannel(
     'plugins.flutter.io/shared_preferences',
   );
@@ -41,6 +44,8 @@ void main() {
   var motion = PermissionStatus.denied;
   var motionResult = PermissionStatus.denied;
   var notification = PermissionStatus.granted;
+  bool? liveActivityAllowed = true;
+  var settingsOpened = 0;
 
   setUpAll(() async {
     await preferences.install();
@@ -48,13 +53,20 @@ void main() {
       preferencesChannel,
       (call) async => call.method == 'getAll' ? <String, Object>{} : null,
     );
+    messenger.setMockMethodCallHandler(liveActivityChannel, (call) async {
+      expect(call.method, 'areActivitiesEnabled');
+      return liveActivityAllowed;
+    });
     await EasyLocalization.ensureInitialized();
   });
   tearDownAll(() {
     messenger.setMockMethodCallHandler(preferencesChannel, null);
+    messenger.setMockMethodCallHandler(liveActivityChannel, null);
   });
   setUp(() {
     preferences.values.clear();
+    liveActivityAllowed = true;
+    settingsOpened = 0;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     checked.clear();
     requested.clear();
@@ -71,6 +83,9 @@ void main() {
     });
     messenger.setMockMethodCallHandler(permissionChannel, (call) async {
       switch (call.method) {
+        case 'openAppSettings':
+          settingsOpened++;
+          return true;
         case 'checkPermissionStatus':
           final permission = call.arguments as int;
           checked.add(permission);
@@ -582,6 +597,172 @@ void main() {
     expect(checked, isEmpty);
   });
 
+  const liveActivityKey = MMKVKey.recordingLiveActivityEnabled;
+  const recordingSettings = 'settings.categories.journey_recording';
+
+  Future<Finder> pumpLiveActivity(
+    WidgetTester tester, {
+    GpsRecordingStatus status = GpsRecordingStatus.none,
+  }) async {
+    await _pumpPermissionHost(
+      tester,
+      home: ChangeNotifierProvider<GpsManager>(
+        create: (_) => _SettingsGps(status),
+        child: const JourneyRecordingSettingsPage(),
+      ),
+    );
+    return find.descendant(
+      of: find.widgetWithText(
+        SettingsTile,
+        tr('$recordingSettings.recording_live_activity'),
+      ),
+      matching: find.byType(Switch),
+    );
+  }
+
+  Future<void> returnFromSettings(WidgetTester tester, bool allowed) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    liveActivityAllowed = allowed;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('unsupported iOS hides the Live Activity switch', (tester) async {
+    liveActivityAllowed = null;
+    expect(await pumpLiveActivity(tester), findsNothing);
+  });
+
+  for (final preferred in [false, true]) {
+    testWidgets(
+      'system changes preserve the Live Activity preference ($preferred)',
+      (tester) async {
+        preferences.values[liveActivityKey] = preferred;
+        final toggle = await pumpLiveActivity(tester);
+        final disabled = find.text(
+          tr('$recordingSettings.live_activity_disabled'),
+        );
+        expect(tester.widget<Switch>(toggle).value, preferred);
+        await returnFromSettings(tester, false);
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+        expect(disabled, findsOneWidget);
+        expect(preferences.values[liveActivityKey], preferred);
+        await returnFromSettings(tester, true);
+        expect(disabled, findsNothing);
+        expect(tester.widget<Switch>(toggle).value, preferred);
+        expect(preferences.values[liveActivityKey], preferred);
+      },
+    );
+  }
+
+  testWidgets(
+    'a paused journey can enable Live Activity after granting system access',
+    (tester) async {
+      liveActivityAllowed = false;
+      preferences.values[liveActivityKey] = false;
+      final toggle = await pumpLiveActivity(
+        tester,
+        status: GpsRecordingStatus.paused,
+      );
+      Future<void> respond(String action) async {
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(tr('$recordingSettings.live_activity_settings_title')),
+          findsOneWidget,
+        );
+        await tester.tap(find.text(tr(action)));
+        await tester.pumpAndSettle();
+        expect(preferences.values[liveActivityKey], isFalse);
+      }
+
+      await respond('common.cancel');
+      expect(settingsOpened, 0);
+      await respond('permission_sheet.open_system_settings');
+      expect(settingsOpened, 1);
+      await returnFromSettings(tester, false);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      expect(preferences.values[liveActivityKey], isFalse);
+
+      await respond('permission_sheet.open_system_settings');
+      expect(settingsOpened, 2);
+      await returnFromSettings(tester, true);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(preferences.values[liveActivityKey], isTrue);
+      expect(requested, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a configured recording can restore system access but cannot toggle its preference',
+    (tester) async {
+      liveActivityAllowed = false;
+      final toggle = await pumpLiveActivity(
+        tester,
+        status: GpsRecordingStatus.recording,
+      );
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(tr('permission_sheet.open_system_settings')));
+      await tester.pumpAndSettle();
+      expect(settingsOpened, 1);
+      await returnFromSettings(tester, true);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(tester.widget<Switch>(toggle).onChanged, isNull);
+      expect(preferences.values[liveActivityKey], isNull);
+    },
+  );
+
+  testWidgets('recording prompts to pause before changing Live Activity', (
+    tester,
+  ) async {
+    final toggle = await pumpLiveActivity(
+      tester,
+      status: GpsRecordingStatus.recording,
+    );
+    expect(tester.widget<Switch>(toggle).onChanged, isNull);
+    await tester.tap(
+      find.text(tr('$recordingSettings.recording_live_activity')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(tr('$recordingSettings.pause_for_live_activity')),
+      findsOneWidget,
+    );
+    expect(preferences.values[liveActivityKey], isNull);
+  });
+
+  for (final status in [GpsRecordingStatus.none, GpsRecordingStatus.paused]) {
+    testWidgets(
+      'Live Activity can be toggled without motion access when ${status.name}',
+      (tester) async {
+        final toggle = await pumpLiveActivity(tester, status: status);
+        expect(tester.widget<Switch>(toggle).value, isTrue);
+        for (final value in [false, true]) {
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expect(tester.widget<Switch>(toggle).value, value);
+          expect(preferences.values[liveActivityKey], value);
+        }
+        expect(requested, isEmpty);
+        final power = find.descendant(
+          of: find.widgetWithText(
+            SettingsTile,
+            tr('$recordingSettings.smart_power_saving'),
+          ),
+          matching: find.byType(Switch),
+        );
+        expect(
+          tester.widget<Switch>(power).onChanged != null,
+          status == GpsRecordingStatus.none,
+        );
+      },
+    );
+  }
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
       'the smart power saving switch requires motion access on ${platform.name}',
@@ -690,6 +871,11 @@ Future<void> _pumpPermissionHost(
 }
 
 class _SettingsGps extends NoLocationGps {
+  _SettingsGps([this.recordingStatus = GpsRecordingStatus.none]);
+
+  @override
+  final GpsRecordingStatus recordingStatus;
+
   @override
   LocationBackend get locationBackend => LocationBackend.tracelet;
 }

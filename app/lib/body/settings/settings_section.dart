@@ -9,6 +9,7 @@ class SettingsTile extends StatelessWidget {
   const SettingsTile({
     super.key,
     required this.label,
+    this.description = '',
     this.labelStyle,
     this.labelTrailing,
     this.position = LabelTilePosition.single,
@@ -19,6 +20,7 @@ class SettingsTile extends StatelessWidget {
   });
 
   final String label;
+  final String description;
   final TextStyle? labelStyle;
   final Widget? labelTrailing;
   final LabelTilePosition position;
@@ -31,6 +33,7 @@ class SettingsTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return LabelTile(
       label: label,
+      desc: description,
       labelStyle: labelStyle,
       labelTrailing: labelTrailing,
       position: position,

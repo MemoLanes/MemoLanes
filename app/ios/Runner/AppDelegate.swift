@@ -16,6 +16,9 @@ import notification_when_app_is_killed
     // AppIntents can launch without a scene. Early registration uses Flutter's
     // launch-engine compatibility path; Main.storyboard later adopts that engine.
     registerPlugins(with: self)
+    if #available(iOS 17.0, *) {
+      RecordingLiveActivityRecovery.shared.observeForeground()
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -32,6 +35,7 @@ import notification_when_app_is_killed
 
     DeviceRegionPlugin.register(with: registry)
     TraceletMotionDiagnosticsPlugin.register(with: registry)
+    registerRecordingLiveActivityChannel(with: registry)
   }
 
   override func applicationWillTerminate(_ application: UIApplication) {

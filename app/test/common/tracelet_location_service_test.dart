@@ -106,6 +106,22 @@ void main() {
     expect(preferences.values, isEmpty);
   });
 
+  void recordLiveActivityCalls(_HeartbeatTracelet platform) {
+    const channel = MethodChannel('com.memolanes/recording_live_activity');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(defaultTargetPlatform, TargetPlatform.iOS);
+      if (call.method == 'areActivitiesEnabled') {
+        return platform.liveActivityAllowed;
+      }
+      platform.operations.add(call.method);
+      if (call.method == 'updateAccuracy') {
+        platform.accuracyUpdates.add(call.arguments as Map<Object?, Object?>);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  }
+
   group('Tracelet operating modes', () {
     late _HeartbeatTracelet platform;
     late TraceletLocationService service;
@@ -116,6 +132,7 @@ void main() {
       final previousPlatform = TraceletPlatform.instance;
       platform = _HeartbeatTracelet();
       TraceletPlatform.instance = platform;
+      recordLiveActivityCalls(platform);
       addTearDown(() {
         Tracelet.removeListeners();
         TraceletPlatform.instance = previousPlatform;
@@ -123,10 +140,102 @@ void main() {
       service = TraceletLocationService(recordLocation);
     });
 
+    test('Live Activity follows the preference on each recording', () async {
+      await service.startLocationUpdates(true);
+      expect(platform.config!.ios.liveActivityConfig, isNotNull);
+      await service.stopLocationUpdates();
+
+      for (final enabled in [false, true]) {
+        preferences.values[MMKVKey.recordingLiveActivityEnabled] = enabled;
+        platform.operations.clear();
+        await service.startLocationUpdates(true);
+        expect(platform.config!.ios.liveActivityConfig != null, enabled);
+        expect(platform.operations, [
+          'ready',
+          if (!enabled) 'clearConfiguration',
+          'start',
+        ]);
+        expect(platform.enabled, isTrue);
+        await service.stopLocationUpdates();
+      }
+    });
+
+    test(
+      'system denial keeps the config for reauthorization during recording',
+      () async {
+        platform.liveActivityAllowed = false;
+        await service.startLocationUpdates(true);
+        expect(platform.enabled, isTrue);
+        expect(platform.config!.ios.liveActivityConfig, isNotNull);
+        await service.stopLocationUpdates();
+      },
+    );
+
+    test(
+      'unsupported iOS versions record without Live Activity updates',
+      () async {
+        platform.liveActivityAllowed = null;
+        final fixes = StreamController<TlLocation>.broadcast();
+        platform.liveLocations = fixes;
+        addTearDown(fixes.close);
+        await service.startLocationUpdates(true);
+        expect(platform.config!.ios.liveActivityConfig, isNull);
+        fixes.add(_traceletFix(1));
+        await Future<void>.delayed(Duration.zero);
+        expect(platform.accuracyUpdates, isEmpty);
+        await service.stopLocationUpdates();
+      },
+    );
+
+    test('Live Activity publishes only fresh, throttled accuracy for this recording', () async {
+      final fixes = StreamController<TlLocation>.broadcast();
+      platform.liveLocations = fixes;
+      addTearDown(fixes.close);
+      final now = DateTime.now().toUtc();
+      final start = now.subtract(const Duration(seconds: 5));
+      preferences.values[MMKVKey.recordingStartedAtMs] =
+          start.millisecondsSinceEpoch;
+      await service.startLocationUpdates(true);
+      fixes.add(
+        _traceletFix(1)
+          ..timestamp = now
+              .subtract(const Duration(seconds: 6))
+              .toIso8601String(),
+      );
+      fixes.add(
+        _traceletFix(2)
+          ..timestamp = now.toIso8601String()
+          ..coords.accuracy = 4.8,
+      );
+      fixes.add(_traceletFix(3)..coords.accuracy = 35);
+      await Future<void>.delayed(Duration.zero);
+      expect(platform.accuracyUpdates, [
+        {
+          'meters': 5,
+          'startedAtMs': start.millisecondsSinceEpoch,
+          'expiresAtMs': now.millisecondsSinceEpoch + 12000,
+        },
+      ]);
+      await service.stopLocationUpdates();
+
+      preferences.values[MMKVKey.recordingLiveActivityEnabled] = false;
+      await service.startLocationUpdates(true);
+      fixes.add(_traceletFix(4));
+      await Future<void>.delayed(Duration.zero);
+      expect(platform.operations.last, 'start');
+      await service.stopLocationUpdates();
+    });
+
     test('recording applies the chosen power saving mode', () async {
       await service.startLocationUpdates(true);
       final config = platform.config!;
       expect(config.app.stopOnTerminate, isFalse);
+      expect(config.app.heartbeatInterval, 60);
+      final liveActivity = config.ios.liveActivityConfig!;
+      expect(liveActivity.title, 'MemoLanes');
+      expect(liveActivity.body, 'recording');
+      expect(liveActivity.startedAt, isPositive);
+      expect(liveActivity.showTimer, isFalse);
       expect(
         config.ios.locationAuthorizationRequest,
         TlAuthorizationRequest.whenInUse,
@@ -159,6 +268,7 @@ void main() {
         await service.startLocationUpdates(false);
         expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
         expect(platform.watchCalls, 1);
+        expect(platform.config!.ios.liveActivityConfig, isNull);
         expect(platform.enabled, isFalse);
         expect(platform.config!.app.stopOnTerminate, isTrue);
         expect(platform.config!.app.heartbeatInterval, -1);
@@ -176,6 +286,7 @@ void main() {
 
       await service.startLocationUpdates(true);
       expect(platform.stoppedWatchIds, [1]);
+      expect(platform.config!.ios.liveActivityConfig, isNull);
       expect(platform.enabled, isTrue);
       await service.stopLocationUpdates();
       await service.flushRecording();
@@ -298,6 +409,7 @@ void main() {
         ..clear()
         ..add(_first);
       TraceletPlatform.instance = platform;
+      recordLiveActivityCalls(platform);
       addTearDown(() async {
         Tracelet.removeListeners();
         await platform.liveLocations!.close();
@@ -424,6 +536,7 @@ void main() {
       test(
         'restores native recording (without motion: $withoutMotion, retry: $failFirstReady)',
         () async {
+          preferences.values[MMKVKey.recordingStartedAtMs] = recordingStart;
           platform.failNextReady = failFirstReady;
           MMKVUtil.putBool(MMKVKey.permissionSheetShown, true);
           motionPermission = withoutMotion
@@ -436,6 +549,10 @@ void main() {
           expect(backend.recorded, hasLength(1));
           expect(platform.enabled, isTrue);
           expect(platform.isMoving, withoutMotion);
+          expect(
+            platform.config!.ios.liveActivityConfig!.startedAt,
+            recordingStart,
+          );
           expect(platform.config!.motion.disableStopDetection, withoutMotion);
           expect(preferences.values[MMKVKey.smartPowerSavingEnabled], isNull);
           expect(MMKVUtil.getBool(MMKVKey.permissionSheetShown), isTrue);
@@ -455,7 +572,9 @@ void main() {
           expect(platform.operations, [
             if (failFirstReady) 'ready',
             'ready',
+            'restoreIfNeeded',
             if (withoutMotion) 'changePace(true)',
+            'updateAccuracy',
           ]);
           expect(preferences.values[MMKVKey.isRecording], isTrue);
 
@@ -478,7 +597,7 @@ void main() {
           });
           await manager.toggleMapTracking(false);
           expect(manager.recordingStatus, GpsRecordingStatus.recording);
-          expect(platform.operations, ['ready']);
+          expect(platform.operations, ['ready', 'restoreIfNeeded']);
           platform.rows.add(_second);
 
           failPauseWrite = failMarker;
@@ -487,7 +606,7 @@ void main() {
           expect(paused, !failMarker);
           expect(manager.recordingStatus, GpsRecordingStatus.paused);
           expect(platform.enabled, isFalse);
-          expect(platform.operations, ['ready', 'stop']);
+          expect(platform.operations, ['ready', 'restoreIfNeeded', 'stop']);
           expect(backend.recorded, hasLength(2));
           expect(platform.rows, isEmpty);
           expect(preferences.values[MMKVKey.isRecording], isFalse);
@@ -634,6 +753,7 @@ void main() {
       app_rust.RustLib.initMock(api: backend);
       addTearDown(app_rust.RustLib.dispose);
       final platform = _TraceletQueue()..failStart = true;
+      recordLiveActivityCalls(platform);
       final previousPlatform = TraceletPlatform.instance;
       TraceletPlatform.instance = platform;
       addTearDown(() {
@@ -677,6 +797,7 @@ void main() {
       backend = _AppRecordingApi();
       app_rust.RustLib.initMock(api: backend);
       platform = _TraceletQueue()..rows.clear();
+      recordLiveActivityCalls(platform);
       previousPlatform = TraceletPlatform.instance;
       TraceletPlatform.instance = platform;
       preferences.values[MMKVKey.isRecording] = true;
@@ -708,6 +829,17 @@ void main() {
       for (final channel in [notificationChannel, toastChannel]) {
         messenger.setMockMethodCallHandler(channel, null);
       }
+    });
+
+    test('resume applies Live Activity changes made while paused', () async {
+      for (final enabled in [true, false, true]) {
+        await manager.changeRecordingState(GpsRecordingStatus.paused);
+        preferences.values[MMKVKey.recordingLiveActivityEnabled] = enabled;
+        await manager.changeRecordingState(GpsRecordingStatus.recording);
+        expect(platform.enabled, isTrue);
+        expect(platform.config!.ios.liveActivityConfig != null, enabled);
+      }
+      await manager.changeRecordingState(GpsRecordingStatus.none);
     });
 
     test('resume before the first frame reports whether GPS started', () async {
@@ -1216,6 +1348,8 @@ class _HeartbeatTracelet extends TraceletPlatform {
   bool throwOnStopWatch = false;
   final stoppedWatchIds = <int>[];
   final operations = <String>[];
+  bool? liveActivityAllowed = true;
+  final accuracyUpdates = <Map<Object?, Object?>>[];
   StreamController<TlLocation>? liveLocations;
   StreamController<TlLocation>? watchedLocations;
 
